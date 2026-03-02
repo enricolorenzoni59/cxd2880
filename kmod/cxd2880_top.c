@@ -24,6 +24,10 @@
 #include "cxd2880_spi_device.h"
 #include "cxd2880_tnrdmd_driver_version.h"
 
+#ifndef CXD2880_KMOD_GIT
+#define CXD2880_KMOD_GIT "unknown"
+#endif
+
 struct cxd2880_priv {
 	struct cxd2880_tnrdmd tnrdmd;
 	struct spi_device *spi;
@@ -1087,8 +1091,8 @@ static int cxd2880_set_frontend(struct dvb_frontend *fe)
 
 	priv->s = 0;
 
-	pr_info("sys:%d freq:%d bw:%d\n",
-		c->delivery_system, c->frequency, bw);
+	pr_debug("sys:%d freq:%d bw:%d\n",
+		 c->delivery_system, c->frequency, bw);
 	mutex_lock(priv->spi_mutex);
 	if (c->delivery_system == SYS_DVBT) {
 		priv->tnrdmd.sys = CXD2880_DTV_SYS_DVBT;
@@ -1112,7 +1116,7 @@ static int cxd2880_set_frontend(struct dvb_frontend *fe)
 	}
 	mutex_unlock(priv->spi_mutex);
 
-	pr_info("tune result %d\n", ret);
+	pr_debug("tune result %d\n", ret);
 
 	return ret;
 }
@@ -1887,7 +1891,7 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 		return NULL;
 	}
 
-	priv = kzalloc_obj(struct cxd2880_priv);
+	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return NULL;
 
@@ -1954,4 +1958,5 @@ EXPORT_SYMBOL_GPL(cxd2880_attach);
 
 MODULE_DESCRIPTION("Sony CXD2880 DVB-T2/T tuner + demod driver");
 MODULE_AUTHOR("Sony Semiconductor Solutions Corporation");
+MODULE_INFO(cxd2880_kmod_git, CXD2880_KMOD_GIT);
 MODULE_LICENSE("GPL v2");

@@ -14,3 +14,6 @@ cxd2880-objs := cxd2880_common.o \
 		cxd2880_top.o
 
 obj-$(CONFIG_DVB_CXD2880) += cxd2880.o
+
+CXD2880_KMOD_GIT ?= $(shell git -C $(src)/.. rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+ccflags-y += -DCXD2880_KMOD_GIT=\"$(CXD2880_KMOD_GIT)\"

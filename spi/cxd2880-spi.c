@@ -12,11 +12,16 @@
 #include <linux/spi/spi.h>
 #include <linux/regulator/consumer.h>
 #include <linux/ktime.h>
+#include <linux/mm.h>
 
 #include <media/dvb_demux.h>
 #include <media/dmxdev.h>
 #include <media/dvb_frontend.h>
 #include "cxd2880.h"
+
+#ifndef CXD2880_KMOD_GIT
+#define CXD2880_KMOD_GIT "unknown"
+#endif
 
 #define CXD2880_MAX_FILTER_SIZE 32
 #define BURST_WRITE_MAX 128
@@ -54,6 +59,7 @@ struct cxd2880_dvb_spi {
 	int all_pid_feed_count;
 	struct regulator *vcc_supply;
 	u8 *ts_buf;
+	u16 ts_read_pkts;
 	struct cxd2880_pid_filter_config filter_config;
 };
 
@@ -268,6 +274,7 @@ static int cxd2880_ts_read(void *arg)
 	struct cxd2880_dvb_spi *dvb_spi = NULL;
 	struct cxd2880_ts_buf_info info;
 	ktime_t start;
+	u16 max_trans_pkt;
 	u32 i;
 	int ret;
 
@@ -285,6 +292,8 @@ static int cxd2880_ts_read(void *arg)
 
 	start = ktime_get();
 	while (!kthread_should_stop()) {
+		max_trans_pkt = dvb_spi->ts_read_pkts ?
+				dvb_spi->ts_read_pkts : MAX_TRANS_PKT;
 		ret = cxd2880_spi_read_ts_buffer_info(dvb_spi->spi,
 						      &info);
 		if (ret) {
@@ -292,14 +301,22 @@ static int cxd2880_ts_read(void *arg)
 			return ret;
 		}
 
-		if (info.pkt_num > MAX_TRANS_PKT) {
-			for (i = 0; i < info.pkt_num / MAX_TRANS_PKT; i++) {
+		if (info.pkt_num > max_trans_pkt) {
+			for (i = 0; i < info.pkt_num / max_trans_pkt; i++) {
 				cxd2880_spi_read_ts(dvb_spi->spi,
 						    dvb_spi->ts_buf,
-						    MAX_TRANS_PKT);
+						    max_trans_pkt);
 				dvb_dmx_swfilter(&dvb_spi->demux,
 						 dvb_spi->ts_buf,
-						 MAX_TRANS_PKT * 188);
+						 max_trans_pkt * 188);
+			}
+			if (info.pkt_num % max_trans_pkt) {
+				cxd2880_spi_read_ts(dvb_spi->spi,
+						    dvb_spi->ts_buf,
+						    info.pkt_num % max_trans_pkt);
+				dvb_dmx_swfilter(&dvb_spi->demux,
+						 dvb_spi->ts_buf,
+						 (info.pkt_num % max_trans_pkt) * 188);
 			}
 			start = ktime_get();
 		} else if ((info.pkt_num > 0) &&
@@ -317,6 +334,39 @@ static int cxd2880_ts_read(void *arg)
 	}
 
 	return 0;
+}
+
+static int cxd2880_alloc_ts_buf(struct cxd2880_dvb_spi *dvb_spi,
+				u16 start_pid)
+{
+	static const u16 pkt_candidates[] = {300, 200, 128, 96, 64, 32};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(pkt_candidates); i++) {
+		size_t sz = pkt_candidates[i] * 188;
+
+		dvb_spi->ts_buf = kzalloc(sz, GFP_KERNEL | __GFP_NOWARN);
+		if (!dvb_spi->ts_buf)
+			dvb_spi->ts_buf = kzalloc(sz,
+						  GFP_KERNEL | GFP_DMA |
+						  __GFP_NOWARN);
+		if (dvb_spi->ts_buf) {
+			dvb_spi->ts_read_pkts = pkt_candidates[i];
+			if (dvb_spi->ts_read_pkts < MAX_TRANS_PKT)
+				pr_info("TS buffer allocated with fallback: %zu bytes (%u pkts) for first PID 0x%04x\n",
+					sz, dvb_spi->ts_read_pkts, start_pid);
+			return 0;
+		}
+
+		pr_warn("TS buffer alloc failed: %zu bytes (%u pkts), pid=0x%04x feed_count=%d all_pid=%d\n",
+			sz, pkt_candidates[i], start_pid,
+			dvb_spi->feed_count, dvb_spi->all_pid_feed_count);
+	}
+
+	pr_err("TS buffer alloc failed for all sizes. mem_available=%lukB, pid=0x%04x feed_count=%d all_pid=%d\n",
+	       si_mem_available() << (PAGE_SHIFT - 10), start_pid,
+	       dvb_spi->feed_count, dvb_spi->all_pid_feed_count);
+	return -ENOMEM;
 }
 
 static int cxd2880_start_feed(struct dvb_demux_feed *feed)
@@ -387,15 +437,14 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 	}
 
 	if (dvb_spi->feed_count == 0) {
-		dvb_spi->ts_buf =
-			kzalloc(MAX_TRANS_PKT * 188,
-				GFP_KERNEL | GFP_DMA);
-		if (!dvb_spi->ts_buf) {
+		ret = cxd2880_alloc_ts_buf(dvb_spi, feed->pid);
+		if (ret) {
 			pr_err("ts buffer allocate failed\n");
 			memset(&dvb_spi->filter_config, 0,
 			       sizeof(dvb_spi->filter_config));
 			dvb_spi->all_pid_feed_count = 0;
-			return -ENOMEM;
+			dvb_spi->ts_read_pkts = 0;
+			return ret;
 		}
 		dvb_spi->cxd2880_ts_read_thread = kthread_run(cxd2880_ts_read,
 							      dvb_spi,
@@ -404,6 +453,7 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 			pr_err("kthread_run failed\n");
 			kfree(dvb_spi->ts_buf);
 			dvb_spi->ts_buf = NULL;
+			dvb_spi->ts_read_pkts = 0;
 			memset(&dvb_spi->filter_config, 0,
 			       sizeof(dvb_spi->filter_config));
 			dvb_spi->all_pid_feed_count = 0;
@@ -490,6 +540,7 @@ static int cxd2880_stop_feed(struct dvb_demux_feed *feed)
 		}
 		kfree(dvb_spi->ts_buf);
 		dvb_spi->ts_buf = NULL;
+		dvb_spi->ts_read_pkts = 0;
 	}
 
 	pr_debug("stop feed ok.(count %d)\n", dvb_spi->feed_count);
@@ -516,7 +567,7 @@ cxd2880_spi_probe(struct spi_device *spi)
 		return -EINVAL;
 	}
 
-	dvb_spi = kzalloc_obj(struct cxd2880_dvb_spi);
+	dvb_spi = kzalloc(sizeof(*dvb_spi), GFP_KERNEL);
 	if (!dvb_spi)
 		return -ENOMEM;
 
@@ -664,4 +715,5 @@ module_spi_driver(cxd2880_spi_driver);
 
 MODULE_DESCRIPTION("Sony CXD2880 DVB-T2/T tuner + demod driver SPI adapter");
 MODULE_AUTHOR("Sony Semiconductor Solutions Corporation");
+MODULE_INFO(cxd2880_kmod_git, CXD2880_KMOD_GIT);
 MODULE_LICENSE("GPL v2");
