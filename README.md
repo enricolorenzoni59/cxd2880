@@ -154,6 +154,9 @@ DVB-T and DVB-T2 monitors also sweep every register with a few interesting
 values, which is how the sanitizer run caught a zero division and two signed
 shift overflows in the code they check.
 
+The SPI clock choice lives in an inline helper, `kmod/cxd2880_attach.h`, and
+the suite requires it to stay at **100%** line coverage.
+
 The CI job requires **more than 80% executable line coverage in each file**.
 It lists covered and uncovered lines in the job summary. Missing execution
 data also fails the check. The ARM64 build and DKMS installation run as a
