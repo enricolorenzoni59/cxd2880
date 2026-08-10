@@ -37,6 +37,11 @@ TESTS = (
     (Path("tests/test_dvbt2_mon.c"), (DVBT2_MON, COMMON, TNRDMD_MON)),
 )
 
+# Inline helpers are measured through the test that includes them and have to
+# be fully covered.
+HEADER_TESTS = ((Path("kmod/cxd2880_attach.h"), Path("tests/test_attach.c")),)
+HEADER_COVERAGE = 100
+
 
 def run_tests(cc, build_dir, sanitize):
     flags = [
@@ -86,12 +91,23 @@ def run_tests(cc, build_dir, sanitize):
         )
         subprocess.run([binary], check=True)
 
+    for _, test in HEADER_TESTS:
+        obj = build_dir / test.with_suffix(".o").name
+        subprocess.run(
+            [cc, *flags, *sanitizer_flags, *coverage_flags,
+             "-c", ROOT / test, "-o", obj],
+            check=True,
+        )
+        binary = build_dir / test.stem
+        subprocess.run([cc, *link_flags, obj, "-o", binary], check=True)
+        subprocess.run([binary], check=True)
 
-def read_coverage(gcov, build_dir, source):
-    notes = source.with_suffix(".gcno").name
-    data = build_dir / source.with_suffix(".gcda").name
+
+def read_coverage(gcov, build_dir, notes_source, measured):
+    notes = notes_source.with_suffix(".gcno").name
+    data = build_dir / notes_source.with_suffix(".gcda").name
     if not data.is_file():
-        raise SystemExit(f"No execution data for {source}")
+        raise SystemExit(f"No execution data for {notes_source}")
 
     subprocess.run(
         [gcov, "--json-format", notes],
@@ -99,14 +115,14 @@ def read_coverage(gcov, build_dir, source):
         stdout=subprocess.DEVNULL,
         check=True,
     )
-    report = build_dir / f"{source.stem}.gcov.json.gz"
+    report = build_dir / f"{notes_source.stem}.gcov.json.gz"
     with gzip.open(report, "rt", encoding="utf-8") as stream:
         result = json.load(stream)
 
     for record in result["files"]:
-        if Path(record["file"]).resolve() == ROOT / source and record["lines"]:
+        if Path(record["file"]).resolve() == ROOT / measured and record["lines"]:
             return record["lines"]
-    raise SystemExit(f"No measurable production lines for {source}")
+    raise SystemExit(f"No measurable lines for {measured}")
 
 
 def write_comment(path, coverage):
@@ -117,7 +133,7 @@ def write_comment(path, coverage):
     ]
     total = 0
     covered = 0
-    for measured, lines in coverage.items():
+    for measured, (lines, minimum, strict) in coverage.items():
         missing = [line["line_number"] for line in lines if line["count"] == 0]
         executed = len(lines) - len(missing)
         total += len(lines)
@@ -137,26 +153,36 @@ def report_coverage(coverage, comment_path=None):
     rows = [
         "## Driver unit-test line coverage",
         "",
-        "| Production source | Executed lines | Coverage | Uncovered lines |",
+        "| Measured unit | Executed lines | Coverage | Uncovered lines |",
         "| --- | --- | --- | --- |",
     ]
     total = 0
     covered = 0
     failing = []
-    for source, lines in coverage.items():
+    for measured, (lines, minimum, strict) in coverage.items():
         missing = [line["line_number"] for line in lines if line["count"] == 0]
         executed = len(lines) - len(missing)
         total += len(lines)
         covered += executed
-        if executed * 100 <= len(lines) * MINIMUM_COVERAGE:
-            failing.append(str(source))
+        if strict:
+            # Production sources must exceed the minimum.
+            below = executed * 100 <= len(lines) * minimum
+        else:
+            # Helpers must reach it, 100% included.
+            below = executed * 100 < len(lines) * minimum
+        if below:
+            failing.append(f"{measured} ({minimum}%)")
         missing_lines = ", ".join(map(str, missing)) or "—"
         rows.append(
-            f"| `{source}` | {executed}/{len(lines)} | "
+            f"| `{measured}` | {executed}/{len(lines)} | "
             f"{100 * executed / len(lines):.2f}% | {missing_lines} |"
         )
     rows.append(f"| **Total** | **{covered}/{total}** | **{100 * covered / total:.2f}%** | |")
-    rows.extend(["", f"Each listed production source must exceed {MINIMUM_COVERAGE}% line coverage."])
+    rows.extend([
+        "",
+        f"Production sources must exceed {MINIMUM_COVERAGE}% line coverage; "
+        f"inline helpers must reach {HEADER_COVERAGE}%.",
+    ])
 
     if comment_path:
         write_comment(comment_path, coverage)
@@ -169,7 +195,7 @@ def report_coverage(coverage, comment_path=None):
             stream.write(report)
 
     if failing:
-        raise SystemExit(f"Line coverage must exceed {MINIMUM_COVERAGE}% for " + ", ".join(failing))
+        raise SystemExit("Line coverage too low for " + ", ".join(failing))
 
 
 def main():
@@ -191,7 +217,20 @@ def main():
         run_tests(args.cc, build_dir, args.sanitize)
         if args.sanitize:
             return
-        coverage = {source: read_coverage(args.gcov, build_dir, source) for source in SOURCES}
+        coverage = {
+            source: (
+                read_coverage(args.gcov, build_dir, source, source),
+                MINIMUM_COVERAGE,
+                True,
+            )
+            for source in SOURCES
+        }
+        for header, test in HEADER_TESTS:
+            coverage[header] = (
+                read_coverage(args.gcov, build_dir, test, header),
+                HEADER_COVERAGE,
+                False,
+            )
         report_coverage(coverage, args.report)
 
 
