@@ -8,6 +8,7 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
 
+#include <linux/property.h>
 #include <linux/spi/spi.h>
 
 #include <media/dvb_frontend.h>
@@ -1881,9 +1882,10 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 				    struct cxd2880_config *cfg)
 {
 	int ret;
+	u32 speed_hz;
 	enum cxd2880_tnrdmd_chip_id chipid =
 					CXD2880_TNRDMD_CHIP_ID_UNKNOWN;
-	static struct cxd2880_priv *priv;
+	struct cxd2880_priv *priv;
 	u8 data = 0;
 
 	if (!fe) {
@@ -1902,14 +1904,21 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 	memcpy(&fe->ops, &cxd2880_dvbt_t2_ops,
 	       sizeof(struct dvb_frontend_ops));
 
+	ret = device_property_read_u32(&cfg->spi->dev, "spi-max-frequency",
+				       &speed_hz);
+	if (ret)
+		speed_hz = cfg->spi->max_speed_hz;
+
 	ret = cxd2880_spi_device_initialize(&priv->spi_device,
 					    CXD2880_SPI_MODE_0,
-					    55000000);
+					    speed_hz);
 	if (ret) {
 		pr_err("spi_device_initialize failed. %d\n", ret);
 		kfree(priv);
 		return NULL;
 	}
+	dev_info(&cfg->spi->dev, "SPI max frequency=%u Hz\n",
+		 cfg->spi->max_speed_hz);
 
 	ret = cxd2880_spi_device_create_spi(&priv->cxd2880_spi,
 					    &priv->spi_device);
@@ -1939,6 +1948,7 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 		kfree(priv);
 		return NULL;
 	}
+	dev_info(&cfg->spi->dev, "chip id register 0xfd raw=0x%02x\n", data);
 
 	chipid = (enum cxd2880_tnrdmd_chip_id)data;
 	if (chipid != CXD2880_TNRDMD_CHIP_ID_CXD2880_ES1_0X &&
