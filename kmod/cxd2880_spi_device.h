@@ -10,10 +10,13 @@
 #ifndef CXD2880_SPI_DEVICE_H
 #define CXD2880_SPI_DEVICE_H
 
+#include <linux/atomic.h>
+
 #include "cxd2880_spi.h"
 
 struct cxd2880_spi_device {
 	struct spi_device *spi;
+	atomic_t err_count;	/* failed transfers, for debugfs */
 };
 
 int cxd2880_spi_device_initialize(struct cxd2880_spi_device *spi_device,

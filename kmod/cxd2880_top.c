@@ -8,7 +8,10 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
 
+#include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/property.h>
+#include <linux/seq_file.h>
 #include <linux/spi/spi.h>
 
 #include <media/dvb_frontend.h>
@@ -45,7 +48,17 @@ struct cxd2880_priv {
 	unsigned long ucblock_update;
 	unsigned long ucblock_interval;
 	enum fe_status s;
+	struct dentry *dbg_dir;
+	u8 dbg_tgt;	/* regs file: target, bank, address, length */
+	u8 dbg_bank;
+	u8 dbg_addr;
+	u16 dbg_len;
+	ktime_t dbg_last;	/* status reads are rate limited */
+	u32 init_fail;		/* cxd2880_init() failures, under spi_mutex */
+	u32 init_enotty;	/* ... of which chip id/state invalid */
 };
+
+static void cxd2880_debugfs_remove(struct cxd2880_priv *priv);
 
 static int cxd2880_pre_bit_err_t(struct cxd2880_tnrdmd *tnrdmd,
 				 u32 *pre_bit_err, u32 *pre_bit_count)
@@ -486,6 +499,7 @@ static void cxd2880_release(struct dvb_frontend *fe)
 		return;
 	}
 	priv = fe->demodulator_priv;
+	cxd2880_debugfs_remove(priv);
 	kfree(priv);
 }
 
@@ -521,8 +535,11 @@ static int cxd2880_init(struct dvb_frontend *fe)
 	}
 	ret = cxd2880_integ_init(&priv->tnrdmd);
 	if (ret) {
+		priv->init_fail++;
+		if (ret == -ENOTTY)
+			priv->init_enotty++;
 		mutex_unlock(priv->spi_mutex);
-		pr_err("cxd2880 integ init failed %d\n", ret);
+		dev_err_ratelimited(&priv->spi->dev, "integ init failed %d\n", ret);
 		return ret;
 	}
 
@@ -1399,7 +1416,7 @@ static int cxd2880_tune(struct dvb_frontend *fe,
 	if (retune) {
 		ret = cxd2880_set_frontend(fe);
 		if (ret) {
-			pr_err("cxd2880_set_frontend failed %d\n", ret);
+			pr_err_ratelimited("cxd2880_set_frontend failed %d\n", ret);
 			return ret;
 		}
 	}
@@ -1878,6 +1895,365 @@ static struct dvb_frontend_ops cxd2880_dvbt_t2_ops = {
 	.get_frontend_algo = cxd2880_get_frontend_algo,
 };
 
+#ifdef CONFIG_DEBUG_FS
+/*
+ * debugfs: /sys/kernel/debug/cxd2880/<spi device>/
+ *   status   key=value monitor snapshot, read under spi_mutex
+ *   chip_id  rereads SYS bank 0x00 register 0xfd
+ *   regs     write "<sys|dmd> <bank> <addr> <len>", read back a hex dump
+ * Values that cannot be read in the current state are printed as "na".
+ */
+#define CXD2880_DBG_MIN_INTERVAL_MS 200
+
+static struct dentry *cxd2880_dbg_root;
+
+static void dbg_int(struct seq_file *m, const char *key, int ret, long val)
+{
+	if (ret)
+		seq_printf(m, "%s=na\n", key);
+	else
+		seq_printf(m, "%s=%ld\n", key, val);
+}
+
+static void dbg_ratio(struct seq_file *m, const char *key, int ret,
+		      u32 err, u32 cnt)
+{
+	if (ret)
+		seq_printf(m, "%s_err=na\n%s_cnt=na\n", key, key);
+	else
+		seq_printf(m, "%s_err=%u\n%s_cnt=%u\n", key, err, key, cnt);
+}
+
+static void dbg_status_t(struct seq_file *m, struct cxd2880_tnrdmd *t)
+{
+	struct cxd2880_dvbt_tpsinfo tps;
+	enum cxd2880_dvbt_mode mode;
+	enum cxd2880_dvbt_guard guard;
+	enum cxd2880_tnrdmd_spectrum_sense sense;
+	u8 sync = 0, ts_lock = 0, unlock = 0, ssi = 0;
+	u32 err = 0, cnt = 0;
+	int ret, val = 0;
+
+	ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(t, &sync, &ts_lock, &unlock);
+	if (ret == -EAGAIN)
+		ret = 0;
+	dbg_int(m, "sync_state", ret, sync);
+	dbg_int(m, "ts_lock", ret, ts_lock);
+	dbg_int(m, "unlock_detected", ret, unlock);
+
+	ret = cxd2880_tnrdmd_dvbt_mon_mode_guard(t, &mode, &guard);
+	dbg_int(m, "mode", ret, mode);
+	dbg_int(m, "guard", ret, guard);
+
+	ret = cxd2880_tnrdmd_dvbt_mon_tps_info(t, &tps);
+	dbg_int(m, "tps_constellation", ret, tps.constellation);
+	dbg_int(m, "tps_hierarchy", ret, tps.hierarchy);
+	dbg_int(m, "tps_rate_hp", ret, tps.rate_hp);
+	dbg_int(m, "tps_rate_lp", ret, tps.rate_lp);
+	dbg_int(m, "tps_guard", ret, tps.guard);
+	dbg_int(m, "tps_mode", ret, tps.mode);
+	dbg_int(m, "tps_fnum", ret, tps.fnum);
+	dbg_int(m, "tps_length_indicator", ret, tps.length_indicator);
+	dbg_int(m, "tps_cell_id", ret, tps.cell_id);
+	dbg_int(m, "tps_cell_id_ok", ret, tps.cell_id_ok);
+
+	ret = cxd2880_tnrdmd_dvbt_mon_carrier_offset(t, &val);
+	dbg_int(m, "carrier_offset_hz", ret, val);
+	ret = cxd2880_tnrdmd_dvbt_mon_sampling_offset(t, &val);
+	dbg_int(m, "sampling_offset", ret, val);
+	ret = cxd2880_tnrdmd_dvbt_mon_snr(t, &val);
+	dbg_int(m, "snr_mdb", ret, val);
+	ret = cxd2880_tnrdmd_dvbt_mon_ssi(t, &ssi);
+	dbg_int(m, "ssi_pct", ret, ssi);
+	ret = cxd2880_tnrdmd_dvbt_mon_spectrum_sense(t, &sense);
+	dbg_int(m, "spectrum_inv", ret, sense);
+	ret = cxd2880_tnrdmd_dvbt_mon_packet_error_number(t, &err);
+	dbg_int(m, "packet_errors", ret, err);
+
+	ret = cxd2880_pre_bit_err_t(t, &err, &cnt);
+	dbg_ratio(m, "pre_bit", ret, err, cnt);
+	ret = cxd2880_post_bit_err_t(t, &err, &cnt);
+	dbg_ratio(m, "post_bit", ret, err, cnt);
+	ret = cxd2880_read_block_err_t(t, &err, &cnt);
+	dbg_ratio(m, "block", ret, err, cnt);
+}
+
+static void dbg_status_t2(struct seq_file *m, struct cxd2880_tnrdmd *t)
+{
+	struct cxd2880_dvbt2_ofdm ofdm;
+	struct cxd2880_dvbt2_l1pre l1pre;
+	struct cxd2880_dvbt2_plp plp;
+	struct cxd2880_dvbt2_l1post l1post;
+	struct cxd2880_dvbt2_bbheader bbh;
+	enum cxd2880_dvbt2_profile profile;
+	enum cxd2880_dvbt2_version ver;
+	u8 sync = 0, ts_lock = 0, unlock = 0, ssi = 0, num_plps = 0, plp_err = 0;
+	u8 l1_change = 0;
+	u8 plp_ids[256];
+	u32 err = 0, cnt = 0;
+	int ret, val = 0;
+
+	ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(t, &sync, &ts_lock, &unlock);
+	if (ret == -EAGAIN)
+		ret = 0;
+	dbg_int(m, "sync_state", ret, sync);
+	dbg_int(m, "ts_lock", ret, ts_lock);
+	dbg_int(m, "unlock_detected", ret, unlock);
+
+	ret = cxd2880_tnrdmd_dvbt2_mon_ofdm(t, &ofdm);
+	dbg_int(m, "ofdm_mixed", ret, ofdm.mixed);
+	dbg_int(m, "ofdm_miso", ret, ofdm.is_miso);
+	dbg_int(m, "ofdm_mode", ret, ofdm.mode);
+	dbg_int(m, "ofdm_gi", ret, ofdm.gi);
+	dbg_int(m, "ofdm_pp", ret, ofdm.pp);
+	dbg_int(m, "ofdm_bw_ext", ret, ofdm.bw_ext);
+	dbg_int(m, "ofdm_papr", ret, ofdm.papr);
+	dbg_int(m, "ofdm_num_symbols", ret, ofdm.num_symbols);
+
+	ret = cxd2880_tnrdmd_dvbt2_mon_l1_pre(t, &l1pre);
+	dbg_int(m, "l1pre_type", ret, l1pre.type);
+	dbg_int(m, "l1pre_t2_version", ret, l1pre.t2_version);
+	dbg_int(m, "l1pre_t2_base_lite", ret, l1pre.t2_base_lite);
+	dbg_int(m, "l1pre_cell_id", ret, l1pre.cell_id);
+	dbg_int(m, "l1pre_network_id", ret, l1pre.network_id);
+	dbg_int(m, "l1pre_sys_id", ret, l1pre.sys_id);
+	dbg_int(m, "l1pre_tx_id_availability", ret, l1pre.tx_id_availability);
+	dbg_int(m, "l1pre_num_frames", ret, l1pre.num_frames);
+	dbg_int(m, "l1pre_num_rf_freqs", ret, l1pre.num_rf_freqs);
+	dbg_int(m, "l1pre_fft_mode", ret, l1pre.fft_mode);
+	dbg_int(m, "l1pre_gi", ret, l1pre.gi);
+	dbg_int(m, "l1pre_pp", ret, l1pre.pp);
+	dbg_int(m, "l1pre_papr", ret, l1pre.papr);
+	dbg_int(m, "l1pre_l1_mod", ret, l1pre.mod);
+	dbg_int(m, "l1pre_l1_cr", ret, l1pre.cr);
+	dbg_int(m, "l1pre_num_symbols", ret, l1pre.num_symbols);
+	dbg_int(m, "l1pre_regen", ret, l1pre.regen);
+
+	ret = cxd2880_tnrdmd_dvbt2_mon_profile(t, &profile);
+	dbg_int(m, "t2_profile", ret, profile);
+	ret = cxd2880_tnrdmd_dvbt2_mon_version(t, &ver);
+	dbg_int(m, "t2_version", ret, ver);
+	ret = cxd2880_tnrdmd_dvbt2_mon_l1_post(t, &l1post);
+	dbg_int(m, "l1post_num_plps", ret, l1post.num_plps);
+	dbg_int(m, "l1post_num_aux", ret, l1post.num_aux);
+	dbg_int(m, "l1post_rf_idx", ret, l1post.rf_idx);
+	dbg_int(m, "l1post_freq", ret, l1post.freq);
+	dbg_int(m, "l1post_fef_type", ret, l1post.fef_type);
+	dbg_int(m, "l1post_fef_length", ret, l1post.fef_length);
+	dbg_int(m, "l1post_fef_intvl", ret, l1post.fef_intvl);
+	ret = cxd2880_tnrdmd_dvbt2_mon_l1_change(t, &l1_change);
+	dbg_int(m, "l1_change", ret, l1_change);
+	ret = cxd2880_tnrdmd_dvbt2_mon_bbheader(t, CXD2880_DVBT2_PLP_DATA, &bbh);
+	dbg_int(m, "bbh_ccm", ret, bbh.is_constant_coding_modulation);
+	dbg_int(m, "bbh_issy", ret, bbh.issy_indicator);
+	dbg_int(m, "bbh_npd", ret, bbh.null_packet_deletion);
+	dbg_int(m, "bbh_plp_mode", ret, bbh.plp_mode);
+	ret = cxd2880_tnrdmd_dvbt2_mon_data_plps(t, plp_ids, &num_plps);
+	dbg_int(m, "num_data_plps", ret, num_plps);
+	ret = cxd2880_tnrdmd_dvbt2_mon_active_plp(t, CXD2880_DVBT2_PLP_DATA, &plp);
+	dbg_int(m, "plp_id", ret, plp.id);
+	dbg_int(m, "plp_constell", ret, plp.constell);
+	dbg_int(m, "plp_cr", ret, plp.plp_cr);
+	dbg_int(m, "plp_rot", ret, plp.rot);
+	dbg_int(m, "plp_fec", ret, plp.fec);
+	dbg_int(m, "plp_til_len", ret, plp.til_len);
+	dbg_int(m, "plp_til_type", ret, plp.til_type);
+	dbg_int(m, "plp_frm_int", ret, plp.frm_int);
+	dbg_int(m, "plp_num_blocks_max", ret, plp.num_blocks_max);
+	ret = cxd2880_tnrdmd_dvbt2_mon_data_plp_error(t, &plp_err);
+	dbg_int(m, "plp_error", ret, plp_err);
+
+	ret = cxd2880_tnrdmd_dvbt2_mon_carrier_offset(t, &val);
+	dbg_int(m, "carrier_offset_hz", ret, val);
+	ret = cxd2880_tnrdmd_dvbt2_mon_sampling_offset(t, &val);
+	dbg_int(m, "sampling_offset", ret, val);
+	ret = cxd2880_tnrdmd_dvbt2_mon_snr(t, &val);
+	dbg_int(m, "snr_mdb", ret, val);
+	ret = cxd2880_tnrdmd_dvbt2_mon_ssi(t, &ssi);
+	dbg_int(m, "ssi_pct", ret, ssi);
+	ret = cxd2880_tnrdmd_dvbt2_mon_packet_error_number(t, &err);
+	dbg_int(m, "packet_errors", ret, err);
+
+	ret = cxd2880_pre_bit_err_t2(t, &err, &cnt);
+	dbg_ratio(m, "pre_bit", ret, err, cnt);
+	ret = cxd2880_post_bit_err_t2(t, &err, &cnt);
+	dbg_ratio(m, "post_bit", ret, err, cnt);
+	ret = cxd2880_read_block_err_t2(t, &err, &cnt);
+	dbg_ratio(m, "block", ret, err, cnt);
+}
+
+static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
+{
+	struct cxd2880_priv *priv = m->private;
+	struct cxd2880_tnrdmd *t = &priv->tnrdmd;
+	u16 cpu = 0;
+	int ret, val = 0;
+	s64 wait_ms;
+
+	/* each read costs ~40 SPI transactions: keep pollers from starving TS */
+	wait_ms = CXD2880_DBG_MIN_INTERVAL_MS -
+		  ktime_ms_delta(ktime_get(), READ_ONCE(priv->dbg_last));
+	if (wait_ms > 0 && msleep_interruptible(wait_ms))
+		return -EINTR;
+	if (mutex_lock_interruptible(priv->spi_mutex))
+		return -EINTR;
+	priv->dbg_last = ktime_get();
+	seq_printf(m, "state=%d\nsys=%d\nfreq_khz=%u\nbw_mhz=%d\n",
+		   t->state, t->sys, t->frequency_khz, t->bandwidth);
+	seq_printf(m, "spi_err=%d\ninit_fail=%u\ninit_enotty=%u\n",
+		   atomic_read(&priv->spi_device.err_count),
+		   priv->init_fail, priv->init_enotty);
+	if (t->state == CXD2880_TNRDMD_STATE_ACTIVE) {
+		ret = cxd2880_tnrdmd_mon_internal_cpu_status(t, &cpu);
+		dbg_int(m, "cpu_status", ret, cpu);
+		ret = cxd2880_tnrdmd_mon_rf_lvl(t, &val);
+		dbg_int(m, "rf_level_mdbm", ret, val);
+		if (t->sys == CXD2880_DTV_SYS_DVBT)
+			dbg_status_t(m, t);
+		else if (t->sys == CXD2880_DTV_SYS_DVBT2)
+			dbg_status_t2(m, t);
+	}
+	mutex_unlock(priv->spi_mutex);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_status);
+
+static int cxd2880_dbg_chip_id_show(struct seq_file *m, void *v)
+{
+	struct cxd2880_priv *priv = m->private;
+	u8 data = 0;
+	int ret;
+
+	if (mutex_lock_interruptible(priv->spi_mutex))
+		return -EINTR;
+	ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_SYS,
+				    0x00, 0x00);
+	if (!ret)
+		ret = priv->regio.read_regs(&priv->regio, CXD2880_IO_TGT_SYS,
+					    0xfd, &data, 1);
+	mutex_unlock(priv->spi_mutex);
+	if (ret)
+		seq_printf(m, "raw=na err=%d valid=0\n", ret);
+	else
+		seq_printf(m, "raw=0x%02x valid=%d\n", data,
+			   data == CXD2880_TNRDMD_CHIP_ID_CXD2880_ES1_0X ||
+			   data == CXD2880_TNRDMD_CHIP_ID_CXD2880_ES1_11);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_chip_id);
+
+static int cxd2880_dbg_regs_show(struct seq_file *m, void *v)
+{
+	struct cxd2880_priv *priv = m->private;
+	enum cxd2880_io_tgt tgt;
+	u8 *buf;
+	int ret, i;
+
+	if (!priv->dbg_len)
+		return 0;
+	buf = kmalloc(priv->dbg_len, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+	tgt = priv->dbg_tgt ? CXD2880_IO_TGT_DMD : CXD2880_IO_TGT_SYS;
+	if (mutex_lock_interruptible(priv->spi_mutex)) {
+		kfree(buf);
+		return -EINTR;
+	}
+	ret = priv->regio.write_reg(&priv->regio, tgt, 0x00, priv->dbg_bank);
+	if (!ret)
+		ret = priv->regio.read_regs(&priv->regio, tgt, priv->dbg_addr,
+					    buf, priv->dbg_len);
+	mutex_unlock(priv->spi_mutex);
+	if (ret) {
+		seq_printf(m, "err=%d\n", ret);
+	} else {
+		for (i = 0; i < priv->dbg_len; i++)
+			seq_printf(m, "%02x%s", buf[i], (i % 16 == 15 ||
+				   i == priv->dbg_len - 1) ? "\n" : " ");
+	}
+	kfree(buf);
+	return 0;
+}
+
+static int cxd2880_dbg_regs_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, cxd2880_dbg_regs_show, inode->i_private);
+}
+
+static ssize_t cxd2880_dbg_regs_write(struct file *file,
+				      const char __user *ubuf,
+				      size_t count, loff_t *ppos)
+{
+	struct cxd2880_priv *priv =
+		((struct seq_file *)file->private_data)->private;
+	char kbuf[48], tgt[4];
+	unsigned int bank, addr, len;
+
+	if (count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, ubuf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+	if (sscanf(kbuf, "%3s %i %i %i", tgt, &bank, &addr, &len) != 4)
+		return -EINVAL;
+	if (bank > 0xff || addr > 0xff || !len || addr + len > 0x100)
+		return -EINVAL;
+	if (!strcmp(tgt, "sys"))
+		priv->dbg_tgt = 0;
+	else if (!strcmp(tgt, "dmd"))
+		priv->dbg_tgt = 1;
+	else
+		return -EINVAL;
+	priv->dbg_bank = bank;
+	priv->dbg_addr = addr;
+	priv->dbg_len = len;
+	return count;
+}
+
+static const struct file_operations cxd2880_dbg_regs_fops = {
+	.owner = THIS_MODULE,
+	.open = cxd2880_dbg_regs_open,
+	.read = seq_read,
+	.write = cxd2880_dbg_regs_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
+{
+	priv->dbg_dir = debugfs_create_dir(dev_name(&priv->spi->dev),
+					   cxd2880_dbg_root);
+	debugfs_create_file("status", 0400, priv->dbg_dir, priv,
+			    &cxd2880_dbg_status_fops);
+	debugfs_create_file("chip_id", 0400, priv->dbg_dir, priv,
+			    &cxd2880_dbg_chip_id_fops);
+	debugfs_create_file("regs", 0600, priv->dbg_dir, priv,
+			    &cxd2880_dbg_regs_fops);
+}
+
+static void cxd2880_debugfs_remove(struct cxd2880_priv *priv)
+{
+	debugfs_remove_recursive(priv->dbg_dir);
+	priv->dbg_dir = NULL;
+}
+
+static int __init cxd2880_module_init(void)
+{
+	cxd2880_dbg_root = debugfs_create_dir("cxd2880", NULL);
+	return 0;
+}
+
+static void __exit cxd2880_module_exit(void)
+{
+	debugfs_remove_recursive(cxd2880_dbg_root);
+}
+module_init(cxd2880_module_init);
+module_exit(cxd2880_module_exit);
+#else
+static void cxd2880_debugfs_create(struct cxd2880_priv *priv) {}
+static void cxd2880_debugfs_remove(struct cxd2880_priv *priv) {}
+#endif
+
 struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 				    struct cxd2880_config *cfg)
 {
@@ -1959,6 +2335,7 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 	}
 
 	fe->demodulator_priv = priv;
+	cxd2880_debugfs_create(priv);
 	pr_info("CXD2880 driver version: Ver %s\n",
 		CXD2880_TNRDMD_DRIVER_VERSION);
 

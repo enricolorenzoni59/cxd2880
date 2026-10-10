@@ -32,8 +32,10 @@ static int cxd2880_spi_device_write(struct cxd2880_spi *spi,
 	spi_message_add_tail(&tx, &msg);
 	result = spi_sync(spi_device->spi, &msg);
 
-	if (result < 0)
+	if (result < 0) {
+		atomic_inc(&spi_device->err_count);
 		return -EIO;
+	}
 
 	return 0;
 }
@@ -55,8 +57,10 @@ static int cxd2880_spi_device_write_read(struct cxd2880_spi *spi,
 
 	result = spi_write_then_read(spi_device->spi, tx_data,
 				     tx_size, rx_data, rx_size);
-	if (result < 0)
+	if (result < 0) {
+		atomic_inc(&spi_device->err_count);
 		return -EIO;
+	}
 
 	return 0;
 }
