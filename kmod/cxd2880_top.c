@@ -56,6 +56,8 @@ struct cxd2880_priv {
 	ktime_t dbg_last;	/* status reads are rate limited */
 	u32 init_fail;		/* cxd2880_init() failures, under spi_mutex */
 	u32 init_enotty;	/* ... of which chip id/state invalid */
+	/* LNA thresholds set through debugfs, rewritten by every chip init */
+	struct cxd2880_tnrdmd_lna_thrs_tbl_air lna_tbl;
 };
 
 static void cxd2880_debugfs_remove(struct cxd2880_priv *priv);
@@ -2082,12 +2084,23 @@ static void dbg_status_t2(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	dbg_ratio(m, "block", ret, err, cnt);
 }
 
+static int dbg_read_dmd(struct cxd2880_tnrdmd *t, u8 bank, u8 addr, u8 *val)
+{
+	int ret;
+
+	ret = t->io->write_reg(t->io, CXD2880_IO_TGT_DMD, 0x00, bank);
+	if (ret)
+		return ret;
+	return t->io->read_regs(t->io, CXD2880_IO_TGT_DMD, addr, val, 1);
+}
+
 static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 {
 	struct cxd2880_priv *priv = m->private;
 	struct cxd2880_tnrdmd *t = &priv->tnrdmd;
 	u16 cpu = 0;
 	int ret, val = 0;
+	u8 b = 0;
 	s64 wait_ms;
 
 	/* each read costs ~40 SPI transactions: keep pollers from starving TS */
@@ -2108,6 +2121,14 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 		dbg_int(m, "cpu_status", ret, cpu);
 		ret = cxd2880_tnrdmd_mon_rf_lvl(t, &val);
 		dbg_int(m, "rf_level_mdbm", ret, val);
+		/*
+		 * Not in the SDK, meaning unknown: strong channels lock in one
+		 * of two states, ~33 dB SNR with 0x28 here and ~26.5 dB with
+		 * 0x30; weak channels always read 0x30. The LNA threshold table
+		 * does not move it.
+		 */
+		ret = dbg_read_dmd(t, 0x14, 0x58, &b);
+		dbg_int(m, "gain_code", ret, b);
 		if (t->sys == CXD2880_DTV_SYS_DVBT)
 			dbg_status_t(m, t);
 		else if (t->sys == CXD2880_DTV_SYS_DVBT2)
@@ -2180,13 +2201,49 @@ static int cxd2880_dbg_regs_open(struct inode *inode, struct file *file)
 	return single_open(file, cxd2880_dbg_regs_show, inode->i_private);
 }
 
+static int cxd2880_dbg_regs_poke(struct cxd2880_priv *priv, char *p)
+{
+	enum cxd2880_io_tgt tgt;
+	unsigned int bank, addr, v;
+	u8 data[16];
+	char *tok;
+	int n = 0, ret;
+
+	tok = strsep(&p, " ");
+	if (!tok || (strcmp(tok, "sys") && strcmp(tok, "dmd")))
+		return -EINVAL;
+	tgt = tok[0] == 's' ? CXD2880_IO_TGT_SYS : CXD2880_IO_TGT_DMD;
+	if (sscanf(p ?: "", "%i %i", &bank, &addr) != 2 || bank > 0xff ||
+	    addr > 0xff)
+		return -EINVAL;
+	strsep(&p, " ");
+	strsep(&p, " ");
+	while ((tok = strsep(&p, " \n"))) {
+		if (!*tok)
+			continue;
+		if (n == ARRAY_SIZE(data) || kstrtouint(tok, 0, &v) || v > 0xff)
+			return -EINVAL;
+		data[n++] = v;
+	}
+	if (!n || addr + n > 0x100)
+		return -EINVAL;
+
+	if (mutex_lock_interruptible(priv->spi_mutex))
+		return -EINTR;
+	ret = priv->regio.write_reg(&priv->regio, tgt, 0x00, bank);
+	if (!ret)
+		ret = priv->regio.write_regs(&priv->regio, tgt, addr, data, n);
+	mutex_unlock(priv->spi_mutex);
+	return ret;
+}
+
 static ssize_t cxd2880_dbg_regs_write(struct file *file,
 				      const char __user *ubuf,
 				      size_t count, loff_t *ppos)
 {
 	struct cxd2880_priv *priv =
 		((struct seq_file *)file->private_data)->private;
-	char kbuf[48], tgt[4];
+	char kbuf[128], tgt[4];
 	unsigned int bank, addr, len;
 
 	if (count >= sizeof(kbuf))
@@ -2194,6 +2251,9 @@ static ssize_t cxd2880_dbg_regs_write(struct file *file,
 	if (copy_from_user(kbuf, ubuf, count))
 		return -EFAULT;
 	kbuf[count] = '\0';
+	/* "w <sys|dmd> <bank> <addr> <byte>..." writes up to 16 bytes */
+	if (kbuf[0] == 'w' && kbuf[1] == ' ')
+		return cxd2880_dbg_regs_poke(priv, kbuf + 2) ?: count;
 	if (sscanf(kbuf, "%3s %i %i %i", tgt, &bank, &addr, &len) != 4)
 		return -EINVAL;
 	if (bank > 0xff || addr > 0xff || !len || addr + len > 0x100)
@@ -2219,6 +2279,88 @@ static const struct file_operations cxd2880_dbg_regs_fops = {
 	.release = single_release,
 };
 
+/*
+ * lna_thrs: "<off_on> <on_off>" applies one threshold pair to all 24 entries
+ * of the air table, "default" goes back to the SDK values. The table pointer
+ * makes every later chip init write it again; the registers are also updated
+ * now so the next tune uses them.
+ */
+static int cxd2880_dbg_lna_show(struct seq_file *m, void *v)
+{
+	struct cxd2880_priv *priv = m->private;
+
+	if (priv->tnrdmd.lna_thrs_tbl_air)
+		seq_printf(m, "%u %u\n", priv->lna_tbl.thrs[0].off_on,
+			   priv->lna_tbl.thrs[0].on_off);
+	else
+		seq_puts(m, "default\n");
+	return 0;
+}
+
+static int cxd2880_dbg_lna_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, cxd2880_dbg_lna_show, inode->i_private);
+}
+
+static ssize_t cxd2880_dbg_lna_write(struct file *file,
+				     const char __user *ubuf,
+				     size_t count, loff_t *ppos)
+{
+	struct cxd2880_priv *priv =
+		((struct seq_file *)file->private_data)->private;
+	struct cxd2880_tnrdmd *t = &priv->tnrdmd;
+	unsigned int off_on, on_off;
+	char kbuf[32];
+	int i, ret = 0;
+	u8 data[2];
+
+	if (count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, ubuf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+
+	if (sysfs_streq(kbuf, "default")) {
+		/* rf_init1() defaults for stationary_use, set in cxd2880_attach() */
+		off_on = 0x06;
+		on_off = 0x07;
+	} else if (sscanf(kbuf, "%i %i", &off_on, &on_off) != 2 ||
+		   off_on > 0xff || on_off > 0xff) {
+		return -EINVAL;
+	}
+
+	if (mutex_lock_interruptible(priv->spi_mutex))
+		return -EINTR;
+	if (sysfs_streq(kbuf, "default")) {
+		t->lna_thrs_tbl_air = NULL;
+	} else {
+		for (i = 0; i < ARRAY_SIZE(priv->lna_tbl.thrs); i++) {
+			priv->lna_tbl.thrs[i].off_on = off_on;
+			priv->lna_tbl.thrs[i].on_off = on_off;
+		}
+		t->lna_thrs_tbl_air = &priv->lna_tbl;
+	}
+	if (t->state != CXD2880_TNRDMD_STATE_UNKNOWN) {
+		data[0] = off_on;
+		data[1] = on_off;
+		ret = t->io->write_reg(t->io, CXD2880_IO_TGT_SYS, 0x00, 0x12);
+		for (i = 0; !ret && i < ARRAY_SIZE(priv->lna_tbl.thrs); i++)
+			ret = t->io->write_regs(t->io, CXD2880_IO_TGT_SYS,
+						0x10 + 6 * i, data, 2);
+	}
+	mutex_unlock(priv->spi_mutex);
+	return ret ? ret : count;
+}
+
+static const struct file_operations cxd2880_dbg_lna_fops = {
+	.owner = THIS_MODULE,
+	.open = cxd2880_dbg_lna_open,
+	.read = seq_read,
+	.write = cxd2880_dbg_lna_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
 static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 {
 	priv->dbg_dir = debugfs_create_dir(dev_name(&priv->spi->dev),
@@ -2229,6 +2371,8 @@ static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 			    &cxd2880_dbg_chip_id_fops);
 	debugfs_create_file("regs", 0600, priv->dbg_dir, priv,
 			    &cxd2880_dbg_regs_fops);
+	debugfs_create_file("lna_thrs", 0600, priv->dbg_dir, priv,
+			    &cxd2880_dbg_lna_fops);
 }
 
 static void cxd2880_debugfs_remove(struct cxd2880_priv *priv)
