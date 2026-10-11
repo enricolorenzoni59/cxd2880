@@ -2094,6 +2094,23 @@ static int dbg_read_dmd(struct cxd2880_tnrdmd *t, u8 bank, u8 addr, u8 *val)
 	return t->io->read_regs(t->io, CXD2880_IO_TGT_DMD, addr, val, 1);
 }
 
+/*
+ * Undocumented DMD 0x63:0x86 and 0x63:0x89, found by reading every register
+ * bank across channels visited in random order: ~1-3 on clean channels,
+ * ~37 at 26 dB SNR, ~170 at 18 dB, 100+ without lock. Probably error or
+ * noise counts; kept so they can be checked against the attenuator test.
+ */
+static void dbg_survey(struct seq_file *m, struct cxd2880_tnrdmd *t)
+{
+	u8 b = 0;
+	int ret;
+
+	ret = dbg_read_dmd(t, 0x63, 0x86, &b);
+	dbg_int(m, "err63_86", ret, b);
+	ret = dbg_read_dmd(t, 0x63, 0x89, &b);
+	dbg_int(m, "err63_89", ret, b);
+}
+
 static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 {
 	struct cxd2880_priv *priv = m->private;
@@ -2129,6 +2146,7 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 		 */
 		ret = dbg_read_dmd(t, 0x14, 0x58, &b);
 		dbg_int(m, "gain_code", ret, b);
+		dbg_survey(m, t);
 		if (t->sys == CXD2880_DTV_SYS_DVBT)
 			dbg_status_t(m, t);
 		else if (t->sys == CXD2880_DTV_SYS_DVBT2)
