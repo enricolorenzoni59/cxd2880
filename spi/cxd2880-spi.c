@@ -548,6 +548,29 @@ static int cxd2880_stop_feed(struct dvb_demux_feed *feed)
 	return ret;
 }
 
+/*
+ * Adapter numbers to try. Without an explicit adapter_nr module parameter, the
+ * number of the SPI bus comes first (spi0.0 -> adapter0, spi1.0 -> adapter1):
+ * the two SPI controllers probe in a different order from one boot to the next,
+ * and plain "first free number" follows that order. Any other free number is
+ * the fallback, so the tuner never disappears because its preferred one is taken.
+ */
+static void cxd2880_spi_adapter_nums(struct spi_device *spi, short *nums)
+{
+	int bus = spi->controller->bus_num;
+	int i, n = 0;
+
+	if (adapter_nr[0] != DVB_UNSET || bus < 0 || bus >= DVB_MAX_ADAPTERS) {
+		memcpy(nums, adapter_nr, sizeof(adapter_nr));
+		return;
+	}
+
+	nums[n++] = bus;
+	for (i = 0; i < DVB_MAX_ADAPTERS; i++)
+		if (i != bus)
+			nums[n++] = i;
+}
+
 static const struct of_device_id cxd2880_spi_of_match[] = {
 	{ .compatible = "sony,cxd2880" },
 	{ /* sentinel */ }
@@ -561,6 +584,7 @@ cxd2880_spi_probe(struct spi_device *spi)
 	int ret;
 	struct cxd2880_dvb_spi *dvb_spi = NULL;
 	struct cxd2880_config config;
+	short adapter_nums[DVB_MAX_ADAPTERS];
 
 	if (!spi) {
 		pr_err("invalid arg\n");
@@ -590,11 +614,12 @@ cxd2880_spi_probe(struct spi_device *spi)
 	config.spi = spi;
 	config.spi_mutex = &dvb_spi->spi_mutex;
 
+	cxd2880_spi_adapter_nums(spi, adapter_nums);
 	ret = dvb_register_adapter(&dvb_spi->adapter,
 				   "CXD2880",
 				   THIS_MODULE,
 				   &spi->dev,
-				   adapter_nr);
+				   adapter_nums);
 	if (ret < 0) {
 		pr_err("dvb_register_adapter() failed\n");
 		goto fail_adapter;
