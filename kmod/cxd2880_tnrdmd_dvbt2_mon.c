@@ -146,7 +146,8 @@ int cxd2880_tnrdmd_dvbt2_mon_carrier_offset(struct cxd2880_tnrdmd
 	case CXD2880_DTV_BW_6_MHZ:
 	case CXD2880_DTV_BW_7_MHZ:
 	case CXD2880_DTV_BW_8_MHZ:
-		*offset = -1 * ((*offset) * tnr_dmd->bandwidth / 940);
+		/* (int): the enum is unsigned, so negative offsets wrapped */
+		*offset = -1 * ((*offset) * (int)tnr_dmd->bandwidth / 940);
 		break;
 	default:
 		return -EINVAL;
