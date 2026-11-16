@@ -13,6 +13,7 @@
 #include <linux/property.h>
 #include <linux/seq_file.h>
 #include <linux/spi/spi.h>
+#include <linux/vmalloc.h>
 
 #include <media/dvb_frontend.h>
 #include <linux/int_log.h>
@@ -2379,6 +2380,96 @@ static const struct file_operations cxd2880_dbg_lna_fops = {
 	.release = single_release,
 };
 
+/*
+ * iqcap: experimental capture of the undocumented I/Q sample monitor, DMD bank
+ * 0x1b, 0x45-0x48 (two 12-bit two's complement values, I then Q; found
+ * 2026-11-16: zero mean, equal variance, uncorrelated, Gaussian like a
+ * time-domain OFDM baseband signal, fresh on every read).
+ * Write N (1..IQCAP_MAX) to capture N samples as fast as SPI allows; the SPI
+ * mutex is dropped every 256 samples so TS reads keep going. Read returns N
+ * records of 8 bytes, little endian: u32 ns since the first sample, s16 I,
+ * s16 Q. Not a stream: each read returns the sample present at that moment.
+ */
+#define IQCAP_MAX 262144
+
+struct cxd2880_iqcap_rec {
+	__le32 t_ns;
+	__le16 i;
+	__le16 q;
+};
+
+static struct cxd2880_iqcap_rec *iqcap_buf;
+static size_t iqcap_len;	/* bytes of valid data */
+static DEFINE_MUTEX(iqcap_lock);
+
+static s16 iqcap_s12(u8 hi, u8 lo)
+{
+	return (s16)((((hi & 0x0f) << 8) | lo) << 4) >> 4;
+}
+
+static ssize_t cxd2880_dbg_iqcap_write(struct file *file,
+				       const char __user *ubuf,
+				       size_t count, loff_t *ppos)
+{
+	struct cxd2880_priv *priv = file->private_data;
+	unsigned int n, k = 0, j;
+	ktime_t t0;
+	u8 d[4];
+	int ret = 0;
+
+	if (kstrtouint_from_user(ubuf, count, 0, &n) || !n || n > IQCAP_MAX)
+		return -EINVAL;
+	mutex_lock(&iqcap_lock);
+	if (!iqcap_buf)
+		iqcap_buf = vmalloc(IQCAP_MAX * sizeof(*iqcap_buf));
+	if (!iqcap_buf) {
+		mutex_unlock(&iqcap_lock);
+		return -ENOMEM;
+	}
+	iqcap_len = 0;
+	t0 = ktime_get();
+	while (k < n && !ret) {
+		if (mutex_lock_interruptible(priv->spi_mutex)) {
+			ret = -EINTR;
+			break;
+		}
+		ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_DMD,
+					    0x00, 0x1b);
+		for (j = 0; !ret && j < 256 && k < n; j++, k++) {
+			ret = priv->regio.read_regs(&priv->regio,
+						    CXD2880_IO_TGT_DMD, 0x45, d, 4);
+			iqcap_buf[k].t_ns = cpu_to_le32(ktime_to_ns(ktime_sub(ktime_get(), t0)));
+			iqcap_buf[k].i = cpu_to_le16(iqcap_s12(d[0], d[1]));
+			iqcap_buf[k].q = cpu_to_le16(iqcap_s12(d[2], d[3]));
+		}
+		mutex_unlock(priv->spi_mutex);
+		cond_resched();
+	}
+	iqcap_len = k * sizeof(*iqcap_buf);
+	mutex_unlock(&iqcap_lock);
+	return ret ? ret : count;
+}
+
+static ssize_t cxd2880_dbg_iqcap_read(struct file *file, char __user *ubuf,
+				      size_t count, loff_t *ppos)
+{
+	ssize_t r;
+
+	mutex_lock(&iqcap_lock);
+	r = iqcap_buf ? simple_read_from_buffer(ubuf, count, ppos, iqcap_buf,
+						 iqcap_len) : 0;
+	mutex_unlock(&iqcap_lock);
+	return r;
+}
+
+static const struct file_operations cxd2880_dbg_iqcap_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = cxd2880_dbg_iqcap_read,
+	.write = cxd2880_dbg_iqcap_write,
+	.llseek = default_llseek,
+};
+
 static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 {
 	priv->dbg_dir = debugfs_create_dir(dev_name(&priv->spi->dev),
@@ -2391,6 +2482,8 @@ static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 			    &cxd2880_dbg_regs_fops);
 	debugfs_create_file("lna_thrs", 0600, priv->dbg_dir, priv,
 			    &cxd2880_dbg_lna_fops);
+	debugfs_create_file("iqcap", 0600, priv->dbg_dir, priv,
+			    &cxd2880_dbg_iqcap_fops);
 }
 
 static void cxd2880_debugfs_remove(struct cxd2880_priv *priv)
@@ -2408,6 +2501,7 @@ static int __init cxd2880_module_init(void)
 static void __exit cxd2880_module_exit(void)
 {
 	debugfs_remove_recursive(cxd2880_dbg_root);
+	vfree(iqcap_buf);
 }
 module_init(cxd2880_module_init);
 module_exit(cxd2880_module_exit);
