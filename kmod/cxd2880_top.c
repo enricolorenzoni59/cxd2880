@@ -2470,6 +2470,79 @@ static const struct file_operations cxd2880_dbg_iqcap_fops = {
 	.llseek = default_llseek,
 };
 
+/*
+ * cpucmd: experimental access to the internal CPU command mailbox (issue #623).
+ * The RF level monitor writes {0x80, 0x00} to SYS bank 0x10, 0x5b-0x5c, waits
+ * ~2 ms, checks SYS 0x1a:0x15-0x16 == 0 and reads the result at 0x1a:0x11.
+ * Write "<b5b> <b5c> [wait_us]" to run one command atomically under the SPI
+ * mutex; read returns the 32 bytes of SYS 0x1a:0x10-0x2f captured after it.
+ */
+static u8 cpucmd_res[32];
+static int cpucmd_ret = -ENODATA;
+
+static ssize_t cxd2880_dbg_cpucmd_write(struct file *file,
+					const char __user *ubuf,
+					size_t count, loff_t *ppos)
+{
+	struct cxd2880_priv *priv = file->private_data;
+	unsigned int b5b, b5c, wait_us = 3000;
+	char kbuf[48];
+	u8 cmd[2];
+	int ret;
+
+	if (count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, ubuf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+	if (sscanf(kbuf, "%i %i %i", &b5b, &b5c, &wait_us) < 2 ||
+	    b5b > 0xff || b5c > 0xff || wait_us > 100000)
+		return -EINVAL;
+	cmd[0] = b5b;
+	cmd[1] = b5c;
+	if (mutex_lock_interruptible(priv->spi_mutex))
+		return -EINTR;
+	ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_SYS, 0x00, 0x10);
+	if (!ret)
+		ret = priv->regio.write_regs(&priv->regio, CXD2880_IO_TGT_SYS,
+					     0x5b, cmd, 2);
+	if (!ret) {
+		usleep_range(wait_us, wait_us + 500);
+		ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_SYS,
+					    0x00, 0x1a);
+	}
+	if (!ret)
+		ret = priv->regio.read_regs(&priv->regio, CXD2880_IO_TGT_SYS,
+					    0x10, cpucmd_res, sizeof(cpucmd_res));
+	mutex_unlock(priv->spi_mutex);
+	cpucmd_ret = ret;
+	return ret ? ret : count;
+}
+
+static ssize_t cxd2880_dbg_cpucmd_read(struct file *file, char __user *ubuf,
+				       size_t count, loff_t *ppos)
+{
+	char out[3 * sizeof(cpucmd_res) + 16];
+	int i, n = 0;
+
+	if (cpucmd_ret)
+		n = scnprintf(out, sizeof(out), "err=%d\n", cpucmd_ret);
+	else
+		for (i = 0; i < sizeof(cpucmd_res); i++)
+			n += scnprintf(out + n, sizeof(out) - n, "%02x%c",
+				       cpucmd_res[i],
+				       i == sizeof(cpucmd_res) - 1 ? '\n' : ' ');
+	return simple_read_from_buffer(ubuf, count, ppos, out, n);
+}
+
+static const struct file_operations cxd2880_dbg_cpucmd_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = cxd2880_dbg_cpucmd_read,
+	.write = cxd2880_dbg_cpucmd_write,
+	.llseek = default_llseek,
+};
+
 static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 {
 	priv->dbg_dir = debugfs_create_dir(dev_name(&priv->spi->dev),
@@ -2484,6 +2557,8 @@ static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 			    &cxd2880_dbg_lna_fops);
 	debugfs_create_file("iqcap", 0600, priv->dbg_dir, priv,
 			    &cxd2880_dbg_iqcap_fops);
+	debugfs_create_file("cpucmd", 0600, priv->dbg_dir, priv,
+			    &cxd2880_dbg_cpucmd_fops);
 }
 
 static void cxd2880_debugfs_remove(struct cxd2880_priv *priv)
