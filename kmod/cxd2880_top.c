@@ -1908,6 +1908,17 @@ static struct dvb_frontend_ops cxd2880_dvbt_t2_ops = {
  */
 #define CXD2880_DBG_MIN_INTERVAL_MS 200
 
+/*
+ * The tuner AGC word sits behind the DMD 0x00:0x21 gate, which the Sony
+ * sequences also use during init, tune and sleep. Reading it from status
+ * opens and closes that gate under spi_mutex on every read, so it is off by
+ * default and can be switched on at run time where it is wanted.
+ */
+static bool status_gated;
+module_param(status_gated, bool, 0644);
+MODULE_PARM_DESC(status_gated,
+		 "status also reads the gated tuner AGC word (agc_gain_raw)");
+
 static struct dentry *cxd2880_dbg_root;
 
 static void dbg_int(struct seq_file *m, const char *key, int ret, long val)
@@ -2095,21 +2106,143 @@ static int dbg_read_dmd(struct cxd2880_tnrdmd *t, u8 bank, u8 addr, u8 *val)
 	return t->io->read_regs(t->io, CXD2880_IO_TGT_DMD, addr, val, 1);
 }
 
+static int dbg_read_dmd_word(struct cxd2880_tnrdmd *t, u8 bank, u8 addr,
+			     u16 *val)
+{
+	u8 data[2];
+	int ret;
+
+	ret = t->io->write_reg(t->io, CXD2880_IO_TGT_DMD, 0x00, bank);
+	if (!ret)
+		ret = t->io->read_regs(t->io, CXD2880_IO_TGT_DMD, addr, data, 2);
+	if (!ret)
+		*val = (data[0] << 8) | data[1];
+	return ret;
+}
+
+/* Caller holds spi_mutex throughout the gate/read/restore sequence. */
+static int dbg_read_agc_gain(struct cxd2880_tnrdmd *t, u16 *val)
+{
+	u8 gate;
+	int ret, restore_ret;
+
+	ret = dbg_read_dmd(t, 0x00, 0x21, &gate);
+	if (ret)
+		return ret;
+
+	ret = t->io->write_reg(t->io, CXD2880_IO_TGT_DMD, 0x21, gate | 1);
+	if (!ret)
+		ret = dbg_read_dmd_word(t, 0xe1, 0x1a, val);
+	/* Also restore after a failed opening write: it may have reached the chip. */
+	restore_ret = t->io->write_reg(t->io, CXD2880_IO_TGT_DMD, 0x00, 0x00);
+	if (!restore_ret)
+		restore_ret = t->io->write_reg(t->io, CXD2880_IO_TGT_DMD, 0x21, gate);
+	return ret ? ret : restore_ret;
+}
+
 /*
- * Undocumented DMD 0x63:0x86 and 0x63:0x89, found by reading every register
- * bank across channels visited in random order: ~1-3 on clean channels,
- * ~37 at 26 dB SNR, ~170 at 18 dB, 100+ without lock. Probably error or
- * noise counts; kept so they can be checked against the attenuator test.
+ * Tuner AGC word, DMD 0xe1:0x1a-1b behind the 0x00:0x21 gate. The high byte
+ * went from 183 at -30 dBm to 251 at -80 dBm on a controlled level sweep
+ * (1.37 LSB per dB) and is pinned at 255 below about -83 dBm.
+ */
+static void dbg_status_agc(struct seq_file *m, struct cxd2880_tnrdmd *t)
+{
+	u16 word = 0;
+	int ret;
+
+	if (!status_gated)
+		return;
+	ret = dbg_read_agc_gain(t, &word);
+	dbg_int(m, "agc_gain_raw", ret, word);
+}
+
+/*
+ * Undocumented DVB-T demodulator monitors, identified on 2026-11-16 with a
+ * synthetic DVB-T signal while one stimulus at a time was varied (issue
+ * #623). These banks belong to the DVB-T demodulator, so the fields are not
+ * printed in DVB-T2. One chip and one 8K signal: the widths and units are
+ * measured, not specified, and the values are meaningless without sync.
+ *
+ * 0x12:0x63-64  echo delay, 14 bit two's complement, in elementary periods
+ *               (7/64 us at 8 MHz). Echoes of 457, 1371, 1828 and -457
+ *               samples read back exactly (the last as 0x3e37); 0x1fff means
+ *               no echo, printed as echo_present=0 and echo_delay_samples=na.
+ *               The complete word stays available as echo_delay_raw.
+ * 0x10:0x49-4a  same quantity unsigned, about 3 samples larger.
+ * 0x15:0xd0-d1  grows with the echo amplitude at a fixed delay; the scale
+ *               also depends on the delay, so it is a raw value.
+ * 0x10:0x50-51  integer carrier offset in carrier spacings (1116 Hz in 8K),
+ *               11 bit two's complement: -2/-8/-26 read 0x7fe/0x7f8/0x7e6.
+ * 0x10:0xe9     signed byte that followed the transmitter sample rate in the
+ *               lab (about 1.4 ppm per LSB between -80 and +80 ppm, offset
+ *               near -11). On the live SFN signals of rpi244/rpi251 it did
+ *               not follow sampling_offset and wrapped between reads, so it
+ *               is the low byte of something wider: raw value, no unit.
+ *
+ * Field check on 2026-11-17 (rpi244/rpi251, real SFN): a stable echo delay
+ * of 609 samples (66.6 us) with spread 610-611 on one mux, 0x1fff on a
+ * single-path mux, cfo_int_carriers equal to round(carrier_offset_hz / 1116)
+ * on five readings. Without TS lock every one of these registers returns
+ * noise, so they are printed as "na" unless the caller saw ts_lock.
+ */
+static void dbg_status_channel(struct seq_file *m, struct cxd2880_tnrdmd *t,
+			       bool locked)
+{
+	static const char * const keys[] = {
+		"echo_delay_raw", "echo_present", "echo_delay_samples",
+		"echo_spread_samples", "echo_level_raw", "cfo_int_carriers",
+		"timing_err_raw",
+	};
+	u16 word = 0;
+	u8 byte = 0;
+	int ret, val;
+	size_t i;
+
+	if (!locked) {
+		for (i = 0; i < ARRAY_SIZE(keys); i++)
+			dbg_int(m, keys[i], -ENODATA, 0);
+		return;
+	}
+	ret = dbg_read_dmd_word(t, 0x12, 0x63, &word);
+	dbg_int(m, "echo_delay_raw", ret, word);
+	val = word & 0x3fff;
+	dbg_int(m, "echo_present", ret, val != 0x1fff);
+	dbg_int(m, "echo_delay_samples", ret ? ret : val == 0x1fff,
+		val & 0x2000 ? val - 0x4000 : val);
+	ret = dbg_read_dmd_word(t, 0x10, 0x49, &word);
+	dbg_int(m, "echo_spread_samples", ret, word);
+	ret = dbg_read_dmd_word(t, 0x15, 0xd0, &word);
+	dbg_int(m, "echo_level_raw", ret, word);
+	ret = dbg_read_dmd_word(t, 0x10, 0x50, &word);
+	val = word & 0x07ff;
+	dbg_int(m, "cfo_int_carriers", ret, val & 0x0400 ? val - 0x0800 : val);
+	ret = dbg_read_dmd(t, 0x10, 0xe9, &byte);
+	dbg_int(m, "timing_err_raw", ret, (s8)byte);
+}
+
+/*
+ * Undocumented DMD 0x63:0x86-87 and 0x63:0x89-8a (DVB-T only, zero in
+ * DVB-T2): quality estimators that rise as the signal degrades. On a
+ * controlled level sweep both words read about 1400 at 24 dB SNR, 12800 at
+ * 12 dB and 50000 at 3 dB; 0x89 also rises with an echo at constant level.
+ * Single reads can be far off and the words mean nothing without sync:
+ * average them and use them only when locked.
  */
 static void dbg_survey(struct seq_file *m, struct cxd2880_tnrdmd *t)
 {
-	u8 b = 0;
+	u8 data[2] = { 0 };
 	int ret;
 
-	ret = dbg_read_dmd(t, 0x63, 0x86, &b);
-	dbg_int(m, "err63_86", ret, b);
-	ret = dbg_read_dmd(t, 0x63, 0x89, &b);
-	dbg_int(m, "err63_89", ret, b);
+	ret = t->io->write_reg(t->io, CXD2880_IO_TGT_DMD, 0x00, 0x63);
+	if (!ret)
+		ret = t->io->read_regs(t->io, CXD2880_IO_TGT_DMD, 0x86, data, 2);
+	/* Preserve the historical byte fields; add explicit complete-word fields. */
+	dbg_int(m, "err63_86", ret, data[0]);
+	dbg_int(m, "err63_86_word", ret, (data[0] << 8) | data[1]);
+	if (!ret)
+		ret = t->io->read_regs(t->io, CXD2880_IO_TGT_DMD, 0x89, data, 2);
+	dbg_int(m, "err63_89", ret, data[0]);
+	dbg_int(m, "err63_89_word", ret, (data[0] << 8) | data[1]);
 }
 
 static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
@@ -2121,7 +2254,7 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 	u8 b = 0;
 	s64 wait_ms;
 
-	/* each read costs ~40 SPI transactions: keep pollers from starving TS */
+	/* Keep status pollers from starving TS reads. */
 	wait_ms = CXD2880_DBG_MIN_INTERVAL_MS -
 		  ktime_ms_delta(ktime_get(), READ_ONCE(priv->dbg_last));
 	if (wait_ms > 0 && msleep_interruptible(wait_ms))
@@ -2140,18 +2273,31 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 		ret = cxd2880_tnrdmd_mon_rf_lvl(t, &val);
 		dbg_int(m, "rf_level_mdbm", ret, val);
 		/*
-		 * Not in the SDK, meaning unknown: strong channels lock in one
-		 * of two states, ~33 dB SNR with 0x28 here and ~26.5 dB with
-		 * 0x30; weak channels always read 0x30. The LNA threshold table
-		 * does not move it.
+		 * Channel state, not AGC gain: it stays 0x30 over 50 dB of
+		 * level. With a synthetic echo it went to 0x28 or 0x17 and the
+		 * reported SNR rose 5-9 dB, but an echo is neither necessary
+		 * nor sufficient: live muxes read 0x18 without echo at 35 dB
+		 * and 0x30 with a strong echo at 21-26 dB. What selects the
+		 * state is still open. Preserve the historical gain_code name
+		 * as an alias of the same reading.
 		 */
 		ret = dbg_read_dmd(t, 0x14, 0x58, &b);
+		dbg_int(m, "chan_state", ret, b);
 		dbg_int(m, "gain_code", ret, b);
 		dbg_survey(m, t);
-		if (t->sys == CXD2880_DTV_SYS_DVBT)
+		dbg_status_agc(m, t);
+		if (t->sys == CXD2880_DTV_SYS_DVBT) {
+			u8 sync = 0, ts_lock = 0, unlock = 0;
+
+			ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(t, &sync,
+								&ts_lock,
+								&unlock);
+			dbg_status_channel(m, t,
+					   (!ret || ret == -EAGAIN) && ts_lock);
 			dbg_status_t(m, t);
-		else if (t->sys == CXD2880_DTV_SYS_DVBT2)
+		} else if (t->sys == CXD2880_DTV_SYS_DVBT2) {
 			dbg_status_t2(m, t);
+		}
 	}
 	mutex_unlock(priv->spi_mutex);
 	return 0;
