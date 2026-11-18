@@ -2221,6 +2221,45 @@ static void dbg_status_channel(struct seq_file *m, struct cxd2880_tnrdmd *t,
 }
 
 /*
+ * DVB-T2 counterparts, identified on 2026-11-17 with a synthetic DVB-T2 signal
+ * (8K, GI 19/256, PP5) and checked on the live 32K mux ch40, where the delay
+ * matched the Airspy R2 to 0.1 us (181.1 against 181.0 us). Same field names
+ * as DVB-T so the exporters need no change; there is no spread or integer
+ * CFO word.
+ *
+ * 0x2b:0xd8-d9  echo delay, 14 bit two's complement, in elementary periods
+ *               (7/64 us at 8 MHz): 91, 457, 600 and -457 read back within one
+ *               sample; 0x3fff means no echo. The strongest echo, as in DVB-T.
+ * 0x2a:0xd1-d2  echo level, raw: 196/1301/3106 for -15/-6/-1 dB at 50 us and
+ *               about the same from 50 to 66 us; near zero for a 10 us echo.
+ */
+static void dbg_status_channel_t2(struct seq_file *m,
+				  struct cxd2880_tnrdmd *t, bool locked)
+{
+	static const char * const keys[] = {
+		"echo_delay_raw", "echo_present", "echo_delay_samples",
+		"echo_level_raw",
+	};
+	u16 word = 0;
+	int ret, val;
+	size_t i;
+
+	if (!locked) {
+		for (i = 0; i < ARRAY_SIZE(keys); i++)
+			dbg_int(m, keys[i], -ENODATA, 0);
+		return;
+	}
+	ret = dbg_read_dmd_word(t, 0x2b, 0xd8, &word);
+	dbg_int(m, "echo_delay_raw", ret, word);
+	val = word & 0x3fff;
+	dbg_int(m, "echo_present", ret, val != 0x3fff);
+	dbg_int(m, "echo_delay_samples", ret ? ret : val == 0x3fff,
+		val & 0x2000 ? val - 0x4000 : val);
+	ret = dbg_read_dmd_word(t, 0x2a, 0xd1, &word);
+	dbg_int(m, "echo_level_raw", ret, word);
+}
+
+/*
  * Undocumented DMD 0x63:0x86-87 and 0x63:0x89-8a (DVB-T only, zero in
  * DVB-T2): quality estimators that rise as the signal degrades. On a
  * controlled level sweep both words read about 1400 at 24 dB SNR, 12800 at
@@ -2273,13 +2312,12 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 		ret = cxd2880_tnrdmd_mon_rf_lvl(t, &val);
 		dbg_int(m, "rf_level_mdbm", ret, val);
 		/*
-		 * Channel state, not AGC gain: it stays 0x30 over 50 dB of
-		 * level. With a synthetic echo it went to 0x28 or 0x17 and the
-		 * reported SNR rose 5-9 dB, but an echo is neither necessary
-		 * nor sufficient: live muxes read 0x18 without echo at 35 dB
-		 * and 0x30 with a strong echo at 21-26 dB. What selects the
-		 * state is still open. Preserve the historical gain_code name
-		 * as an alias of the same reading.
+		 * Channel state, not AGC gain (DVB-T; reads 0 in DVB-T2). 48
+		 * below about 28 dB of estimated SNR, about 40 above; with
+		 * 5-20 us echoes it also depends on the shape and phase of the
+		 * channel (23/24 when a short echo adds in phase at the band
+		 * centre). See docs/cxd2880-registers.md. Preserve the
+		 * historical gain_code name as an alias of the same reading.
 		 */
 		ret = dbg_read_dmd(t, 0x14, 0x58, &b);
 		dbg_int(m, "chan_state", ret, b);
@@ -2296,6 +2334,13 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 					   (!ret || ret == -EAGAIN) && ts_lock);
 			dbg_status_t(m, t);
 		} else if (t->sys == CXD2880_DTV_SYS_DVBT2) {
+			u8 sync = 0, ts_lock = 0, unlock = 0;
+
+			ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(t, &sync,
+								 &ts_lock,
+								 &unlock);
+			dbg_status_channel_t2(m, t,
+					      (!ret || ret == -EAGAIN) && ts_lock);
 			dbg_status_t2(m, t);
 		}
 	}
