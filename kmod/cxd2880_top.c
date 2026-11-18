@@ -2179,6 +2179,16 @@ static void dbg_status_agc(struct seq_file *m, struct cxd2880_tnrdmd *t)
  *               not follow sampling_offset and wrapped between reads, so it
  *               is the low byte of something wider: raw value, no unit.
  *
+ * 0x14:0x3e-3f rises with time variation of the channel: about 2300-2900
+ *               with a static echo or none, 5057/6400/7136/8256 for a -10 dB
+ *               echo rotating at 3.3/6.6/13/33 Hz (repeatable within 2%),
+ *               while SNR and BER stayed at their static values up to
+ *               13 Hz. It also falls with the SNR and crosses zero below
+ *               about 19 dB (2300 at 25 dB, 770 at 19 dB, 32696 = -72 at
+ *               16 dB without echo), so it is 15 bit two's complement.
+ *               Printed as chan_var_raw; on 11 live muxes it read 2450-2730
+ *               (static SFN paths) on 2026-11-18.
+ *
  * Field check on 2026-11-17 (rpi244/rpi251, real SFN): a stable echo delay
  * of 609 samples (66.6 us) with spread 610-611 on one mux, 0x1fff on a
  * single-path mux, cfo_int_carriers equal to round(carrier_offset_hz / 1116)
@@ -2191,7 +2201,7 @@ static void dbg_status_channel(struct seq_file *m, struct cxd2880_tnrdmd *t,
 	static const char * const keys[] = {
 		"echo_delay_raw", "echo_present", "echo_delay_samples",
 		"echo_spread_samples", "echo_level_raw", "cfo_int_carriers",
-		"timing_err_raw",
+		"timing_err_raw", "chan_var_raw",
 	};
 	u16 word = 0;
 	u8 byte = 0;
@@ -2218,6 +2228,9 @@ static void dbg_status_channel(struct seq_file *m, struct cxd2880_tnrdmd *t,
 	dbg_int(m, "cfo_int_carriers", ret, val & 0x0400 ? val - 0x0800 : val);
 	ret = dbg_read_dmd(t, 0x10, 0xe9, &byte);
 	dbg_int(m, "timing_err_raw", ret, (s8)byte);
+	ret = dbg_read_dmd_word(t, 0x14, 0x3e, &word);
+	val = word & 0x7fff;
+	dbg_int(m, "chan_var_raw", ret, val & 0x4000 ? val - 0x8000 : val);
 }
 
 /*
