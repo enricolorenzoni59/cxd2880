@@ -1912,9 +1912,11 @@ static struct dvb_frontend_ops cxd2880_dvbt_t2_ops = {
 #ifdef CONFIG_DEBUG_FS
 /*
  * debugfs: /sys/kernel/debug/cxd2880/<spi device>/
- *   status   key=value monitor snapshot, read under spi_mutex
- *   chip_id  rereads SYS bank 0x00 register 0xfd
- *   regs     write "<sys|dmd> <bank> <addr> <len>", read back a hex dump
+ *   status      key=value monitor snapshot, read under spi_mutex
+ *   status_fast the cheap part of status, for a poll of a few seconds
+ *   chip_id     rereads SYS bank 0x00 register 0xfd
+ *   regs        write "<sys|dmd> <bank> <addr> <len>", read back a hex dump
+ * The read-only files are 0444 so an unprivileged poller can read them.
  * Values that cannot be read in the current state are printed as "na".
  */
 #define CXD2880_DBG_MIN_INTERVAL_MS 200
@@ -1949,13 +1951,48 @@ static void dbg_ratio(struct seq_file *m, const char *key, int ret,
 		seq_printf(m, "%s_err=%u\n%s_cnt=%u\n", key, err, key, cnt);
 }
 
-static void dbg_status_t(struct seq_file *m, struct cxd2880_tnrdmd *t)
+/*
+ * The status block is split in a fast and a slow part: the cheap counters can
+ * be polled every few seconds from a UI, while the mux description (TPS, OFDM,
+ * L1, PLP, BB header) needs a lock, more SPI traffic and only changes when the
+ * tuned service changes. "fast" asks for the first part only.
+ */
+
+static void dbg_status_t_tps(struct seq_file *m, struct cxd2880_tnrdmd *t)
 {
 	struct cxd2880_dvbt_tpsinfo tps;
+	int ret;
+
+	ret = cxd2880_tnrdmd_dvbt_mon_tps_info(t, &tps);
+	dbg_int(m, "tps_constellation", ret, tps.constellation);
+	dbg_int(m, "tps_hierarchy", ret, tps.hierarchy);
+	dbg_int(m, "tps_rate_hp", ret, tps.rate_hp);
+	dbg_int(m, "tps_rate_lp", ret, tps.rate_lp);
+	dbg_int(m, "tps_guard", ret, tps.guard);
+	dbg_int(m, "tps_mode", ret, tps.mode);
+	dbg_int(m, "tps_fnum", ret, tps.fnum);
+	dbg_int(m, "tps_length_indicator", ret, tps.length_indicator);
+	dbg_int(m, "tps_cell_id", ret, tps.cell_id);
+	dbg_int(m, "tps_cell_id_ok", ret, tps.cell_id_ok);
+}
+
+static void dbg_status_t_quality(struct seq_file *m, struct cxd2880_tnrdmd *t)
+{
+	enum cxd2880_tnrdmd_spectrum_sense sense;
+	u8 ssi = 0;
+	int ret;
+
+	ret = cxd2880_tnrdmd_dvbt_mon_ssi(t, &ssi);
+	dbg_int(m, "ssi_pct", ret, ssi);
+	ret = cxd2880_tnrdmd_dvbt_mon_spectrum_sense(t, &sense);
+	dbg_int(m, "spectrum_inv", ret, sense);
+}
+
+static void dbg_status_t(struct seq_file *m, struct cxd2880_tnrdmd *t, bool fast)
+{
 	enum cxd2880_dvbt_mode mode;
 	enum cxd2880_dvbt_guard guard;
-	enum cxd2880_tnrdmd_spectrum_sense sense;
-	u8 sync = 0, ts_lock = 0, unlock = 0, ssi = 0;
+	u8 sync = 0, ts_lock = 0, unlock = 0;
 	u32 err = 0, cnt = 0;
 	int ret, val = 0;
 
@@ -1970,17 +2007,8 @@ static void dbg_status_t(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	dbg_int(m, "mode", ret, mode);
 	dbg_int(m, "guard", ret, guard);
 
-	ret = cxd2880_tnrdmd_dvbt_mon_tps_info(t, &tps);
-	dbg_int(m, "tps_constellation", ret, tps.constellation);
-	dbg_int(m, "tps_hierarchy", ret, tps.hierarchy);
-	dbg_int(m, "tps_rate_hp", ret, tps.rate_hp);
-	dbg_int(m, "tps_rate_lp", ret, tps.rate_lp);
-	dbg_int(m, "tps_guard", ret, tps.guard);
-	dbg_int(m, "tps_mode", ret, tps.mode);
-	dbg_int(m, "tps_fnum", ret, tps.fnum);
-	dbg_int(m, "tps_length_indicator", ret, tps.length_indicator);
-	dbg_int(m, "tps_cell_id", ret, tps.cell_id);
-	dbg_int(m, "tps_cell_id_ok", ret, tps.cell_id_ok);
+	if (!fast)
+		dbg_status_t_tps(m, t);
 
 	ret = cxd2880_tnrdmd_dvbt_mon_carrier_offset(t, &val);
 	dbg_int(m, "carrier_offset_hz", ret, val);
@@ -1988,10 +2016,8 @@ static void dbg_status_t(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	dbg_int(m, "sampling_offset", ret, val);
 	ret = cxd2880_tnrdmd_dvbt_mon_snr(t, &val);
 	dbg_int(m, "snr_mdb", ret, val);
-	ret = cxd2880_tnrdmd_dvbt_mon_ssi(t, &ssi);
-	dbg_int(m, "ssi_pct", ret, ssi);
-	ret = cxd2880_tnrdmd_dvbt_mon_spectrum_sense(t, &sense);
-	dbg_int(m, "spectrum_inv", ret, sense);
+	if (!fast)
+		dbg_status_t_quality(m, t);
 	ret = cxd2880_tnrdmd_dvbt_mon_packet_error_number(t, &err);
 	dbg_int(m, "packet_errors", ret, err);
 
@@ -2003,7 +2029,7 @@ static void dbg_status_t(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	dbg_ratio(m, "block", ret, err, cnt);
 }
 
-static void dbg_status_t2(struct seq_file *m, struct cxd2880_tnrdmd *t)
+static void dbg_status_t2_mux(struct seq_file *m, struct cxd2880_tnrdmd *t)
 {
 	struct cxd2880_dvbt2_ofdm ofdm;
 	struct cxd2880_dvbt2_l1pre l1pre;
@@ -2012,18 +2038,9 @@ static void dbg_status_t2(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	struct cxd2880_dvbt2_bbheader bbh;
 	enum cxd2880_dvbt2_profile profile;
 	enum cxd2880_dvbt2_version ver;
-	u8 sync = 0, ts_lock = 0, unlock = 0, ssi = 0, num_plps = 0, plp_err = 0;
-	u8 l1_change = 0;
+	u8 num_plps = 0, plp_err = 0, l1_change = 0;
 	u8 plp_ids[256];
-	u32 err = 0, cnt = 0;
-	int ret, val = 0;
-
-	ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(t, &sync, &ts_lock, &unlock);
-	if (ret == -EAGAIN)
-		ret = 0;
-	dbg_int(m, "sync_state", ret, sync);
-	dbg_int(m, "ts_lock", ret, ts_lock);
-	dbg_int(m, "unlock_detected", ret, unlock);
+	int ret;
 
 	ret = cxd2880_tnrdmd_dvbt2_mon_ofdm(t, &ofdm);
 	dbg_int(m, "ofdm_mixed", ret, ofdm.mixed);
@@ -2087,6 +2104,23 @@ static void dbg_status_t2(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	dbg_int(m, "plp_num_blocks_max", ret, plp.num_blocks_max);
 	ret = cxd2880_tnrdmd_dvbt2_mon_data_plp_error(t, &plp_err);
 	dbg_int(m, "plp_error", ret, plp_err);
+}
+
+static void dbg_status_t2(struct seq_file *m, struct cxd2880_tnrdmd *t, bool fast)
+{
+	u8 sync = 0, ts_lock = 0, unlock = 0, ssi = 0;
+	u32 err = 0, cnt = 0;
+	int ret, val = 0;
+
+	ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(t, &sync, &ts_lock, &unlock);
+	if (ret == -EAGAIN)
+		ret = 0;
+	dbg_int(m, "sync_state", ret, sync);
+	dbg_int(m, "ts_lock", ret, ts_lock);
+	dbg_int(m, "unlock_detected", ret, unlock);
+
+	if (!fast)
+		dbg_status_t2_mux(m, t);
 
 	ret = cxd2880_tnrdmd_dvbt2_mon_carrier_offset(t, &val);
 	dbg_int(m, "carrier_offset_hz", ret, val);
@@ -2094,8 +2128,10 @@ static void dbg_status_t2(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	dbg_int(m, "sampling_offset", ret, val);
 	ret = cxd2880_tnrdmd_dvbt2_mon_snr(t, &val);
 	dbg_int(m, "snr_mdb", ret, val);
-	ret = cxd2880_tnrdmd_dvbt2_mon_ssi(t, &ssi);
-	dbg_int(m, "ssi_pct", ret, ssi);
+	if (!fast) {
+		ret = cxd2880_tnrdmd_dvbt2_mon_ssi(t, &ssi);
+		dbg_int(m, "ssi_pct", ret, ssi);
+	}
 	ret = cxd2880_tnrdmd_dvbt2_mon_packet_error_number(t, &err);
 	dbg_int(m, "packet_errors", ret, err);
 
@@ -2308,9 +2344,9 @@ static void dbg_survey(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	dbg_int(m, "err63_89_word", ret, (data[0] << 8) | data[1]);
 }
 
-static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
+static int cxd2880_dbg_status_emit(struct seq_file *m,
+				   struct cxd2880_priv *priv, bool fast)
 {
-	struct cxd2880_priv *priv = m->private;
 	struct cxd2880_tnrdmd *t = &priv->tnrdmd;
 	u16 cpu = 0;
 	int ret, val = 0;
@@ -2325,6 +2361,7 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 	if (mutex_lock_interruptible(priv->spi_mutex))
 		return -EINTR;
 	priv->dbg_last = ktime_get();
+	seq_puts(m, "status_version=1\n");
 	seq_printf(m, "state=%d\nsys=%d\nfreq_khz=%u\nbw_mhz=%d\n",
 		   t->state, t->sys, t->frequency_khz, t->bandwidth);
 	seq_printf(m, "spi_err=%d\ninit_fail=%u\ninit_enotty=%u\n",
@@ -2346,32 +2383,50 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 		ret = dbg_read_dmd(t, 0x14, 0x58, &b);
 		dbg_int(m, "chan_state", ret, b);
 		dbg_int(m, "gain_code", ret, b);
-		dbg_survey(m, t);
-		dbg_status_agc(m, t);
+		if (!fast) {
+			dbg_survey(m, t);
+			dbg_status_agc(m, t);
+		}
 		if (t->sys == CXD2880_DTV_SYS_DVBT) {
 			u8 sync = 0, ts_lock = 0, unlock = 0;
 
 			ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(t, &sync,
 								&ts_lock,
 								&unlock);
-			dbg_status_channel(m, t,
-					   (!ret || ret == -EAGAIN) && ts_lock);
-			dbg_status_t(m, t);
+			if (!fast)
+				dbg_status_channel(m, t,
+						   (!ret || ret == -EAGAIN) &&
+						   ts_lock);
+			dbg_status_t(m, t, fast);
 		} else if (t->sys == CXD2880_DTV_SYS_DVBT2) {
 			u8 sync = 0, ts_lock = 0, unlock = 0;
 
 			ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(t, &sync,
 								 &ts_lock,
 								 &unlock);
-			dbg_status_channel_t2(m, t,
-					      (!ret || ret == -EAGAIN) && ts_lock);
-			dbg_status_t2(m, t);
+			if (!fast)
+				dbg_status_channel_t2(m, t,
+						      (!ret || ret == -EAGAIN) &&
+						      ts_lock);
+			dbg_status_t2(m, t, fast);
 		}
 	}
 	mutex_unlock(priv->spi_mutex);
 	return 0;
 }
+
+static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
+{
+	return cxd2880_dbg_status_emit(m, m->private, false);
+}
+
+static int cxd2880_dbg_status_fast_show(struct seq_file *m, void *v)
+{
+	return cxd2880_dbg_status_emit(m, m->private, true);
+}
+
 DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_status);
+DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_status_fast);
 
 static int cxd2880_dbg_chip_id_show(struct seq_file *m, void *v)
 {
@@ -2762,9 +2817,15 @@ static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 {
 	priv->dbg_dir = debugfs_create_dir(dev_name(&priv->spi->dev),
 					   cxd2880_dbg_root);
-	debugfs_create_file("status", 0400, priv->dbg_dir, priv,
+	/* Read-only files are world-readable: the metrics exporter and the
+	 * Tvheadend container poll them as an unprivileged user. Writes stay
+	 * root-only, debugfs is not a security boundary.
+	 */
+	debugfs_create_file("status", 0444, priv->dbg_dir, priv,
 			    &cxd2880_dbg_status_fops);
-	debugfs_create_file("chip_id", 0400, priv->dbg_dir, priv,
+	debugfs_create_file("status_fast", 0444, priv->dbg_dir, priv,
+			    &cxd2880_dbg_status_fast_fops);
+	debugfs_create_file("chip_id", 0444, priv->dbg_dir, priv,
 			    &cxd2880_dbg_chip_id_fops);
 	debugfs_create_file("regs", 0600, priv->dbg_dir, priv,
 			    &cxd2880_dbg_regs_fops);

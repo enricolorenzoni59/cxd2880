@@ -630,7 +630,7 @@ static int cxd2880_spi_dbg_ts_show(struct seq_file *m, void *v)
 {
 	struct cxd2880_dvb_spi *dvb_spi = m->private;
 
-	seq_printf(m, "feed_count=%d\nts_read_pkts=%u\nstarts=%u\npkts=%llu\n"
+	seq_printf(m, "ts_version=1\nfeed_count=%d\nts_read_pkts=%u\nstarts=%u\npkts=%llu\n"
 		   "clear_err=%u\ninfo_err=%u\nread_err=%u\noverflow=%u\n"
 		   "underflow=%u\nmax_backlog=%u\n",
 		   READ_ONCE(dvb_spi->feed_count), dvb_spi->ts_read_pkts,
@@ -790,7 +790,8 @@ cxd2880_spi_probe(struct spi_device *spi)
 
 	dvb_spi->dbg_dir = debugfs_create_dir(dev_name(&spi->dev),
 					      cxd2880_spi_dbg_root);
-	debugfs_create_file("ts", 0400, dvb_spi->dbg_dir, dvb_spi,
+	/* World-readable like the frontend status: the pollers are unprivileged. */
+	debugfs_create_file("ts", 0444, dvb_spi->dbg_dir, dvb_spi,
 			    &cxd2880_spi_dbg_ts_fops);
 	debugfs_create_file("tsraw", 0600, dvb_spi->dbg_dir, dvb_spi,
 			    &cxd2880_spi_dbg_tsraw_fops);
