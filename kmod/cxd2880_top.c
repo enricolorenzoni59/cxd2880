@@ -10,6 +10,7 @@
 
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/mutex.h>
 #include <linux/property.h>
 #include <linux/seq_file.h>
 #include <linux/spi/spi.h>
@@ -32,6 +33,8 @@
 #ifndef CXD2880_KMOD_GIT
 #define CXD2880_KMOD_GIT "unknown"
 #endif
+
+struct cxd2880_iqcap_rec;
 
 struct cxd2880_priv {
 	struct cxd2880_tnrdmd tnrdmd;
@@ -59,6 +62,15 @@ struct cxd2880_priv {
 	u32 init_enotty;	/* ... of which chip id/state invalid */
 	/* LNA thresholds set through debugfs, rewritten by every chip init */
 	struct cxd2880_tnrdmd_lna_thrs_tbl_air lna_tbl;
+	/* iqcap and cpucmd are per device: two tuners capture and command
+	 * independently, and one never returns the other's data.
+	 */
+	struct cxd2880_iqcap_rec *iqcap_buf;
+	size_t iqcap_len;
+	struct mutex iqcap_lock;
+	u8 cpucmd_res[32];
+	int cpucmd_ret;
+	struct mutex cpucmd_lock;
 };
 
 static void cxd2880_debugfs_remove(struct cxd2880_priv *priv);
@@ -2668,10 +2680,6 @@ struct cxd2880_iqcap_rec {
 	__le16 q;
 };
 
-static struct cxd2880_iqcap_rec *iqcap_buf;
-static size_t iqcap_len;	/* bytes of valid data */
-static DEFINE_MUTEX(iqcap_lock);
-
 static s16 iqcap_s12(u8 hi, u8 lo)
 {
 	return (s16)((((hi & 0x0f) << 8) | lo) << 4) >> 4;
@@ -2689,14 +2697,14 @@ static ssize_t cxd2880_dbg_iqcap_write(struct file *file,
 
 	if (kstrtouint_from_user(ubuf, count, 0, &n) || !n || n > IQCAP_MAX)
 		return -EINVAL;
-	mutex_lock(&iqcap_lock);
-	if (!iqcap_buf)
-		iqcap_buf = vmalloc(IQCAP_MAX * sizeof(*iqcap_buf));
-	if (!iqcap_buf) {
-		mutex_unlock(&iqcap_lock);
+	mutex_lock(&priv->iqcap_lock);
+	if (!priv->iqcap_buf)
+		priv->iqcap_buf = vmalloc(IQCAP_MAX * sizeof(*priv->iqcap_buf));
+	if (!priv->iqcap_buf) {
+		mutex_unlock(&priv->iqcap_lock);
 		return -ENOMEM;
 	}
-	iqcap_len = 0;
+	priv->iqcap_len = 0;
 	t0 = ktime_get();
 	while (k < n && !ret) {
 		if (mutex_lock_interruptible(priv->spi_mutex)) {
@@ -2708,27 +2716,30 @@ static ssize_t cxd2880_dbg_iqcap_write(struct file *file,
 		for (j = 0; !ret && j < 256 && k < n; j++, k++) {
 			ret = priv->regio.read_regs(&priv->regio,
 						    CXD2880_IO_TGT_DMD, 0x45, d, 4);
-			iqcap_buf[k].t_ns = cpu_to_le32(ktime_to_ns(ktime_sub(ktime_get(), t0)));
-			iqcap_buf[k].i = cpu_to_le16(iqcap_s12(d[0], d[1]));
-			iqcap_buf[k].q = cpu_to_le16(iqcap_s12(d[2], d[3]));
+			priv->iqcap_buf[k].t_ns =
+				cpu_to_le32(ktime_to_ns(ktime_sub(ktime_get(), t0)));
+			priv->iqcap_buf[k].i = cpu_to_le16(iqcap_s12(d[0], d[1]));
+			priv->iqcap_buf[k].q = cpu_to_le16(iqcap_s12(d[2], d[3]));
 		}
 		mutex_unlock(priv->spi_mutex);
 		cond_resched();
 	}
-	iqcap_len = k * sizeof(*iqcap_buf);
-	mutex_unlock(&iqcap_lock);
+	priv->iqcap_len = k * sizeof(*priv->iqcap_buf);
+	mutex_unlock(&priv->iqcap_lock);
 	return ret ? ret : count;
 }
 
 static ssize_t cxd2880_dbg_iqcap_read(struct file *file, char __user *ubuf,
 				      size_t count, loff_t *ppos)
 {
+	struct cxd2880_priv *priv = file->private_data;
 	ssize_t r;
 
-	mutex_lock(&iqcap_lock);
-	r = iqcap_buf ? simple_read_from_buffer(ubuf, count, ppos, iqcap_buf,
-						 iqcap_len) : 0;
-	mutex_unlock(&iqcap_lock);
+	mutex_lock(&priv->iqcap_lock);
+	r = priv->iqcap_buf ?
+		simple_read_from_buffer(ubuf, count, ppos, priv->iqcap_buf,
+					priv->iqcap_len) : 0;
+	mutex_unlock(&priv->iqcap_lock);
 	return r;
 }
 
@@ -2747,9 +2758,6 @@ static const struct file_operations cxd2880_dbg_iqcap_fops = {
  * Write "<b5b> <b5c> [wait_us]" to run one command atomically under the SPI
  * mutex; read returns the 32 bytes of SYS 0x1a:0x10-0x2f captured after it.
  */
-static u8 cpucmd_res[32];
-static int cpucmd_ret = -ENODATA;
-
 static ssize_t cxd2880_dbg_cpucmd_write(struct file *file,
 					const char __user *ubuf,
 					size_t count, loff_t *ppos)
@@ -2781,27 +2789,36 @@ static ssize_t cxd2880_dbg_cpucmd_write(struct file *file,
 		ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_SYS,
 					    0x00, 0x1a);
 	}
+	mutex_lock(&priv->cpucmd_lock);
 	if (!ret)
 		ret = priv->regio.read_regs(&priv->regio, CXD2880_IO_TGT_SYS,
-					    0x10, cpucmd_res, sizeof(cpucmd_res));
+					    0x10, priv->cpucmd_res,
+					    sizeof(priv->cpucmd_res));
+	priv->cpucmd_ret = ret;
+	mutex_unlock(&priv->cpucmd_lock);
 	mutex_unlock(priv->spi_mutex);
-	cpucmd_ret = ret;
 	return ret ? ret : count;
 }
 
 static ssize_t cxd2880_dbg_cpucmd_read(struct file *file, char __user *ubuf,
 				       size_t count, loff_t *ppos)
 {
-	char out[3 * sizeof(cpucmd_res) + 16];
-	int i, n = 0;
+	struct cxd2880_priv *priv = file->private_data;
+	u8 res[sizeof(priv->cpucmd_res)];
+	char out[3 * sizeof(res) + 16];
+	int i, n = 0, ret;
 
-	if (cpucmd_ret)
-		n = scnprintf(out, sizeof(out), "err=%d\n", cpucmd_ret);
+	mutex_lock(&priv->cpucmd_lock);
+	memcpy(res, priv->cpucmd_res, sizeof(res));
+	ret = priv->cpucmd_ret;
+	mutex_unlock(&priv->cpucmd_lock);
+
+	if (ret)
+		n = scnprintf(out, sizeof(out), "err=%d\n", ret);
 	else
-		for (i = 0; i < sizeof(cpucmd_res); i++)
+		for (i = 0; i < sizeof(res); i++)
 			n += scnprintf(out + n, sizeof(out) - n, "%02x%c",
-				       cpucmd_res[i],
-				       i == sizeof(cpucmd_res) - 1 ? '\n' : ' ');
+				       res[i], i == sizeof(res) - 1 ? '\n' : ' ');
 	return simple_read_from_buffer(ubuf, count, ppos, out, n);
 }
 
@@ -2841,6 +2858,8 @@ static void cxd2880_debugfs_remove(struct cxd2880_priv *priv)
 {
 	debugfs_remove_recursive(priv->dbg_dir);
 	priv->dbg_dir = NULL;
+	vfree(priv->iqcap_buf);
+	priv->iqcap_buf = NULL;
 }
 
 static int __init cxd2880_module_init(void)
@@ -2852,7 +2871,6 @@ static int __init cxd2880_module_init(void)
 static void __exit cxd2880_module_exit(void)
 {
 	debugfs_remove_recursive(cxd2880_dbg_root);
-	vfree(iqcap_buf);
 }
 module_init(cxd2880_module_init);
 module_exit(cxd2880_module_exit);
@@ -2883,6 +2901,9 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 	priv->spi = cfg->spi;
 	priv->spi_mutex = cfg->spi_mutex;
 	priv->spi_device.spi = cfg->spi;
+	mutex_init(&priv->iqcap_lock);
+	mutex_init(&priv->cpucmd_lock);
+	priv->cpucmd_ret = -ENODATA;
 
 	memcpy(&fe->ops, &cxd2880_dvbt_t2_ops,
 	       sizeof(struct dvb_frontend_ops));
