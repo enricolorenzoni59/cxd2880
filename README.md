@@ -20,6 +20,10 @@ sudo apt install dkms linux-headers-$(uname -r)
 sudo apt install ./cxd2880-kmod-dkms_*_all.deb
 ```
 
+Releases are tagged `v1.4.1-azc.N` and the package version carries the commit it
+was built from (`1.4.1+azc.29.ge5f193f`), so a newer commit always sorts higher
+and `apt` upgrades the package instead of refusing it as a downgrade.
+
 Enable the HAT in `/boot/firmware/config.txt`, if it is not already:
 
 ```
