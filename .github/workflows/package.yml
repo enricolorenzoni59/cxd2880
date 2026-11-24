@@ -44,10 +44,15 @@ jobs:
           test "$(dpkg-deb -f "$deb" Architecture)" = all
           test "$(dpkg-deb -f "$deb" Package)" = cxd2880-kmod-dkms
           # the sources, dkms.conf and both modules must be inside
-          for f in usr/src/*/dkms.conf usr/src/*/kmod/cxd2880_top.c \
-                   usr/src/*/spi/cxd2880-spi.c DEBIAN/postinst; do
-            dpkg-deb -c "$deb" | grep -q "$f" || { echo "missing $f"; exit 1; }
+          tmp="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$tmp"
+          dpkg-deb -e "$deb" "$tmp/DEBIAN"
+          for f in "$tmp"/usr/src/*/dkms.conf "$tmp"/usr/src/*/kmod/cxd2880_top.c \
+                   "$tmp"/usr/src/*/spi/cxd2880-spi.c "$tmp"/DEBIAN/postinst; do
+            test -f "$f" || { echo "missing $f"; exit 1; }
           done
+          grep -q "PACKAGE_VERSION=\"$(dpkg-deb -f "$deb" Version)\"" \
+            "$tmp"/usr/src/*/dkms.conf
 
       - name: Lintian
         run: lintian --fail-on error dist/*.deb
