@@ -1,0 +1,82 @@
+# Releases
+
+Every release is a tag on `main`, built by CI, with a Debian package, a
+checksum file and a keyless signature. This page documents the series, what a
+tag produces, and how to verify a download.
+
+## Series
+
+| Tag | Built from | Status |
+|---|---|---|
+| `v1.4.1-azc.N` | previous fork history (branch `enrico`) | legacy, still published |
+| `v1.4.1-rebuild.N` | `main` | current series |
+
+The `azc` series predates the clean rebuild and will not receive new tags. Its
+packages remain available because they are the hardware-tested ones until the
+first `rebuild` release. The `rebuild` series starts from `main` and supersedes
+them.
+
+## What a tag produces
+
+A tag matching `^v1\.4\.1-rebuild\.[0-9]+$` whose commit is an ancestor of
+`main` runs the package workflow:
+
+1. `coverage` — unit tests and the per-file line coverage gate.
+2. `package` — ARM64 module build, source-only `.deb`, `lintian`, install and
+   removal against Debian headers.
+3. `dkms-bundled` — DKMS install over the modules bundled in a Raspberry Pi
+   kernel, then autoinstall on the same kernel.
+4. `publish` — attaches the artifacts to the GitHub release.
+
+A tag that does not match the pattern, or that is not on `main`, fails in the
+tag validation step before packaging.
+
+## Artifacts
+
+| Asset | Contents |
+|---|---|
+| `cxd2880-kmod-dkms_<version>_all.deb` | source-only DKMS package |
+| `SHA256SUMS` | SHA-256 of the `.deb` |
+| `cxd2880-kmod-dkms_<version>_all.deb.bundle` | keyless cosign signature and certificate |
+
+The Debian version includes the commit count and the short commit ID, so the
+asset name identifies the source it was built from.
+
+## Verify a download
+
+```sh
+sha256sum -c SHA256SUMS
+cosign verify-blob \
+  --bundle cxd2880-kmod-dkms_<version>_all.deb.bundle \
+  --certificate-identity-regexp 'https://github.com/enricolorenzoni59/cxd2880/.github/workflows/package.yml@refs/tags/.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  cxd2880-kmod-dkms_<version>_all.deb
+```
+
+The signature is keyless: cosign checks the GitHub Actions OIDC identity of the
+`package.yml` workflow at the tagged commit and the Rekor transparency log.
+Verification needs network access.
+
+## Release notes
+
+Notes are generated from the merged pull requests and grouped by label through
+[`.github/release.yml`](../.github/release.yml): driver and diagnostics,
+documentation, other changes. Pull requests labelled `duplicate`, `invalid` or
+`wontfix` are left out.
+
+## Retiring a release
+
+Never move or delete a tag: the asset name and the checksum refer to it. Mark a
+superseded release in its notes instead, for example:
+
+```sh
+gh release edit v1.4.1-azc.6 --notes \
+  '**Legacy series.** Built from the previous fork history (`enrico`). New installations should use a `v1.4.1-rebuild.N` package.'
+```
+
+## Before tagging
+
+- `main` is green, including `dkms-bundled`.
+- The Debian version sorts above the previous release.
+- The tag is created on `main` and matches the `rebuild` pattern.
+- The notes preview lists the expected pull requests.
