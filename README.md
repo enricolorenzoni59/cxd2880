@@ -45,6 +45,11 @@ increase with the commit count on the main branch. If the package was installed
 before the headers, install the headers and run
 `sudo dpkg-reconfigure cxd2880-kmod-dkms`. Check the result with `dkms status`.
 
+Upgrades from versions with the new DKMS upgrade handling retain the previous
+modules if the new build fails. Pre-existing packages may remove their old
+modules during the first upgrade because dpkg runs the installed package's
+removal script before configuring the new one.
+
 The TV HAT EEPROM can load the device tree overlay automatically. If you need
 to enable SPI0 manually, add the following to `/boot/firmware/config.txt` and
 reboot.
