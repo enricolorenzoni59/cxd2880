@@ -1,0 +1,70 @@
+name: package
+
+# Builds the DKMS package (Architecture: all, nothing is compiled here) and
+# attaches it to the release on a v* tag. The real build happens on the user's
+# Raspberry Pi, where DKMS compiles against the running kernel headers.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev lintian
+
+      - name: Build the package
+        id: build
+        run: |
+          set -euo pipefail
+          deb=$(packaging/build-deb.sh)
+          echo "deb=$deb" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$deb")" >> "$GITHUB_OUTPUT"
+
+      - name: Check the package
+        run: |
+          set -euo pipefail
+          deb="dist/${{ steps.build.outputs.name }}"
+          dpkg-deb -I "$deb"
+          dpkg-deb -c "$deb"
+          test "$(dpkg-deb -f "$deb" Architecture)" = all
+          test "$(dpkg-deb -f "$deb" Package)" = cxd2880-kmod-dkms
+          # the sources, dkms.conf and both modules must be inside
+          for f in usr/src/*/dkms.conf usr/src/*/kmod/cxd2880_top.c \
+                   usr/src/*/spi/cxd2880-spi.c DEBIAN/postinst; do
+            dpkg-deb -c "$deb" | grep -q "$f" || { echo "missing $f"; exit 1; }
+          done
+
+      - name: Lintian
+        run: lintian --fail-on error dist/*.deb
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.build.outputs.name }}
+          path: ${{ steps.build.outputs.deb }}
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          gh release view "$tag" >/dev/null 2>&1 ||
+            gh release create "$tag" --title "$tag" --generate-notes
+          gh release upload "$tag" dist/*.deb --clobber
