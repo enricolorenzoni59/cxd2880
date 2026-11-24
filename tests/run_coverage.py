@@ -26,15 +26,16 @@ SOURCES = (COMMON, DEVIO_SPI, INTEG, IO, SPI_DEVICE, TNRDMD_MON, DVBT_MON,
 MINIMUM_COVERAGE = 80
 
 # Each test links the production objects it drives, so a test can provide
-# its own stubs. A source linked into several tests accumulates counters in
-# its .gcda.
+# its own stubs; extra test objects are linked into the same binary. A source
+# linked into several tests accumulates counters in its .gcda.
 TESTS = (
-    (Path("tests/test_register_io.c"), (COMMON, DEVIO_SPI, IO)),
-    (Path("tests/test_integ.c"), (INTEG,)),
-    (Path("tests/test_spi_device.c"), (SPI_DEVICE,)),
-    (Path("tests/test_tnrdmd_mon.c"), (TNRDMD_MON, COMMON)),
-    (Path("tests/test_dvbt_mon.c"), (DVBT_MON, COMMON, TNRDMD_MON)),
-    (Path("tests/test_dvbt2_mon.c"), (DVBT2_MON, COMMON, TNRDMD_MON)),
+    (Path("tests/test_register_io.c"), (COMMON, DEVIO_SPI, IO, TNRDMD_MON),
+     (Path("tests/test_monitor.c"),)),
+    (Path("tests/test_integ.c"), (INTEG,), ()),
+    (Path("tests/test_spi_device.c"), (SPI_DEVICE,), ()),
+    (Path("tests/test_tnrdmd_mon.c"), (TNRDMD_MON, COMMON), ()),
+    (Path("tests/test_dvbt_mon.c"), (DVBT_MON, COMMON, TNRDMD_MON), ()),
+    (Path("tests/test_dvbt2_mon.c"), (DVBT2_MON, COMMON, TNRDMD_MON), ()),
 )
 
 # Inline helpers are measured through the test that includes them and have to
@@ -43,10 +44,11 @@ HEADER_TESTS = ((Path("kmod/cxd2880_attach.h"), Path("tests/test_attach.c")),)
 HEADER_COVERAGE = 100
 
 
-def run_tests(cc, build_dir, sanitize):
+def run_tests(cc, build_dir, sanitizer):
     flags = [
         "-std=c11",
-        "-O1" if sanitize else "-O0",
+        "-O1" if sanitizer else "-O0",
+        "-pthread",
         "-g",
         "-Wall",
         "-Wextra",
@@ -54,16 +56,12 @@ def run_tests(cc, build_dir, sanitize):
         "-I", ROOT / "tests/include",
         "-I", ROOT / "kmod",
     ]
-    sanitizer_flags = (
-        [
-            "-fsanitize=address,undefined",
-            "-fno-sanitize-recover=all",
-            "-fno-omit-frame-pointer",
-        ]
-        if sanitize
-        else []
-    )
-    coverage_flags = [] if sanitize else ["--coverage"]
+    sanitizer_flags = []
+    if sanitizer:
+        sanitizer_flags = [f"-fsanitize={sanitizer}", "-fno-omit-frame-pointer"]
+        if sanitizer == "address,undefined":
+            sanitizer_flags.append("-fno-sanitize-recover=all")
+    coverage_flags = [] if sanitizer else ["--coverage"]
 
     objects = {}
     for source in SOURCES:
@@ -75,17 +73,26 @@ def run_tests(cc, build_dir, sanitize):
         )
         objects[source] = obj
 
-    link_flags = sanitizer_flags if sanitize else ["--coverage"]
-    for test, needed in TESTS:
+    link_flags = sanitizer_flags if sanitizer else ["--coverage"]
+    for test, needed, extra in TESTS:
         obj = build_dir / test.with_suffix(".o").name
         subprocess.run(
             [cc, *flags, *sanitizer_flags, *coverage_flags,
              "-c", ROOT / test, "-o", obj],
             check=True,
         )
+        extra_objects = []
+        for source in extra:
+            extra_obj = build_dir / source.with_suffix(".o").name
+            subprocess.run(
+                [cc, *flags, *sanitizer_flags, *coverage_flags,
+                 "-c", ROOT / source, "-o", extra_obj],
+                check=True,
+            )
+            extra_objects.append(extra_obj)
         binary = build_dir / test.stem
         subprocess.run(
-            [cc, *link_flags, obj,
+            [cc, "-pthread", *link_flags, obj, *extra_objects,
              *(objects[source] for source in needed), "-o", binary],
             check=True,
         )
@@ -99,7 +106,8 @@ def run_tests(cc, build_dir, sanitize):
             check=True,
         )
         binary = build_dir / test.stem
-        subprocess.run([cc, *link_flags, obj, "-o", binary], check=True)
+        subprocess.run([cc, "-pthread", *link_flags, obj, "-o", binary],
+                       check=True)
         subprocess.run([binary], check=True)
 
 
@@ -202,10 +210,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="gcc", help="GCC executable used to build the tests")
     parser.add_argument("--gcov", default="gcov", help="gcov executable matching the GCC version")
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
         "--sanitize",
-        action="store_true",
+        dest="sanitizer",
+        action="store_const",
+        const="address,undefined",
         help="Run with AddressSanitizer and UndefinedBehaviorSanitizer",
+    )
+    modes.add_argument(
+        "--tsan",
+        dest="sanitizer",
+        action="store_const",
+        const="thread",
+        help="Run with ThreadSanitizer",
     )
     parser.add_argument(
         "--report",
@@ -214,8 +232,8 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="cxd2880-coverage-") as tmp:
         build_dir = Path(tmp)
-        run_tests(args.cc, build_dir, args.sanitize)
-        if args.sanitize:
+        run_tests(args.cc, build_dir, args.sanitizer)
+        if args.sanitizer:
             return
         coverage = {
             source: (

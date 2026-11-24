@@ -21,7 +21,15 @@ permissions:
 
 jobs:
   monitor:
-    name: Monitor KUnit (KASAN + UBSAN)
+    name: Monitor KUnit (${{ matrix.sanitizers }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sanitizers: KASAN + UBSAN
+            config: monitor
+          - sanitizers: KCSAN
+            config: monitor-kcsan
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -36,6 +44,8 @@ jobs:
             bc bison build-essential flex libelf-dev libssl-dev qemu-system-x86
 
       - name: Run the monitor tests in an instrumented kernel
+        env:
+          KUNIT_CONFIG: ${{ matrix.config }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
@@ -54,10 +64,13 @@ jobs:
           printf '\nobj-y += cxd2880/\n' >> lib/kunit/Makefile
 
           python3 tools/testing/kunit/kunit.py run --arch=x86_64 --jobs="$(nproc)" \
-            --kunitconfig="$GITHUB_WORKSPACE/tests/kernel/monitor.kunitconfig" \
-            --build_dir=.kunit-cxd2880 cxd2880-monitor
+            --kunitconfig="$GITHUB_WORKSPACE/tests/kernel/$KUNIT_CONFIG.kunitconfig" \
+            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" cxd2880-monitor
           log=.kunit-cxd2880/test.log
           test -s "$log"
-          if grep -E 'BUG: KASAN:|UBSAN:' "$log"; then
+          if [ "$KUNIT_CONFIG" = monitor-kcsan ]; then
+            grep -F 'kcsan: enabled early' "$log"
+          fi
+          if grep -E 'BUG: KASAN:|UBSAN:|BUG: KCSAN:' "$log"; then
             exit 1
           fi

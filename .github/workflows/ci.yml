@@ -24,6 +24,25 @@ jobs:
       - name: Run the driver host tests with sanitizers
         run: python3 tests/run_coverage.py --cc clang --sanitize
 
+  host-tsan:
+    name: Driver host tests (TSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set an address layout supported by TSan
+        run: |
+          if [ "$(sysctl -n vm.mmap_rnd_bits)" -gt 28 ]; then
+            sudo sysctl -w vm.mmap_rnd_bits=28
+          fi
+
+      - name: Run the driver host tests with ThreadSanitizer
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        run: python3 tests/run_coverage.py --cc clang --tsan
+
   build-tests:
     runs-on: ubuntu-24.04
     steps:
