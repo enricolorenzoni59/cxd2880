@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Test production driver logic against a fake SPI bus and report line coverage."""
+
+import argparse
+import gzip
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = (
+    Path("kmod/cxd2880_common.c"),
+    Path("kmod/cxd2880_devio_spi.c"),
+    Path("kmod/cxd2880_io.c"),
+)
+MINIMUM_COVERAGE = 80
+
+
+def run_tests(cc, build_dir):
+    sources = (*SOURCES, Path("tests/test_register_io.c"))
+    flags = [
+        "-std=c11",
+        "-O0",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-I", ROOT / "tests/include",
+        "-I", ROOT / "kmod",
+    ]
+
+    objects = []
+    for source in sources:
+        obj = build_dir / source.with_suffix(".o").name
+        coverage_flags = ["--coverage"] if source in SOURCES else []
+        subprocess.run(
+            [cc, *flags, *coverage_flags, "-c", ROOT / source, "-o", obj],
+            check=True,
+        )
+        objects.append(obj)
+
+    binary = build_dir / "test_register_io"
+    subprocess.run([cc, "--coverage", *objects, "-o", binary], check=True)
+    subprocess.run([binary], check=True)
+
+
+def read_coverage(gcov, build_dir, source):
+    notes = source.with_suffix(".gcno").name
+    data = build_dir / source.with_suffix(".gcda").name
+    if not data.is_file():
+        raise SystemExit(f"No execution data for {source}")
+
+    subprocess.run(
+        [gcov, "--json-format", notes],
+        cwd=build_dir,
+        stdout=subprocess.DEVNULL,
+        check=True,
+    )
+    report = build_dir / f"{source.stem}.gcov.json.gz"
+    with gzip.open(report, "rt", encoding="utf-8") as stream:
+        result = json.load(stream)
+
+    for record in result["files"]:
+        if Path(record["file"]).resolve() == ROOT / source and record["lines"]:
+            return record["lines"]
+    raise SystemExit(f"No measurable production lines for {source}")
+
+
+def report_coverage(coverage):
+    rows = [
+        "## Driver unit-test line coverage",
+        "",
+        "| Production source | Executed lines | Coverage | Uncovered lines |",
+        "| --- | --- | --- | --- |",
+    ]
+    total = 0
+    covered = 0
+    failing = []
+    for source, lines in coverage.items():
+        missing = [line["line_number"] for line in lines if line["count"] == 0]
+        executed = len(lines) - len(missing)
+        total += len(lines)
+        covered += executed
+        if executed * 100 <= len(lines) * MINIMUM_COVERAGE:
+            failing.append(str(source))
+        missing_lines = ", ".join(map(str, missing)) or "—"
+        rows.append(
+            f"| `{source}` | {executed}/{len(lines)} | "
+            f"{100 * executed / len(lines):.2f}% | {missing_lines} |"
+        )
+    rows.append(f"| **Total** | **{covered}/{total}** | **{100 * covered / total:.2f}%** | |")
+    rows.extend(["", f"Each listed production source must exceed {MINIMUM_COVERAGE}% line coverage."])
+
+    report = "\n".join(rows) + "\n"
+    print(report, end="")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with Path(summary).open("a", encoding="utf-8") as stream:
+            stream.write(report)
+
+    if failing:
+        raise SystemExit(f"Line coverage must exceed {MINIMUM_COVERAGE}% for " + ", ".join(failing))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cc", default="gcc", help="GCC executable used to build the tests")
+    parser.add_argument("--gcov", default="gcov", help="gcov executable matching the GCC version")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="cxd2880-coverage-") as tmp:
+        build_dir = Path(tmp)
+        run_tests(args.cc, build_dir)
+        coverage = {source: read_coverage(args.gcov, build_dir, source) for source in SOURCES}
+        report_coverage(coverage)
+
+
+if __name__ == "__main__":
+    main()

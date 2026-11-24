@@ -105,6 +105,26 @@ On Debian or Raspberry Pi OS, run `packaging/build-deb.sh` from the checkout.
 It writes the source-only `.deb` to `dist/` without building the modules on the
 packaging machine. The build number includes the commit count and short ID.
 
+## Tests and coverage
+
+Run the driver unit tests with GCC, the matching `gcov` and Python 3.
+
+```sh
+python3 tests/run_coverage.py
+```
+
+The tests compile three production files and use a simulated SPI bus to
+exercise signed conversions, register access and SPI transfer framing.
+
+- `kmod/cxd2880_common.c`
+- `kmod/cxd2880_devio_spi.c`
+- `kmod/cxd2880_io.c`
+
+The CI job requires **more than 80% executable line coverage in each file**.
+It lists covered and uncovered lines in the job summary. Missing execution
+data also fails the check. The ARM64 build and DKMS installation run as a
+separate check. Frontend tuning and reception require a real TV HAT.
+
 ## License
 
 The driver is distributed under [GPL-2.0](LICENSE). The driver copyright
