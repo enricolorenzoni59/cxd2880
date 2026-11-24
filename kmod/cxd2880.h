@@ -14,7 +14,7 @@ struct cxd2880_config {
 	struct mutex *spi_mutex; /* For SPI access exclusive control */
 };
 
-#if IS_REACHABLE(CONFIG_DVB_CXD2880)
+#if defined(CXD2880_EXTERNAL_MODULE) || IS_REACHABLE(CONFIG_DVB_CXD2880)
 extern struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 					struct cxd2880_config *cfg);
 #else
@@ -24,6 +24,6 @@ static inline struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 	pr_warn("%s: driver disabled by Kconfig\n", __func__);
 	return NULL;
 }
-#endif /* CONFIG_DVB_CXD2880 */
+#endif
 
 #endif /* CXD2880_H */

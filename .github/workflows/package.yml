@@ -1,8 +1,7 @@
 name: package
 
-# Builds the DKMS package (Architecture: all, nothing is compiled here) and
-# attaches it to the release on a v* tag. The real build happens on the user's
-# Raspberry Pi, where DKMS compiles against the running kernel headers.
+# Validate the loadable modules and overlays on ARM64. Release tags also
+# publish the source-only DKMS package, which builds on the target kernel.
 
 on:
   push:
@@ -12,15 +11,48 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  modules:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools and ARM64 kernel headers
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates \
+            device-tree-compiler git linux-headers-arm64
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build both kernel modules
+        run: |
+          headers=(/usr/src/linux-headers-*-arm64)
+          test "${#headers[@]}" -eq 1
+          test -d "${headers[0]}"
+          make -j"$(nproc)" KDIR="${headers[0]}"
+          test -s kmod/cxd2880.ko
+          test -s spi/cxd2880-spi.ko
+
+      - name: Build both device tree overlays
+        run: |
+          make -C overlays
+          test -s overlays/tv-hat-spi0.dtbo
+          test -s overlays/tv-hat-spi1.dtbo
+
   deb:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install packaging tools
         run: |
@@ -33,53 +65,80 @@ jobs:
           set -euo pipefail
           deb=$(packaging/build-deb.sh)
           echo "deb=$deb" >> "$GITHUB_OUTPUT"
-          echo "name=$(basename "$deb")" >> "$GITHUB_OUTPUT"
 
       - name: Check the package
+        env:
+          DEB: ${{ steps.build.outputs.deb }}
         run: |
           set -euo pipefail
-          deb="dist/${{ steps.build.outputs.name }}"
-          dpkg-deb -I "$deb"
-          dpkg-deb -c "$deb"
-          test "$(dpkg-deb -f "$deb" Architecture)" = all
-          test "$(dpkg-deb -f "$deb" Package)" = cxd2880-kmod-dkms
-          # the sources, dkms.conf and both modules must be inside
+          dpkg-deb -I "$DEB"
+          dpkg-deb -c "$DEB"
+          test "$(dpkg-deb -f "$DEB" Architecture)" = all
+          test "$(dpkg-deb -f "$DEB" Package)" = cxd2880-kmod-dkms
+          # Check the sources for both modules and the DKMS configuration.
           tmp="$(mktemp -d)"
-          dpkg-deb -x "$deb" "$tmp"
-          dpkg-deb -e "$deb" "$tmp/DEBIAN"
+          dpkg-deb -x "$DEB" "$tmp"
+          dpkg-deb -e "$DEB" "$tmp/DEBIAN"
           for f in "$tmp"/usr/src/*/dkms.conf "$tmp"/usr/src/*/kmod/cxd2880_top.c \
                    "$tmp"/usr/src/*/spi/cxd2880-spi.c "$tmp"/DEBIAN/postinst; do
             test -f "$f" || { echo "missing $f"; exit 1; }
           done
-          grep -q "PACKAGE_VERSION=\"$(dpkg-deb -f "$deb" Version)\"" \
+          grep -Fq "PACKAGE_VERSION=\"$(dpkg-deb -f "$DEB" Version)\"" \
             "$tmp"/usr/src/*/dkms.conf
 
       - name: Lintian
-        run: lintian --fail-on error dist/*.deb
+        env:
+          DEB: ${{ steps.build.outputs.deb }}
+        run: lintian --fail-on error "$DEB"
 
       - name: Summary
+        env:
+          DEB: ${{ steps.build.outputs.deb }}
         run: |
           set -euo pipefail
-          deb="dist/${{ steps.build.outputs.name }}"
-          version="$(dpkg-deb -f "$deb" Version)"
+          version="$(dpkg-deb -f "$DEB" Version)"
           {
             echo "### cxd2880-kmod-dkms $version"
             echo
             echo '```'
-            sha256sum "$deb"
-            dpkg-deb -I "$deb" | sed -n '/Package:/,$p'
+            sha256sum "$DEB"
+            dpkg-deb -I "$DEB" | sed -n '/Package:/,$p'
             echo '```'
             echo
-            echo "Built but not published: assets go on the Releases page from a v* tag."
+            echo "The publish job attaches this package to a release for v* tags."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Attach to the release
+      - name: Pass the validated package to the publish job
         if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-deb
+          path: ${{ steps.build.outputs.deb }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [modules, deb]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-deb
+          path: dist
+
+      - name: Attach to the release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          gh release view "$tag" >/dev/null 2>&1 ||
-            gh release create "$tag" --title "$tag" --generate-notes
-          gh release upload "$tag" dist/*.deb --clobber
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.deb --clobber
+          else
+            gh release create "$tag" dist/*.deb --verify-tag --title "$tag" --generate-notes
+          fi

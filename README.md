@@ -69,8 +69,9 @@ succeeds.
 
 ## Build without the package
 
-Use Linux kernel headers with `CONFIG_DVB_CXD2880=m`, as expected by the
-external build. The SPI bridge also needs the kernel's DVB and SPI support.
+Use the headers for a kernel with loadable module, DVB and SPI support.
+Both CXD2880 modules build even if the kernel's own CXD2880 driver is disabled.
+To load the fork, use a kernel without a built-in CXD2880 driver.
 
 ```sh
 git clone https://github.com/enricolorenzoni59/cxd2880
