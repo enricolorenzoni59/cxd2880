@@ -12,15 +12,17 @@
 # KBUILD_EXTRA_SYMBOLS. DKMS calls "make" and "make clean" from dkms.conf.
 
 KDIR ?= /lib/modules/$(shell uname -r)/build
-# Install under the kernel KDIR points at, not the running one. KVER can
-# still be overridden to stage the modules for a different kernel.
-KVER ?= $(or $(shell cat $(KDIR)/include/config/kernel.release 2>/dev/null),$(shell uname -r))
+# The target release comes from KDIR. KVER on the command line or in the
+# environment asserts it instead, for a tree that does not record one.
+ifeq ($(filter command line environment,$(origin KVER)),)
+KVER = $(shell cat $(KDIR)/include/config/kernel.release 2>/dev/null)
+endif
 INSTALL_MOD_DIR ?= updates/cxd2880-kmod
 CXD2880_KMOD_GIT ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
 
 export CXD2880_KMOD_GIT
 
-.PHONY: all kmod spi check-kdir check-built install uninstall check clean
+.PHONY: all kmod spi check-kdir check-kver check-built install uninstall check clean
 
 all: spi
 
@@ -38,19 +40,42 @@ spi: kmod
 	$(MAKE) -C $(KDIR) M=$(CURDIR)/spi \
 		KBUILD_EXTRA_SYMBOLS=$(CURDIR)/kmod/Module.symvers modules
 
+check-kver:
+	@test -n "$(KVER)" || { \
+		echo "error: $(KDIR) does not record a kernel release" >&2; \
+		echo "point KDIR at the kernel you install for, or pass KVER=<version>" >&2; \
+		exit 1; \
+	}
+
 check-built:
+	@command -v modinfo >/dev/null 2>&1 || { \
+		echo "error: modinfo from kmod is required to check the modules" >&2; \
+		exit 1; \
+	}
 	@test -f kmod/cxd2880.ko -a -f spi/cxd2880-spi.ko || { \
 		echo "error: the modules are not built in this checkout, run make first" >&2; \
 		exit 1; \
 	}
+	@for module in kmod/cxd2880.ko spi/cxd2880-spi.ko; do \
+		release=$$(modinfo -F vermagic "$$module" 2>/dev/null | cut -d' ' -f1); \
+		test -n "$$release" || { \
+			echo "error: $$module has no vermagic, run make first" >&2; \
+			exit 1; \
+		}; \
+		test "$$release" = "$(KVER)" || { \
+			echo "error: $$module was built for $$release, not for $(KVER)" >&2; \
+			echo "run make and install with the same KDIR, or rebuild for $(KVER)" >&2; \
+			exit 1; \
+		}; \
+	done
 
-install: check-built
+install: check-kver check-built
 	install -d $(DESTDIR)/lib/modules/$(KVER)/$(INSTALL_MOD_DIR)
 	install -m 0644 kmod/cxd2880.ko    $(DESTDIR)/lib/modules/$(KVER)/$(INSTALL_MOD_DIR)/cxd2880.ko
 	install -m 0644 spi/cxd2880-spi.ko $(DESTDIR)/lib/modules/$(KVER)/$(INSTALL_MOD_DIR)/cxd2880-spi.ko
 	if [ -z "$(DESTDIR)" ]; then depmod -a $(KVER); fi
 
-uninstall:
+uninstall: check-kver
 	rm -f $(DESTDIR)/lib/modules/$(KVER)/$(INSTALL_MOD_DIR)/cxd2880.ko \
 	      $(DESTDIR)/lib/modules/$(KVER)/$(INSTALL_MOD_DIR)/cxd2880-spi.ko
 	if [ -z "$(DESTDIR)" ]; then depmod -a $(KVER); fi
