@@ -55,12 +55,13 @@ kernel. A successful hardware probe creates a DVB frontend under
 
 ## Build without DKMS
 
-Use the [`enrico` source branch][enrico] to build the previous fork release.
-Its build expects Linux headers with `CONFIG_DVB_CXD2880=m`.
+Install the headers for a kernel with module loading, DVB and SPI support.
+The external build works with the bundled CXD2880 configured as a module or
+disabled.
 
 ```sh
 sudo apt install build-essential git "linux-headers-$(uname -r)"
-git clone --branch enrico https://github.com/enricolorenzoni59/cxd2880.git
+git clone https://github.com/enricolorenzoni59/cxd2880.git
 cd cxd2880
 make
 sudo make install

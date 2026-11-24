@@ -1887,7 +1887,7 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 		return NULL;
 	}
 
-	priv = kzalloc_obj(struct cxd2880_priv);
+	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return NULL;
 
@@ -1955,3 +1955,7 @@ EXPORT_SYMBOL_GPL(cxd2880_attach);
 MODULE_DESCRIPTION("Sony CXD2880 DVB-T2/T tuner + demod driver");
 MODULE_AUTHOR("Sony Semiconductor Solutions Corporation");
 MODULE_LICENSE("GPL v2");
+
+#ifdef CXD2880_KMOD_GIT
+MODULE_INFO(cxd2880_kmod_git, CXD2880_KMOD_GIT);
+#endif

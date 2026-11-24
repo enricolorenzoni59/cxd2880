@@ -13,4 +13,10 @@ cxd2880-objs := cxd2880_common.o \
 		cxd2880_tnrdmd_mon.o\
 		cxd2880_top.o
 
+ifneq ($(KBUILD_EXTMOD),)
+obj-m += cxd2880.o
+ccflags-y += -DCXD2880_EXTERNAL_BUILD
+ccflags-y += -DCXD2880_KMOD_GIT=\"$(CXD2880_KMOD_GIT)\"
+else
 obj-$(CONFIG_DVB_CXD2880) += cxd2880.o
+endif

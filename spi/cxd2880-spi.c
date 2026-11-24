@@ -516,7 +516,7 @@ cxd2880_spi_probe(struct spi_device *spi)
 		return -EINVAL;
 	}
 
-	dvb_spi = kzalloc_obj(struct cxd2880_dvb_spi);
+	dvb_spi = kzalloc(sizeof(*dvb_spi), GFP_KERNEL);
 	if (!dvb_spi)
 		return -ENOMEM;
 
@@ -665,3 +665,7 @@ module_spi_driver(cxd2880_spi_driver);
 MODULE_DESCRIPTION("Sony CXD2880 DVB-T2/T tuner + demod driver SPI adapter");
 MODULE_AUTHOR("Sony Semiconductor Solutions Corporation");
 MODULE_LICENSE("GPL v2");
+
+#ifdef CXD2880_KMOD_GIT
+MODULE_INFO(cxd2880_kmod_git, CXD2880_KMOD_GIT);
+#endif
