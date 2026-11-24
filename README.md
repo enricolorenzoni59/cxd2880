@@ -97,10 +97,21 @@ number differs.
 | `status` | `0444` | Lock, RF level, SNR, offsets, error windows, TPS or L1/PLP and experimental channel values. |
 | `status_fast` | `0444` | Shorter snapshot for periodic polling, with RF level, lock, SNR, offsets and error windows. |
 | `chip_id` | `0444` | Raw chip ID and whether it matches a supported ID. |
-| `regs` | `0600` | Write `<sys\|dmd> <bank> <addr> <len>`, then read the hex dump. Prefix with `w` and supply up to 16 bytes in place of the length to write registers. Writes can require a power cycle to recover. |
+| `regs` | `0600` | Write `<sys\|dmd> <bank> <addr> <len>`, then read the hex dump on the same open file. Prefix with `w` and supply up to 16 bytes in place of the length to write registers. Writes can require a power cycle to recover. |
 | `lna_thrs` | `0600` | Write `<off_on> <on_off>` to set the air thresholds or `default` to restore the defaults. |
 | `iqcap` | `0600` | Write a sample count (1–262144) for a snapshot capture. Each binary record is eight bytes, little-endian, with a `u32` elapsed timestamp in ns and signed `i16` I and Q. |
 | `cpucmd` | `0600` | Experimental CPU mailbox. Write `<byte0> <byte1> [wait_us]` and read the 32-byte result window as hex. |
+
+Open `regs` for reading and writing once and use that descriptor for both
+the request and its reply. This example reads the chip ID on `spi0.0`.
+
+```sh
+sudo sh -c '
+  exec 3<>/sys/kernel/debug/cxd2880/spi0.0/regs
+  printf "%s\n" "sys 0x00 0xfd 1" >&3
+  cat <&3
+'
+```
 
 Both status files start with `status_version=1` and use `key=value` lines.
 Unavailable values can appear as `na` and some fields are omitted depending on
