@@ -11,6 +11,17 @@ permissions:
   contents: read
 
 jobs:
+  coverage:
+    name: Driver unit coverage (>80%)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test driver logic and enforce line coverage
+        run: python3 tests/run_coverage.py
+
   package:
     name: Package and DKMS (ARM64)
     runs-on: ubuntu-24.04-arm
@@ -206,7 +217,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [package, dkms-bundled]
+    needs: [package, dkms-bundled, coverage]
     runs-on: ubuntu-latest
     permissions:
       contents: write
