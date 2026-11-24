@@ -1,0 +1,11 @@
+dist/
+*.dtbo
+*.o
+*.ko
+*.mod
+*.mod.c
+*.symvers
+*.order
+.tmp_versions/
+modules.order
+Module.symvers
