@@ -134,6 +134,12 @@ use a Clang installation with its sanitizer runtimes.
 python3 tests/run_coverage.py --cc clang --sanitize
 ```
 
+Run the suite under ThreadSanitizer with a Clang installation that supports it.
+
+```sh
+python3 tests/run_coverage.py --cc clang --tsan
+```
+
 The tests compile production files and drive them through a simulated SPI
 bus and a programmable register file:
 
@@ -162,8 +168,10 @@ It lists covered and uncovered lines in the job summary. Missing execution
 data also fails the check. The ARM64 build and DKMS installation run as a
 separate check. Frontend tuning and reception require a real TV HAT.
 
-The Kernel tests workflow runs the tuner monitor cases with KUnit in QEMU on a
-Linux kernel built with KASAN and UBSAN, using the same scripted register
+The Kernel tests workflow runs the tuner monitor cases with KUnit in QEMU,
+with separate KASAN/UBSAN and KCSAN kernels. A concurrent case starts two
+monitor workers at the same register operation and checks that each tuner
+keeps its own RF level. The host and kernel tests both use scripted register
 replies. The line coverage report still comes from the host run above.
 
 ## License

@@ -218,6 +218,8 @@ static void test_register_sequence(void)
 	EXPECT_TRANSFER(&fixture, 1, 0, 0x0f, 0x0f, 1, 0x34, 0);
 }
 
+void test_tuner_monitors(void);
+
 int main(void)
 {
 	test_sign_conversion();
@@ -226,6 +228,7 @@ int main(void)
 	test_invalid_transfers();
 	test_modify_register();
 	test_register_sequence();
-	puts("CXD2880 arithmetic and SPI register I/O tests passed.");
+	test_tuner_monitors();
+	puts("CXD2880 arithmetic, SPI register I/O and monitor tests passed.");
 	return 0;
 }
