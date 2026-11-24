@@ -120,12 +120,20 @@ use a Clang installation with its sanitizer runtimes.
 python3 tests/run_coverage.py --cc clang --sanitize
 ```
 
-The tests compile three production files and use a simulated SPI bus to
-exercise signed conversions, register access and SPI transfer framing.
+The tests compile production files and drive them through a simulated SPI
+bus and a programmable register file:
 
 - `kmod/cxd2880_common.c`
 - `kmod/cxd2880_devio_spi.c`
+- `kmod/cxd2880_integ.c`
 - `kmod/cxd2880_io.c`
+- `kmod/cxd2880_spi_device.c`
+- `kmod/cxd2880_tnrdmd_mon.c`
+
+The integration layer runs on a controllable clock, so the internal CPU wait
+is exercised to completion and to its timeout; the SPI device wrapper uses
+stubbed `spi_setup()`, `spi_sync()` and `spi_write_then_read()`; the common
+monitors read a programmable register file that can fail any transfer.
 
 The CI job requires **more than 80% executable line coverage in each file**.
 It lists covered and uncovered lines in the job summary. Missing execution

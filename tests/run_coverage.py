@@ -11,16 +11,29 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = (
-    Path("kmod/cxd2880_common.c"),
-    Path("kmod/cxd2880_devio_spi.c"),
-    Path("kmod/cxd2880_io.c"),
-)
+
+COMMON = Path("kmod/cxd2880_common.c")
+DEVIO_SPI = Path("kmod/cxd2880_devio_spi.c")
+INTEG = Path("kmod/cxd2880_integ.c")
+IO = Path("kmod/cxd2880_io.c")
+SPI_DEVICE = Path("kmod/cxd2880_spi_device.c")
+TNRDMD_MON = Path("kmod/cxd2880_tnrdmd_mon.c")
+
+SOURCES = (COMMON, DEVIO_SPI, INTEG, IO, SPI_DEVICE, TNRDMD_MON)
 MINIMUM_COVERAGE = 80
+
+# Each test links the production objects it drives, so a test can provide
+# its own stubs. A source linked into several tests accumulates counters in
+# its .gcda.
+TESTS = (
+    (Path("tests/test_register_io.c"), (COMMON, DEVIO_SPI, IO)),
+    (Path("tests/test_integ.c"), (INTEG,)),
+    (Path("tests/test_spi_device.c"), (SPI_DEVICE,)),
+    (Path("tests/test_tnrdmd_mon.c"), (TNRDMD_MON, COMMON)),
+)
 
 
 def run_tests(cc, build_dir, sanitize):
-    sources = (*SOURCES, Path("tests/test_register_io.c"))
     flags = [
         "-std=c11",
         "-O1" if sanitize else "-O0",
@@ -31,27 +44,42 @@ def run_tests(cc, build_dir, sanitize):
         "-I", ROOT / "tests/include",
         "-I", ROOT / "kmod",
     ]
+    sanitizer_flags = (
+        [
+            "-fsanitize=address,undefined",
+            "-fno-sanitize-recover=all",
+            "-fno-omit-frame-pointer",
+        ]
+        if sanitize
+        else []
+    )
+    coverage_flags = [] if sanitize else ["--coverage"]
 
-    sanitizer_flags = [
-        "-fsanitize=address,undefined",
-        "-fno-sanitize-recover=all",
-        "-fno-omit-frame-pointer",
-    ] if sanitize else []
-
-    objects = []
-    for source in sources:
+    objects = {}
+    for source in SOURCES:
         obj = build_dir / source.with_suffix(".o").name
-        coverage_flags = ["--coverage"] if not sanitize and source in SOURCES else []
         subprocess.run(
-            [cc, *flags, *sanitizer_flags, *coverage_flags, "-c", ROOT / source, "-o", obj],
+            [cc, *flags, *sanitizer_flags, *coverage_flags,
+             "-c", ROOT / source, "-o", obj],
             check=True,
         )
-        objects.append(obj)
+        objects[source] = obj
 
-    binary = build_dir / "test_register_io"
     link_flags = sanitizer_flags if sanitize else ["--coverage"]
-    subprocess.run([cc, *link_flags, *objects, "-o", binary], check=True)
-    subprocess.run([binary], check=True)
+    for test, needed in TESTS:
+        obj = build_dir / test.with_suffix(".o").name
+        subprocess.run(
+            [cc, *flags, *sanitizer_flags, *coverage_flags,
+             "-c", ROOT / test, "-o", obj],
+            check=True,
+        )
+        binary = build_dir / test.stem
+        subprocess.run(
+            [cc, *link_flags, obj,
+             *(objects[source] for source in needed), "-o", binary],
+            check=True,
+        )
+        subprocess.run([binary], check=True)
 
 
 def read_coverage(gcov, build_dir, source):
