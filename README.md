@@ -69,11 +69,21 @@ sudo make install
 sudo reboot
 ```
 
-`make KDIR=/lib/modules/<version>/build` builds for a different kernel and
-`make install` uses the release recorded in that tree, so `KVER` normally
-does not need to be set. Set `KVER=<version>` only to stage the modules for
-another kernel. `make install` does not build them: run `make` first. To
-stage the modules without installing them, use
+`make KDIR=/lib/modules/<version>/build` builds for a different kernel.
+Repeat the same `KDIR` for `install`, `uninstall` and `clean`, because each
+make invocation starts from the running kernel. The release comes from the
+tree `KDIR` points at, and `make install` refuses modules whose vermagic
+does not match it.
+
+```sh
+make KDIR=/lib/modules/<version>/build
+sudo make KDIR=/lib/modules/<version>/build install
+```
+
+`make install` needs `modinfo` from kmod and does not build the modules:
+run `make` first. For a tree that does not record
+`include/config/kernel.release`, pass `KVER=<version>`; the vermagic check
+still applies. To stage the modules without installing them, use
 `make DESTDIR=/tmp/stage install`.
 
 `make check` runs the build tests in `tests/`; they need no kernel headers.

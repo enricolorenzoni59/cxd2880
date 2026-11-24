@@ -58,10 +58,11 @@ jobs:
           headers=(/usr/src/linux-headers-*-generic)
           test -d "${headers[0]}"
           make -j"$(nproc)" KDIR="${headers[0]}" CXD2880_KMOD_GIT=test-123
-          test -s kmod/cxd2880.ko
-          test -s spi/cxd2880-spi.ko
-          test "$(modinfo -F cxd2880_kmod_git kmod/cxd2880.ko)" = test-123
-          test "$(modinfo -F cxd2880_kmod_git spi/cxd2880-spi.ko)" = test-123
+          for module in kmod/cxd2880.ko spi/cxd2880-spi.ko; do
+            test -r "$module"
+            test -n "$(modinfo -F vermagic "$module")"
+            test "$(modinfo -F cxd2880_kmod_git "$module")" = test-123
+          done
 
       - name: Build without a stamp
         run: |
@@ -69,5 +70,25 @@ jobs:
           headers=(/usr/src/linux-headers-*-generic)
           make KDIR="${headers[0]}" clean
           make -j"$(nproc)" KDIR="${headers[0]}" CXD2880_KMOD_GIT=
-          test -z "$(modinfo -F cxd2880_kmod_git kmod/cxd2880.ko || true)"
-          test -z "$(modinfo -F cxd2880_kmod_git spi/cxd2880-spi.ko || true)"
+          for module in kmod/cxd2880.ko spi/cxd2880-spi.ko; do
+            test -r "$module"
+            # Readable and well formed: modinfo finds the mandatory vermagic.
+            test -n "$(modinfo -F vermagic "$module")"
+            # ... while the optional build stamp is absent.
+            test -z "$(modinfo -F cxd2880_kmod_git "$module" 2>/dev/null || true)"
+          done
+
+      - name: Install into a staging directory
+        run: |
+          set -euo pipefail
+          headers=(/usr/src/linux-headers-*-generic)
+          release="$(cat "${headers[0]}/include/config/kernel.release")"
+          stage="$(mktemp -d)"
+          make KDIR="${headers[0]}" DESTDIR="$stage" install
+          test -f "$stage/lib/modules/$release/updates/cxd2880-kmod/cxd2880.ko"
+          test -f "$stage/lib/modules/$release/updates/cxd2880-kmod/cxd2880-spi.ko"
+          # A destination without a recorded release is refused.
+          if make KDIR=/nonexistent DESTDIR="$stage" install; then
+            echo "install accepted a kernel tree without a release" >&2
+            exit 1
+          fi

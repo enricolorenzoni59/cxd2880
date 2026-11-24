@@ -3,7 +3,8 @@
 #
 # Tests for the top-level build system. They need no kernel headers: the
 # install path, the guards and the module stamp flags are all observable
-# from the Makefiles alone.
+# from the Makefiles alone. A stub modinfo reads the vermagic of the fake
+# modules, so the install checks run without kmod.
 #
 #   sh tests/test_build.sh
 
@@ -40,18 +41,26 @@ make_tree()
 	cp "$repo/spi/Makefile" "$1/spi/Makefile"
 }
 
+# A tree with built modules. Each fake module records its vermagic, which is
+# what install compares with the target release.
 built_tree()
 {
 	make_tree "$1"
-	: > "$1/kmod/cxd2880.ko"
-	: > "$1/spi/cxd2880-spi.ko"
+	printf 'vermagic=%s SMP preempt mod_unload aarch64\n' "$2" \
+		> "$1/kmod/cxd2880.ko"
+	printf 'vermagic=%s SMP preempt mod_unload aarch64\n' "$2" \
+		> "$1/spi/cxd2880-spi.ko"
 }
 
 # A directory that looks like an installed kernel tree.
 fake_kernel()
 {
 	mkdir -p "$1/include/config"
-	echo "$2" > "$1/include/config/kernel.release"
+	if [ "$2" != "-" ]; then
+		echo "$2" > "$1/include/config/kernel.release"
+	else
+		rm -f "$1/include/config/kernel.release"
+	fi
 }
 
 installed_under()
@@ -60,15 +69,28 @@ installed_under()
 		test -f "$1/lib/modules/$2/$3/cxd2880-spi.ko"
 }
 
-# install must use the release recorded in KDIR, not the running kernel.
+# modinfo stub: print the vermagic line of a fake module.
+mkdir -p "$work/bin"
+cat > "$work/bin/modinfo" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-F" ] && [ "$2" = "vermagic" ] && [ -r "$3" ]; then
+	sed -n 's/^vermagic=//p' "$3"
+	exit 0
+fi
+exit 1
+EOF
+chmod +x "$work/bin/modinfo"
+
+release="6.12.99-test+rpt-rpi-v8"
 tree="$work/install"
 stage="$work/stage"
-built_tree "$tree"
-fake_kernel "$work/kernel" "6.12.99-test+rpt-rpi-v8"
-if make -C "$tree" KDIR="$work/kernel" DESTDIR="$stage" install \
-	>"$work/install.log" 2>&1; then
-	if installed_under "$stage" "6.12.99-test+rpt-rpi-v8" \
-		"updates/cxd2880-kmod"; then
+built_tree "$tree" "$release"
+fake_kernel "$work/kernel" "$release"
+
+# install must use the release recorded in KDIR, not the running kernel.
+if PATH="$work/bin:$PATH" make -C "$tree" KDIR="$work/kernel" \
+	DESTDIR="$stage" install >"$work/install.log" 2>&1; then
+	if installed_under "$stage" "$release" "updates/cxd2880-kmod"; then
 		pass "install uses the release from KDIR"
 	else
 		fail "install did not use the release from KDIR: $(find "$stage" -name '*.ko' 2>/dev/null)"
@@ -78,11 +100,10 @@ else
 fi
 
 # uninstall removes the staged modules.
-stage="$work/stage"
-if make -C "$tree" KDIR="$work/kernel" DESTDIR="$stage" uninstall \
-	>"$work/uninstall.log" 2>&1; then
-	if [ ! -e "$stage/lib/modules/6.12.99-test+rpt-rpi-v8/updates/cxd2880-kmod/cxd2880.ko" ] &&
-		[ ! -e "$stage/lib/modules/6.12.99-test+rpt-rpi-v8/updates/cxd2880-kmod/cxd2880-spi.ko" ]; then
+if PATH="$work/bin:$PATH" make -C "$tree" KDIR="$work/kernel" \
+	DESTDIR="$stage" uninstall >"$work/uninstall.log" 2>&1; then
+	if [ ! -e "$stage/lib/modules/$release/updates/cxd2880-kmod/cxd2880.ko" ] &&
+		[ ! -e "$stage/lib/modules/$release/updates/cxd2880-kmod/cxd2880-spi.ko" ]; then
 		pass "uninstall removes the staged modules"
 	else
 		fail "uninstall left the modules behind"
@@ -91,29 +112,81 @@ else
 	fail "uninstall failed: $(cat "$work/uninstall.log")"
 fi
 
-# KVER still overrides the directory, for staging another kernel.
-stage="$work/stage-kver"
-if make -C "$tree" KDIR="$work/kernel" KVER="9.9.9-other" \
-	DESTDIR="$stage" install >"$work/kver.log" 2>&1; then
-	if installed_under "$stage" "9.9.9-other" "updates/cxd2880-kmod"; then
-		pass "KVER overrides the install directory"
-	else
-		fail "KVER override ignored: $(find "$stage" -name '*.ko' 2>/dev/null)"
-	fi
-else
-	fail "install with KVER failed: $(cat "$work/kver.log")"
-fi
-
 # install must not compile as root, and must say what is missing.
 tree="$work/empty"
 make_tree "$tree"
-if make -C "$tree" KDIR="$work/kernel" DESTDIR="$work/stage-empty" install \
+if PATH="$work/bin:$PATH" make -C "$tree" KDIR="$work/kernel" \
+	DESTDIR="$work/stage-empty" install \
 	>"$work/empty.log" 2>"$work/empty.err"; then
 	fail "install accepted a tree without built modules"
 elif grep -qi "run make" "$work/empty.err"; then
 	pass "install without modules asks for a build first"
 else
 	fail "install without modules: $(cat "$work/empty.err")"
+fi
+
+# Modules without a vermagic cannot be matched to a kernel and are refused.
+tree="$work/novermagic"
+make_tree "$tree"
+: > "$tree/kmod/cxd2880.ko"
+: > "$tree/spi/cxd2880-spi.ko"
+if PATH="$work/bin:$PATH" make -C "$tree" KDIR="$work/kernel" \
+	DESTDIR="$work/stage-novermagic" install \
+	>"$work/novermagic.log" 2>"$work/novermagic.err"; then
+	fail "install accepted modules without a vermagic"
+elif grep -qi "run make" "$work/novermagic.err"; then
+	pass "install without a vermagic asks for a build first"
+else
+	fail "install without a vermagic: $(cat "$work/novermagic.err")"
+fi
+
+# The destination must record a release: no silent fallback to uname -r.
+tree="$work/norelease"
+make_tree "$tree"
+built_tree "$tree" "$release"
+fake_kernel "$work/kernel-norelease" "-"
+if PATH="$work/bin:$PATH" make -C "$tree" KDIR="$work/kernel-norelease" \
+	DESTDIR="$work/stage-norelease" install \
+	>"$work/norelease.log" 2>"$work/norelease.err"; then
+	fail "install accepted a KDIR without a recorded release"
+elif grep -qi "does not record a kernel release" "$work/norelease.err"; then
+	pass "install requires a release from KDIR"
+else
+	fail "missing release message: $(cat "$work/norelease.err")"
+fi
+
+# Modules built for one kernel must not land under another one.
+fake_kernel "$work/kernel-other" "6.12.100-other"
+tree="$work/mismatch"
+stage="$work/stage-mismatch"
+built_tree "$tree" "$release"
+if PATH="$work/bin:$PATH" make -C "$tree" KDIR="$work/kernel-other" \
+	DESTDIR="$stage" install >"$work/mismatch.log" 2>"$work/mismatch.err"; then
+	fail "install accepted modules built for another kernel"
+elif grep -qi "built for" "$work/mismatch.err"; then
+	if [ ! -e "$stage" ]; then
+		pass "install refuses modules built for another kernel"
+	else
+		fail "refused install still wrote to the staging directory"
+	fi
+else
+	fail "mismatched install: $(cat "$work/mismatch.err")"
+fi
+
+# KVER asserts the release for a tree that does not record one.
+tree="$work/kver"
+stage="$work/stage-kver"
+built_tree "$tree" "9.9.9-other"
+if PATH="$work/bin:$PATH" make -C "$tree" KDIR="$work/kernel-norelease" \
+	KVER="9.9.9-other" DESTDIR="$stage" install \
+	>"$work/kver.log" 2>&1; then
+	if installed_under "$stage" "9.9.9-other" "updates/cxd2880-kmod"; then
+		pass "KVER asserts the install directory"
+	else
+		fail "KVER ignored: $(find "$stage" -name '*.ko' 2>/dev/null)"
+	fi
+else
+	fail "install with KVER failed: $(cat "$work/kver.log")"
 fi
 
 # A missing KDIR fails with a hint about the header package.
