@@ -1,0 +1,50 @@
+cxd2880 - out-of-tree build of the Sony CXD2880 DVB-T2/T driver
+===============================================================
+
+This repository is a fork of the in-tree Linux driver:
+
+  drivers/media/dvb-frontends/cxd2880/*   (demodulator, tuner, I/O)
+  drivers/media/spi/cxd2880-spi.c         (SPI bridge, TS feed)
+
+Copyright (C) 2016, 2017, 2018 Sony Semiconductor Solutions Corporation
+License: GPL-2.0. The history starts from an unmodified import of the
+in-tree sources; every later commit is a local change.
+
+This fork is not affiliated with, endorsed by or supported by Sony.
+
+Changes over the in-tree driver, newest last (see `git log` for the full
+rationale of each one):
+
+  * out-of-tree build (makefiles, DKMS packaging, modinfo build stamp)
+  * cxd2880_attach(): no static frontend state; SPI clock read from the
+    device tree instead of a hardcoded 55 MHz; chip id logged as raw value
+  * adapter numbering derived from the SPI bus instead of probe order
+  * TS thread survives SPI errors until kthread_stop(), TS reads hold the
+    SPI mutex
+  * debugfs monitor interface: status, status_fast, chip_id, regs, ts,
+    tsraw, iqcap, cpucmd, lna_thrs
+  * register writes and LNA thresholds through debugfs (write side is
+    root-only and can leave the chip wedged until power cycle)
+  * two undocumented error-like registers reported in status
+  * carrier offset sign fixed for negative offsets (DVB-T and DVB-T2)
+  * DVB-T2 SFN echo delay and level, DVB-T channel state and variation word
+  * iqcap/cpucmd state kept per device instead of module-wide statics
+  * DVBv5 error counters refreshed on FE_GET_PROPERTY
+  * read-only debugfs files are 0444, so a non-root consumer (Tvheadend in
+    a container) can poll them
+
+Two of these (the attach state and the carrier offset sign) have been sent
+upstream to linux-media. If they are merged, prefer the in-tree driver and
+use this fork only for the monitors.
+
+The reverse-engineering notes behind the undocumented registers, the I/Q
+capture and the SFN echo fields are in the commit messages, which is the
+only documentation that exists for them.
+
+There is no vendor support. Bug reports are welcome as GitHub issues with
+the output of:
+
+  uname -r
+  modinfo -F cxd2880_kmod_git cxd2880
+  dmesg | grep -i cxd2880
+  cat /sys/kernel/debug/cxd2880/<spi-device>/status
