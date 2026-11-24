@@ -221,11 +221,24 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: release-deb
           path: dist
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Write checksums and sign the package
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- *.deb > SHA256SUMS
+          for deb in ./*.deb; do
+            cosign sign-blob --yes --bundle "${deb}.bundle" "$deb"
+          done
 
       - name: Publish Debian package
         env:
@@ -235,7 +248,7 @@ jobs:
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/*.deb --clobber
+            gh release upload "$tag" dist/* --clobber
           else
-            gh release create "$tag" dist/*.deb --verify-tag --title "$tag" --generate-notes
+            gh release create "$tag" dist/* --verify-tag --title "$tag" --generate-notes
           fi
