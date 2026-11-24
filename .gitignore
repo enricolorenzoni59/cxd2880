@@ -1,5 +1,7 @@
+dist/
 *.o
 *.ko
+*.dtbo
 *.mod
 *.mod.c
 .*.cmd
