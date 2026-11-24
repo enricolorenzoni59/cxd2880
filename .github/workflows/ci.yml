@@ -1,0 +1,73 @@
+name: ci
+
+# Build-system tests, and a smoke build that checks the module stamp.
+# Packaging and DKMS validation live in package.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run the build tests
+        run: make check
+
+      - name: Check the shell scripts
+        run: |
+          set -euo pipefail
+          mapfile -t scripts < <(git ls-files '*.sh')
+          test "${#scripts[@]}" -gt 0
+          shellcheck -S warning "${scripts[@]}"
+
+  modules:
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools, headers and kmod
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential \
+            ca-certificates git kmod linux-headers-generic
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build with a stamp
+        run: |
+          set -euo pipefail
+          headers=(/usr/src/linux-headers-*-generic)
+          test -d "${headers[0]}"
+          make -j"$(nproc)" KDIR="${headers[0]}" CXD2880_KMOD_GIT=test-123
+          test -s kmod/cxd2880.ko
+          test -s spi/cxd2880-spi.ko
+          test "$(modinfo -F cxd2880_kmod_git kmod/cxd2880.ko)" = test-123
+          test "$(modinfo -F cxd2880_kmod_git spi/cxd2880-spi.ko)" = test-123
+
+      - name: Build without a stamp
+        run: |
+          set -euo pipefail
+          headers=(/usr/src/linux-headers-*-generic)
+          make KDIR="${headers[0]}" clean
+          make -j"$(nproc)" KDIR="${headers[0]}" CXD2880_KMOD_GIT=
+          test -z "$(modinfo -F cxd2880_kmod_git kmod/cxd2880.ko || true)"
+          test -z "$(modinfo -F cxd2880_kmod_git spi/cxd2880-spi.ko || true)"

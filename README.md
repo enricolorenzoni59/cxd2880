@@ -57,7 +57,8 @@ kernel. A successful hardware probe creates a DVB frontend under
 
 Install the headers for a kernel with module loading, DVB and SPI support.
 The external build works with the bundled CXD2880 configured as a module or
-disabled.
+disabled. The driver needs Linux 6.6 or newer: it uses `linux/int_log.h`,
+which older kernels do not ship.
 
 ```sh
 sudo apt install build-essential git "linux-headers-$(uname -r)"
@@ -68,9 +69,14 @@ sudo make install
 sudo reboot
 ```
 
-`make KDIR=/lib/modules/<version>/build` builds for a different kernel.
-Set `KVER=<version>` as well if installing for that kernel. To stage the
-modules without installing them, use `make DESTDIR=/tmp/stage install`.
+`make KDIR=/lib/modules/<version>/build` builds for a different kernel and
+`make install` uses the release recorded in that tree, so `KVER` normally
+does not need to be set. Set `KVER=<version>` only to stage the modules for
+another kernel. `make install` does not build them: run `make` first. To
+stage the modules without installing them, use
+`make DESTDIR=/tmp/stage install`.
+
+`make check` runs the build tests in `tests/`; they need no kernel headers.
 
 Use either the DKMS package or manual installation for a given kernel. To
 remove the manual installation, run `sudo make uninstall` from the same
