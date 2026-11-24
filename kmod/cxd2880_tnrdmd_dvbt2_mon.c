@@ -766,8 +766,8 @@ int cxd2880_tnrdmd_dvbt2_mon_data_plp_error(struct cxd2880_tnrdmd
 	return 0;
 }
 
-int cxd2880_tnrdmd_dvbt2_mon_l1_change(struct cxd2880_tnrdmd
-				       *tnr_dmd, u8 *l1_change)
+int cxd2880_tnrdmd_dvbt2_mon_l1_change(struct cxd2880_tnrdmd *tnr_dmd,
+				       u8 *l1_change, bool acknowledge)
 {
 	u8 data;
 	u8 sync_state = 0;
@@ -838,7 +838,7 @@ int cxd2880_tnrdmd_dvbt2_mon_l1_change(struct cxd2880_tnrdmd
 	}
 
 	*l1_change = data & 0x01;
-	if (*l1_change) {
+	if (*l1_change && acknowledge) {
 		ret = tnr_dmd->io->write_reg(tnr_dmd->io,
 					     CXD2880_IO_TGT_DMD,
 					     0x00, 0x22);

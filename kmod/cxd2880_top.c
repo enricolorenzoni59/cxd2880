@@ -2095,7 +2095,7 @@ static void dbg_status_t2_mux(struct seq_file *m, struct cxd2880_tnrdmd *t)
 	dbg_int(m, "l1post_fef_type", ret, l1post.fef_type);
 	dbg_int(m, "l1post_fef_length", ret, l1post.fef_length);
 	dbg_int(m, "l1post_fef_intvl", ret, l1post.fef_intvl);
-	ret = cxd2880_tnrdmd_dvbt2_mon_l1_change(t, &l1_change);
+	ret = cxd2880_tnrdmd_dvbt2_mon_l1_change(t, &l1_change, false);
 	dbg_int(m, "l1_change", ret, l1_change);
 	ret = cxd2880_tnrdmd_dvbt2_mon_bbheader(t, CXD2880_DVBT2_PLP_DATA, &bbh);
 	dbg_int(m, "bbh_ccm", ret, bbh.is_constant_coding_modulation);
@@ -2365,13 +2365,21 @@ static int cxd2880_dbg_status_emit(struct seq_file *m,
 	u8 b = 0;
 	s64 wait_ms;
 
-	/* Keep status pollers from starving TS reads. */
-	wait_ms = CXD2880_DBG_MIN_INTERVAL_MS -
-		  ktime_ms_delta(ktime_get(), READ_ONCE(priv->dbg_last));
-	if (wait_ms > 0 && msleep_interruptible(wait_ms))
-		return -EINTR;
-	if (mutex_lock_interruptible(priv->spi_mutex))
-		return -EINTR;
+	/*
+	 * Check the shared interval before each snapshot, letting TS reads
+	 * use the bus while status pollers wait.
+	 */
+	for (;;) {
+		if (mutex_lock_interruptible(priv->spi_mutex))
+			return -EINTR;
+		wait_ms = CXD2880_DBG_MIN_INTERVAL_MS -
+			  ktime_ms_delta(ktime_get(), priv->dbg_last);
+		if (wait_ms <= 0)
+			break;
+		mutex_unlock(priv->spi_mutex);
+		if (msleep_interruptible(wait_ms))
+			return -EINTR;
+	}
 	priv->dbg_last = ktime_get();
 	seq_puts(m, "status_version=1\n");
 	seq_printf(m, "state=%d\nsys=%d\nfreq_khz=%u\nbw_mhz=%d\n",
@@ -2668,9 +2676,9 @@ static const struct file_operations cxd2880_dbg_lna_fops = {
  * 2026-11-16: zero mean, equal variance, uncorrelated, Gaussian like a
  * time-domain OFDM baseband signal, fresh on every read).
  * Write N (1..IQCAP_MAX) to capture N samples as fast as SPI allows; the SPI
- * mutex is dropped every 256 samples so TS reads keep going. Read returns N
- * records of 8 bytes, little endian: u32 ns since the first sample, s16 I,
- * s16 Q. Not a stream: each read returns the sample present at that moment.
+ * mutex is dropped every 256 samples so TS reads keep going. Each successful
+ * SPI sample read adds an 8-byte little-endian record: u32 ns since capture
+ * start, s16 I, s16 Q. A failed capture keeps the records already collected.
  */
 #define IQCAP_MAX 262144
 
@@ -2715,7 +2723,10 @@ static ssize_t cxd2880_dbg_iqcap_write(struct file *file,
 					    0x00, 0x1b);
 		for (j = 0; !ret && j < 256 && k < n; j++, k++) {
 			ret = priv->regio.read_regs(&priv->regio,
-						    CXD2880_IO_TGT_DMD, 0x45, d, 4);
+						    CXD2880_IO_TGT_DMD, 0x45, d,
+						    sizeof(d));
+			if (ret)
+				break;
 			priv->iqcap_buf[k].t_ns =
 				cpu_to_le32(ktime_to_ns(ktime_sub(ktime_get(), t0)));
 			priv->iqcap_buf[k].i = cpu_to_le16(iqcap_s12(d[0], d[1]));

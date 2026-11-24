@@ -32,7 +32,7 @@ indicated otherwise. The binary `iqcap` file has its own little-endian format.
 | DMD `0b:61–85`, `0b:86–95`, `0b:c1–ff`, `0c:10–d0` | Read | DVB-T2 L1-pre (including version), L1-post, data PLP count and IDs. The PLP list can continue in bank `0c`. [DVB-T2 monitors][dvbt2] |
 | DMD `0b:96–a9`, `0b:a9–bc`, `0b:b6`, `0b:c0` | Read | DVB-T2 active data/common PLP descriptors, common PLP presence and data PLP error. [DVB-T2 monitors][dvbt2] |
 | DMD `0b:42–4f`, `0b:51–5e` | Read | DVB-T2 baseband headers for the data and common PLPs. [DVB-T2 monitors][dvbt2] |
-| DMD `0b:5f`, `22:16` | Read / write | DVB-T2 L1 change indication. The upstream helper acknowledges a set indication by writing `0x01` to `22:16`, including when the fork calls it from `status`. [DVB-T2 monitors][dvbt2] |
+| DMD `0b:5f`, `22:16` | Read / write | DVB-T2 L1 change indication. The upstream helper acknowledges a set indication by writing `0x01` to `22:16`. The fork's `status` reads the indication and leaves the flag set. [DVB-T2 monitors][dvbt2] |
 | DMD `0b:3c–40`, `0b:15–1a`, `0b:9d`, `0b:a0`, `20:6f`, `20:72`, `24:dc` | Read | DVB-T2 bit and block error counters, code parameters and measurement windows. [Frontend stats][frontend] |
 
 ## Registers measured by the fork

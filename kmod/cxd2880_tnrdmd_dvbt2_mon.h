@@ -59,8 +59,8 @@ int cxd2880_tnrdmd_dvbt2_mon_data_plp_error(struct cxd2880_tnrdmd
 					    *tnr_dmd,
 					    u8 *plp_error);
 
-int cxd2880_tnrdmd_dvbt2_mon_l1_change(struct cxd2880_tnrdmd
-				       *tnr_dmd, u8 *l1_change);
+int cxd2880_tnrdmd_dvbt2_mon_l1_change(struct cxd2880_tnrdmd *tnr_dmd,
+				       u8 *l1_change, bool acknowledge);
 
 int cxd2880_tnrdmd_dvbt2_mon_l1_post(struct cxd2880_tnrdmd
 				     *tnr_dmd,

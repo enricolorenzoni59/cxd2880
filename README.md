@@ -99,10 +99,11 @@ number differs.
 | `chip_id` | `0444` | Raw chip ID and whether it matches a supported ID. |
 | `regs` | `0600` | Write `<sys\|dmd> <bank> <addr> <len>`, then read the hex dump. Prefix with `w` and supply up to 16 bytes in place of the length to write registers. Writes can require a power cycle to recover. |
 | `lna_thrs` | `0600` | Write `<off_on> <on_off>` to set the air thresholds or `default` to restore the defaults. |
-| `iqcap` | `0600` | Write a sample count (1–262144) for a snapshot capture. Each binary record is eight bytes, little-endian, with a `u32` elapsed timestamp in ns and signed `i16` I and Q. |
+| `iqcap` | `0600` | Write a sample count (1–262144) for a snapshot capture. Each binary record is eight bytes, little-endian, with a `u32` elapsed timestamp in ns and signed `i16` I and Q. If capture fails, reading returns only the records collected before the error. |
 | `cpucmd` | `0600` | Experimental CPU mailbox. Write `<byte0> <byte1> [wait_us]` and read the 32-byte result window as hex. |
 
 Both status files start with `status_version=1` and use `key=value` lines.
+They share a minimum interval of 200 ms between snapshots on each device.
 Unavailable values can appear as `na` and some fields are omitted depending on
 the delivery system, tuner state or module parameters. The `0444` files also
 require permission to traverse the debugfs mount. A container needs access to
@@ -110,8 +111,8 @@ the host mount, for example through a read-only bind mount.
 
 The [register reference][registers] gives addresses, decoding and supporting
 measurements. The optional `status_gated` module parameter enables
-`agc_gain_raw` in the full snapshot and defaults to off. On DVB-T2, reading
-`status` also acknowledges the hardware L1-change flag when it is set.
+`agc_gain_raw` in the full snapshot and defaults to off. On DVB-T2, `status`
+reports the hardware L1-change flag without acknowledging it.
 
 ### Transport stream
 
