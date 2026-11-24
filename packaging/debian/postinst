@@ -16,13 +16,17 @@ if [ "$1" = "configure" ]; then
 		exit 0
 	fi
 
-	# A version whose sources are gone (interrupted upgrade, or a build from a
-	# checkout) stays in dkms as "broken" and blocks the install of this one.
-	dkms status 2>/dev/null |
-		awk -F'[/: ]+' -v name="${NAME}" '$1 == name && /broken/ { print $2 }' |
-		while read -r stale; do
-			dkms remove -m "${NAME}" -v "${stale}" --all >/dev/null 2>&1 || true
-		done
+	# A version whose sources are gone (installed from a checkout, or upgraded
+	# before prerm removed the old one) stays in /var/lib/dkms as "broken", and
+	# dkms then refuses add/install with "Manual intervention is required".
+	# "dkms remove" cannot clean those: the tree is unusable, drop it.
+	for tree in /var/lib/dkms/"${NAME}"/*; do
+		[ -d "${tree}" ] || continue
+		stale="${tree##*/}"
+		[ "${stale}" = "${VERSION}" ] && continue
+		[ -d "/usr/src/${NAME}-${stale}" ] && continue
+		rm -rf "${tree}"
+	done
 
 	dkms add -m "${NAME}" -v "${VERSION}" >/dev/null 2>&1 || true
 
