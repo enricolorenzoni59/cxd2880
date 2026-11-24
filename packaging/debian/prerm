@@ -1,0 +1,36 @@
+#!/bin/sh
+set -e
+
+NAME="cxd2880-kmod"
+VERSION="@VERSION@"
+DKMS_DIR="/var/lib/dkms/${NAME}"
+SOURCE_DIR="/usr/src/${NAME}-${VERSION}"
+tree="${DKMS_DIR}/${VERSION}"
+
+case "$1" in
+upgrade)
+	# dpkg replaces /usr/src before the new postinst runs. Keep the old
+	# version registered and its sources available for rollback and for
+	# older kernels still using its modules.
+	if [ -L "${tree}/source" ] && [ -d "${SOURCE_DIR}" ]; then
+		if [ ! -d "${tree}/upgrade-source" ]; then
+			staging="$(mktemp -d "${tree}/upgrade-source.XXXXXX")"
+			trap 'rm -rf -- "$staging"' EXIT
+			cp -a "${SOURCE_DIR}/." "${staging}/"
+			mv -T "${staging}" "${tree}/upgrade-source"
+		fi
+		ln -sfn "${tree}/upgrade-source" "${tree}/source.new"
+		mv -Tf "${tree}/source.new" "${tree}/source"
+	fi
+	;;
+remove|purge)
+	if [ -L "${tree}/source" ]; then
+		dkms remove -m "${NAME}" -v "${VERSION}" --all
+	fi
+	for old in "${DKMS_DIR}"/*; do
+		[ -d "${old}/upgrade-source" ] || continue
+		[ ! -L "${old}" ] || continue
+		dkms remove -m "${NAME}" -v "${old##*/}" --all
+	done
+	;;
+esac

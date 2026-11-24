@@ -10,9 +10,11 @@ the `enrico` branch.
 Use a Raspberry Pi kernel with module loading and DVB and SPI support.
 Choose a kernel with CXD2880 built as a module or disabled in its bundled
 configuration. Download a `cxd2880-kmod-dkms_*_all.deb` from
-[Releases][releases], which currently hosts packages built from the previous
-fork. The package contains the sources. DKMS builds both modules locally
-against the headers for your kernel.
+[Releases][releases]. Packages from the rebuilt branch use release tags
+`v1.4.1-rebuild.N` and Debian versions starting with `1.4.1+rebuild.`.
+They sort above the previously published `1.4.1+azc.*` series.
+The package contains the sources. DKMS builds both modules locally against
+the headers for your kernel.
 
 In a directory containing only the downloaded `.deb`, run the following.
 
@@ -29,6 +31,11 @@ Raspberry Pi OS kernel and header packages before installing the driver.
 If the package was installed before the headers, install the headers and run
 `sudo dpkg-reconfigure cxd2880-kmod-dkms`. Use `dkms status` to confirm that
 `cxd2880-kmod` is installed for the kernel you intend to boot.
+
+A package from the previous `azc` series can remove its modules before the
+new build during the first upgrade. Verify the new DKMS installation before
+rebooting. Packages from the rebuilt series preserve the previous modules
+if a subsequent upgrade fails to build.
 
 ## Enable the TV HAT
 
@@ -91,6 +98,12 @@ still applies. To stage the modules without installing them, use
 Use either the DKMS package or manual installation for a given kernel. To
 remove the manual installation, run `sudo make uninstall` from the same
 checkout and reboot.
+
+## Build a DKMS package
+
+On Debian or Raspberry Pi OS, run `packaging/build-deb.sh` from the checkout.
+It writes the source-only `.deb` to `dist/` without building the modules on the
+packaging machine. The build number includes the commit count and short ID.
 
 ## License
 

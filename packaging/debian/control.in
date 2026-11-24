@@ -1,0 +1,13 @@
+Package: cxd2880-kmod-dkms
+Version: @VERSION@
+Architecture: all
+Maintainer: Enrico Lorenzoni <enricolorenzoni59@gmail.com>
+Section: kernel
+Priority: optional
+Depends: dkms (>= 3.0), kmod
+Recommends: linux-headers-rpi-v8 | linux-headers-rpi-2712 | linux-headers-rpi-v7l | raspberrypi-kernel-headers
+Homepage: https://github.com/enricolorenzoni59/cxd2880
+Description: Sony CXD2880 DVB-T2/T driver for the Raspberry Pi TV HAT (DKMS)
+ Out-of-tree build of the in-tree Sony CXD2880 driver, including the SPI
+ transport module. DKMS builds both modules from the packaged sources
+ whenever matching kernel headers are installed.

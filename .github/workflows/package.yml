@@ -1,0 +1,143 @@
+name: Build and package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v1.4.1-rebuild.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package and DKMS (ARM64)
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install tools and kernel headers
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates dkms git kmod lintian linux-headers-arm64 openssl shellcheck
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v1\.4\.1-rebuild\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+
+      - name: Build both external modules
+        id: modules
+        run: |
+          set -euo pipefail
+          arch_headers="$(dpkg-query -W -f='${Depends}' linux-headers-arm64)"
+          kernel_version="${arch_headers%% *}"
+          kernel_version="${kernel_version#linux-headers-}"
+          test -e "/lib/modules/$kernel_version/build/Makefile"
+          make -j"$(nproc)" KDIR="/lib/modules/$kernel_version/build"
+          test -s kmod/cxd2880.ko
+          test -s spi/cxd2880-spi.ko
+          echo "kernel_version=$kernel_version" >> "$GITHUB_OUTPUT"
+
+      - name: Check scripts and build Debian package
+        id: deb
+        run: |
+          set -euo pipefail
+          shellcheck packaging/build-deb.sh packaging/debian/{postinst,prerm}
+          deb="$(packaging/build-deb.sh)"
+          echo "path=$deb" >> "$GITHUB_OUTPUT"
+
+      - name: Inspect and lint Debian package
+        env:
+          DEB: ${{ steps.deb.outputs.path }}
+        run: |
+          set -euo pipefail
+          version="$(dpkg-deb -f "$DEB" Version)"
+          test "$(dpkg-deb -f "$DEB" Architecture)" = all
+          test "$(dpkg-deb -f "$DEB" Package)" = cxd2880-kmod-dkms
+          dpkg --compare-versions "$version" gt 1.4.1+azc.34.g49546c4
+          staging="$(mktemp -d)"
+          trap 'rm -rf "$staging"' EXIT
+          dpkg-deb -x "$DEB" "$staging"
+          source="$staging/usr/src/cxd2880-kmod-$version"
+          test -f "$source/kmod/cxd2880_top.c"
+          test -f "$source/spi/cxd2880-spi.c"
+          test -z "$(find "$source" -name '*.ko' -o -name '*.o' -o -name '*.mod.c')"
+          grep -Fx "PACKAGE_VERSION=\"$version\"" "$source/dkms.conf"
+          lintian --allow-root --fail-on error "$DEB"
+
+      - name: Test DKMS package installation and removal
+        env:
+          DEB: ${{ steps.deb.outputs.path }}
+          KERNEL_VERSION: ${{ steps.modules.outputs.kernel_version }}
+        run: |
+          set -euo pipefail
+          version="$(dpkg-deb -f "$DEB" Version)"
+          shim_dir="$(mktemp -d)"
+          trap 'rm -rf "$shim_dir"' EXIT
+          # The container shares the runner's kernel while DKMS uses the
+          # Debian headers installed above. Exercise the package postinst
+          # against that kernel version.
+          cat > "$shim_dir/uname" <<'UNAME'
+          #!/bin/sh
+          if [ "$#" -eq 1 ] && [ "$1" = -r ]; then
+            printf '%s\n' "$KERNEL_VERSION"
+          else
+            exec /usr/bin/uname "$@"
+          fi
+          UNAME
+          chmod +x "$shim_dir/uname"
+          PATH="$shim_dir:$PATH" dpkg -i "$DEB"
+          for module in cxd2880 cxd2880_spi; do
+            test "$(modinfo -k "$KERNEL_VERSION" -F cxd2880_kmod_git "$module")" = "$version"
+          done
+          dpkg -r cxd2880-kmod-dkms
+          test -z "$(dkms status -m cxd2880-kmod -v "$version")"
+          test ! -e "/usr/src/cxd2880-kmod-$version"
+
+      - name: Pass validated package to the release job
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-deb
+          path: ${{ steps.deb.outputs.path }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-deb
+          path: dist
+
+      - name: Publish Debian package
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.deb --clobber
+          else
+            gh release create "$tag" dist/*.deb --verify-tag --title "$tag" --generate-notes
+          fi
