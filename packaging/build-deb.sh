@@ -13,10 +13,12 @@ git_ok() { git -C "$root" rev-parse --git-dir >/dev/null 2>&1; }
 
 # 1.4.1 is CXD2880_TNRDMD_DRIVER_VERSION from the Sony sources; the suffix makes
 # every build identifiable and sorts after the upstream version.
+# The version is always derived from the commit, never from the tag: a build from
+# the tagged commit and a build from the same commit without a tag must produce
+# the same version, and a later commit must always compare greater (apt refuses
+# what it sees as a downgrade). Releases are tagged v1.4.1-azc.N for humans.
 if [ -z "${VERSION:-}" ]; then
-	if git_ok && tag=$(git describe --tags --exact-match 2>/dev/null); then
-		VERSION="${tag#v}"            # v1.4.1-azc.1 -> 1.4.1-azc.1
-	elif git_ok; then
+	if git_ok; then
 		VERSION="1.4.1+azc.$(git rev-list --count HEAD).g$(git rev-parse --short=7 HEAD)"
 	else
 		VERSION="1.4.1+azc.0"
