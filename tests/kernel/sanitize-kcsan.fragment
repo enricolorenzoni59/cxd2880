@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Kernel Concurrency Sanitizer, the kernel counterpart of -fsanitize=thread.
+# Watches plain memory accesses for data races like the request shared by
+# every user of the regs file before the per-descriptor change.
+#
+# Use this fragment OR sanitize-kasan.fragment: KCSAN depends on !KASAN.
+
+CONFIG_KCSAN=y
+CONFIG_KCSAN_VERBOSE=y
+CONFIG_KCSAN_REPORT_ONCE_IN_MS=1000

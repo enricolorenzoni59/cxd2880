@@ -15,5 +15,10 @@ cxd2880-objs := cxd2880_common.o \
 
 obj-$(CONFIG_DVB_CXD2880) += cxd2880.o
 
+# Cover the debugfs command handling when the kernel is built with gcov.
+ifdef CONFIG_GCOV_KERNEL
+GCOV_PROFILE_cxd2880_top.o := y
+endif
+
 CXD2880_KMOD_GIT ?= $(shell git -C $(src)/.. rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 ccflags-y += -DCXD2880_KMOD_GIT=\"$(CXD2880_KMOD_GIT)\"

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Kernel AddressSanitizer, the kernel counterpart of -fsanitize=address.
+# Heap, stack and vmalloc out-of-bounds accesses and use-after-free.
+#
+# Use this fragment OR sanitize-kcsan.fragment: KCSAN depends on !KASAN.
+
+CONFIG_KASAN=y
+CONFIG_KASAN_GENERIC=y
+CONFIG_KASAN_INLINE=y
+CONFIG_KASAN_STACK=y
+CONFIG_KASAN_VMALLOC=y

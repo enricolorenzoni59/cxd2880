@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Extra checks for tests/regs-stress.sh, on top of the board defconfig.
+# Apply with scripts/kconfig/merge_config.sh, then make olddefconfig.
+# Symbols a kernel version does not know are dropped by olddefconfig.
+
+# Sampling memory safety detector, cheap enough to leave on.
+CONFIG_KFENCE=y
+
+# Leaks and lock/object misuse.
+CONFIG_DEBUG_KMEMLEAK=y
+CONFIG_DEBUG_KMEMLEAK_AUTO_SCAN=y
+CONFIG_PROVE_LOCKING=y
+CONFIG_DEBUG_ATOMIC_SLEEP=y
+CONFIG_DEBUG_OBJECTS=y
+CONFIG_DEBUG_OBJECTS_FREE=y
+CONFIG_DEBUG_OBJECTS_TIMERS=y
+CONFIG_DEBUG_OBJECTS_WORK=y
+CONFIG_DEBUG_LIST=y
+CONFIG_DEBUG_SG=y
+CONFIG_FORTIFY_SOURCE=y
+
+# Reports need symbols.
+CONFIG_DEBUG_INFO=y
+
+# UndefinedBehaviourSanitizer, the kernel counterpart of -fsanitize=undefined.
+# Keep trapping off so a report ends in dmesg instead of a dead machine.
+CONFIG_UBSAN=y
+CONFIG_UBSAN_TRAP=n
+CONFIG_UBSAN_BOUNDS=y
+CONFIG_UBSAN_SHIFT=y
+CONFIG_UBSAN_DIV_ZERO=y
+CONFIG_UBSAN_BOOL=y
+CONFIG_UBSAN_ENUM=y
+CONFIG_UBSAN_SIGNED_WRAP=y

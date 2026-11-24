@@ -133,6 +133,15 @@ The SPI bridge files live under `/sys/kernel/debug/cxd2880_spi/<spi-device>/`.
 | `ts` | `0444` | `ts_version=1` followed by packet, SPI error, overflow and underflow counters, maximum backlog and allocated buffer capacity in packets (`ts_read_pkts`). |
 | `tsraw` | `0600` | With an active DVB feed, write a byte count (1–4194304) to arm capture before the demux. Reading returns the bytes captured so far. |
 
+## Testing
+
+`make -C tests test` runs the host tests for the debugfs register command
+parser and dump formatter, `asan` and `tsan` repeat them under the userspace
+sanitizers and `coverage` measures them. The kernel side (KASAN, KCSAN,
+UBSAN, KFENCE and gcov) needs a rebuilt kernel on the Raspberry Pi; see
+[testing][testing] for the config fragments, the kernel build and
+`tests/regs-stress.sh`.
+
 ## License
 
 GPL-2.0. Sony Semiconductor Solutions Corporation holds the copyright of the
@@ -141,6 +150,7 @@ driver. The fork's changes are under the same license.
 [linux]: https://github.com/torvalds/linux/tree/e5cdd34b5f74/drivers/media/dvb-frontends/cxd2880
 [releases]: https://github.com/enricolorenzoni59/cxd2880/releases
 [registers]: docs/cxd2880-registers.md
+[testing]: docs/testing.md
 [patch-offset]: https://lore.kernel.org/linux-media/20261118195135.92439-1-enricolorenzoni59@gmail.com/
 [patch-attach]: https://lore.kernel.org/linux-media/20261118220732.29246-2-enricolorenzoni59@gmail.com/
 [patch-ts]: https://lkml.iu.edu/hypermail/linux/kernel/2611.2/11078.html

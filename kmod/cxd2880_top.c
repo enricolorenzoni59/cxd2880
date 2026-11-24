@@ -20,6 +20,7 @@
 #include <linux/int_log.h>
 
 #include "cxd2880.h"
+#include "cxd2880_dbg_regs.h"
 #include "cxd2880_tnrdmd_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_tnrdmd_dvbt_mon.h"
@@ -2460,15 +2461,6 @@ static int cxd2880_dbg_chip_id_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_chip_id);
 
-#define CXD2880_REG_BANK_SIZE 0x100
-
-struct cxd2880_dbg_regs_request {
-	enum cxd2880_io_tgt tgt;
-	u8 bank;
-	u8 addr;
-	u16 len;
-};
-
 struct cxd2880_dbg_regs_context {
 	struct cxd2880_priv *priv;
 	struct cxd2880_dbg_regs_request request;
@@ -2480,7 +2472,8 @@ static int cxd2880_dbg_regs_show(struct seq_file *m, void *v)
 	const struct cxd2880_dbg_regs_request *req = &ctx->request;
 	struct cxd2880_priv *priv = ctx->priv;
 	u8 buf[CXD2880_REG_BANK_SIZE];
-	int ret, i;
+	unsigned int i, n;
+	int ret;
 
 	/* seq_read() and seq_lseek() hold m->lock while calling show. */
 	if (!req->len)
@@ -2494,11 +2487,22 @@ static int cxd2880_dbg_regs_show(struct seq_file *m, void *v)
 	mutex_unlock(priv->spi_mutex);
 	if (ret) {
 		seq_printf(m, "err=%d\n", ret);
-	} else {
-		for (i = 0; i < req->len; i++)
-			seq_printf(m, "%02x%c", buf[i], i % 16 == 15 ||
-				   i + 1 == req->len ? '\n' : ' ');
+		return 0;
 	}
+
+	for (i = 0; i < req->len; i += CXD2880_REG_LINE_SIZE) {
+		char line[CXD2880_REG_LINE_SIZE * 3 + 1];
+
+		n = req->len - i;
+		if (n > CXD2880_REG_LINE_SIZE)
+			n = CXD2880_REG_LINE_SIZE;
+		if (cxd2880_dbg_regs_format(line, sizeof(line), buf + i, n) < 0) {
+			seq_printf(m, "err=%d\n", -EINVAL);
+			break;
+		}
+		seq_puts(m, line);
+	}
+
 	return 0;
 }
 
@@ -2518,39 +2522,18 @@ static int cxd2880_dbg_regs_open(struct inode *inode, struct file *file)
 	return ret;
 }
 
-static char *cxd2880_dbg_regs_arg(char **args)
-{
-	char *token;
-
-	while ((token = strsep(args, " \t\r\n")))
-		if (*token)
-			return token;
-
-	return NULL;
-}
-
 static int cxd2880_dbg_regs_poke(struct cxd2880_priv *priv,
 				 const struct cxd2880_dbg_regs_request *req,
-				 char *args)
+				 const struct cxd2880_dbg_regs_poke *poke)
 {
-	u8 data[16];
-	char *token;
-	int n = 0, ret;
-
-	while ((token = cxd2880_dbg_regs_arg(&args))) {
-		if (n == ARRAY_SIZE(data) || kstrtou8(token, 0, &data[n]))
-			return -EINVAL;
-		n++;
-	}
-	if (!n || n > CXD2880_REG_BANK_SIZE - req->addr)
-		return -EINVAL;
+	int ret;
 
 	if (mutex_lock_interruptible(priv->spi_mutex))
 		return -EINTR;
 	ret = priv->regio.write_reg(&priv->regio, req->tgt, 0x00, req->bank);
 	if (!ret)
 		ret = priv->regio.write_regs(&priv->regio, req->tgt, req->addr,
-					     data, n);
+					     poke->data, poke->len);
 	mutex_unlock(priv->spi_mutex);
 	return ret;
 }
@@ -2562,10 +2545,13 @@ static ssize_t cxd2880_dbg_regs_write(struct file *file,
 	struct seq_file *m = file->private_data;
 	struct cxd2880_dbg_regs_context *ctx = m->private;
 	struct cxd2880_dbg_regs_request req = {};
-	char kbuf[128], *args = kbuf, *token;
-	bool poke;
+	struct cxd2880_dbg_regs_poke poke = {};
+	char kbuf[128];
+	bool is_poke;
 	int ret;
 
+	if (!count)
+		return 0;
 	if (count >= sizeof(kbuf))
 		return -EINVAL;
 	if (copy_from_user(kbuf, ubuf, count))
@@ -2574,38 +2560,14 @@ static ssize_t cxd2880_dbg_regs_write(struct file *file,
 		return -EINVAL;
 	kbuf[count] = '\0';
 
-	token = cxd2880_dbg_regs_arg(&args);
-	if (!token)
-		return -EINVAL;
-	poke = !strcmp(token, "w");
-	if (poke)
-		token = cxd2880_dbg_regs_arg(&args);
-	if (!token)
-		return -EINVAL;
-	if (!strcmp(token, "sys"))
-		req.tgt = CXD2880_IO_TGT_SYS;
-	else if (!strcmp(token, "dmd"))
-		req.tgt = CXD2880_IO_TGT_DMD;
-	else
-		return -EINVAL;
+	ret = cxd2880_dbg_regs_parse(kbuf, &req, &poke, &is_poke);
+	if (ret)
+		return ret;
 
-	token = cxd2880_dbg_regs_arg(&args);
-	if (!token || kstrtou8(token, 0, &req.bank))
-		return -EINVAL;
-	token = cxd2880_dbg_regs_arg(&args);
-	if (!token || kstrtou8(token, 0, &req.addr))
-		return -EINVAL;
-
-	if (poke) {
-		ret = cxd2880_dbg_regs_poke(ctx->priv, &req, args);
+	if (is_poke) {
+		ret = cxd2880_dbg_regs_poke(ctx->priv, &req, &poke);
 		return ret ?: count;
 	}
-
-	token = cxd2880_dbg_regs_arg(&args);
-	if (!token || kstrtou16(token, 0, &req.len) ||
-	    !req.len || req.len > CXD2880_REG_BANK_SIZE - req.addr ||
-	    cxd2880_dbg_regs_arg(&args))
-		return -EINVAL;
 
 	if (mutex_lock_interruptible(&m->lock))
 		return -EINTR;
@@ -2614,6 +2576,7 @@ static ssize_t cxd2880_dbg_regs_write(struct file *file,
 	m->read_pos = 0;
 	*ppos = 0;
 	mutex_unlock(&m->lock);
+
 	return count;
 }
 

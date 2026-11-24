@@ -1,0 +1,127 @@
+name: ci
+
+# Host tests under the userspace sanitizers, the arm64 kernel build with the
+# compiler and sparse checks, and the shell scripts. Packaging stays in
+# package.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: host tests (${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [plain, asan, tsan]
+    steps:
+      - name: Install a compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Lower the address space randomization for ThreadSanitizer
+        if: matrix.variant == 'tsan'
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+
+      - name: Run
+        run: make -C tests ${{ matrix.variant }}
+
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install a compiler and gcovr
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential gcovr
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Measure the parser and formatter
+        run: make -C tests coverage
+
+      - name: Summary
+        run: |
+          {
+            echo '```'
+            cat tests/build/cov/coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The HTML report is a convenience; a storage quota must not fail the job.
+      - uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: coverage
+          path: tests/build/cov/coverage
+          if-no-files-found: error
+
+  kernel-build:
+    runs-on: ubuntu-24.04-arm
+    container: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools, ARM64 kernel headers and sparse
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential \
+            ca-certificates git linux-headers-generic sparse
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build both modules with W=1
+        run: |
+          set -euo pipefail
+          headers=(/usr/src/linux-headers-*-generic)
+          test -d "${headers[0]}"
+          make -j"$(nproc)" KDIR="${headers[0]}" W=1 2>&1 | tee build.log
+          # Only warnings from the driver sources fail the job.
+          if grep -E '(^|/)(kmod|spi)/[^:]*: warning:' build.log; then
+            echo "compiler warnings in the driver" >&2
+            exit 1
+          fi
+          test -s kmod/cxd2880.ko
+          test -s spi/cxd2880-spi.ko
+
+      - name: Check with sparse
+        run: |
+          set -euo pipefail
+          headers=(/usr/src/linux-headers-*-generic)
+          test -d "${headers[0]}"
+          make KDIR="${headers[0]}" C=1 CHECK=sparse kmod
+
+  scripts:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Install shellcheck
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends shellcheck
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the shell scripts
+        run: |
+          shellcheck -S warning packaging/build-deb.sh \
+            packaging/debian/postinst packaging/debian/prerm \
+            tests/regs-stress.sh

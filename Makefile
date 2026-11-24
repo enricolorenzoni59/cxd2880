@@ -6,6 +6,7 @@
 #   sudo make install                       install into /lib/modules/$(uname -r)
 #   make KDIR=/lib/modules/6.12.47+rpt-rpi-v8/build
 #   make DESTDIR=/tmp/stage install         stage instead of installing
+#   make test                               run the host tests in tests/
 #
 # cxd2880-spi needs the symbols of cxd2880, hence the two invocations and
 # KBUILD_EXTRA_SYMBOLS. DKMS calls "make" and "make clean" from dkms.conf.
@@ -17,7 +18,7 @@ CXD2880_KMOD_GIT ?= $(shell git describe --tags --always --dirty 2>/dev/null || 
 
 export CXD2880_KMOD_GIT
 
-.PHONY: all kmod spi install uninstall clean
+.PHONY: all kmod spi install uninstall test clean
 
 all: spi
 
@@ -37,6 +38,9 @@ uninstall:
 	rm -f $(DESTDIR)/lib/modules/$(KVER)/$(INSTALL_MOD_DIR)/cxd2880.ko \
 	      $(DESTDIR)/lib/modules/$(KVER)/$(INSTALL_MOD_DIR)/cxd2880-spi.ko
 	if [ -z "$(DESTDIR)" ]; then depmod -a $(KVER); fi
+
+test:
+	$(MAKE) -C tests test
 
 clean:
 	$(MAKE) -C $(KDIR) M=$(CURDIR)/kmod clean
