@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Test production driver logic against a fake SPI bus and report line coverage."""
+"""Test production driver logic against a fake SPI bus and run coverage or sanitizers."""
 
 import argparse
 import gzip
@@ -19,11 +19,11 @@ SOURCES = (
 MINIMUM_COVERAGE = 80
 
 
-def run_tests(cc, build_dir):
+def run_tests(cc, build_dir, sanitize):
     sources = (*SOURCES, Path("tests/test_register_io.c"))
     flags = [
         "-std=c11",
-        "-O0",
+        "-O1" if sanitize else "-O0",
         "-g",
         "-Wall",
         "-Wextra",
@@ -32,18 +32,25 @@ def run_tests(cc, build_dir):
         "-I", ROOT / "kmod",
     ]
 
+    sanitizer_flags = [
+        "-fsanitize=address,undefined",
+        "-fno-sanitize-recover=all",
+        "-fno-omit-frame-pointer",
+    ] if sanitize else []
+
     objects = []
     for source in sources:
         obj = build_dir / source.with_suffix(".o").name
-        coverage_flags = ["--coverage"] if source in SOURCES else []
+        coverage_flags = ["--coverage"] if not sanitize and source in SOURCES else []
         subprocess.run(
-            [cc, *flags, *coverage_flags, "-c", ROOT / source, "-o", obj],
+            [cc, *flags, *sanitizer_flags, *coverage_flags, "-c", ROOT / source, "-o", obj],
             check=True,
         )
         objects.append(obj)
 
     binary = build_dir / "test_register_io"
-    subprocess.run([cc, "--coverage", *objects, "-o", binary], check=True)
+    link_flags = sanitizer_flags if sanitize else ["--coverage"]
+    subprocess.run([cc, *link_flags, *objects, "-o", binary], check=True)
     subprocess.run([binary], check=True)
 
 
@@ -109,10 +116,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="gcc", help="GCC executable used to build the tests")
     parser.add_argument("--gcov", default="gcov", help="gcov executable matching the GCC version")
+    parser.add_argument(
+        "--sanitize",
+        action="store_true",
+        help="Run with AddressSanitizer and UndefinedBehaviorSanitizer",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="cxd2880-coverage-") as tmp:
         build_dir = Path(tmp)
-        run_tests(args.cc, build_dir)
+        run_tests(args.cc, build_dir, args.sanitize)
+        if args.sanitize:
+            return
         coverage = {source: read_coverage(args.gcov, build_dir, source) for source in SOURCES}
         report_coverage(coverage)
 

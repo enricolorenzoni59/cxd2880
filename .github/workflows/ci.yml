@@ -13,6 +13,17 @@ permissions:
   contents: read
 
 jobs:
+  host-sanitizers:
+    name: Driver host tests (ASan + UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run the driver host tests with sanitizers
+        run: python3 tests/run_coverage.py --cc clang --sanitize
+
   build-tests:
     runs-on: ubuntu-24.04
     steps:
