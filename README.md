@@ -1,0 +1,87 @@
+# CXD2880 for Raspberry Pi TV HAT
+
+This is an out-of-tree fork of the Sony CXD2880 DVB-T/T2 driver. The source
+baseline is [Linux `e5cdd34b5f74`][linux]. The
+[previous fork history and feature inventory][enrico] are available on
+the `enrico` branch.
+
+## Install on Raspberry Pi OS
+
+Use a Raspberry Pi kernel with module loading and DVB and SPI support.
+Choose a kernel with CXD2880 built as a module or disabled in its bundled
+configuration. Download a `cxd2880-kmod-dkms_*_all.deb` from
+[Releases][releases], which currently hosts packages built from the previous
+fork. The package contains the sources. DKMS builds both modules locally
+against the headers for your kernel.
+
+In a directory containing only the downloaded `.deb`, run the following.
+
+```sh
+sudo apt update
+sudo apt install dkms "linux-headers-$(uname -r)"
+sudo apt install ./cxd2880-kmod-dkms_*_all.deb
+```
+
+If APT has no headers for the running kernel, update and boot the matching
+Raspberry Pi OS kernel and header packages before installing the driver.
+[Raspberry Pi kernel headers][headers]
+
+If the package was installed before the headers, install the headers and run
+`sudo dpkg-reconfigure cxd2880-kmod-dkms`. Use `dkms status` to confirm that
+`cxd2880-kmod` is installed for the kernel you intend to boot.
+
+## Enable the TV HAT
+
+The HAT EEPROM can enable the board automatically. To configure one HAT on
+SPI0 manually, add the stock overlay to `/boot/firmware/config.txt` and
+reboot. [Raspberry Pi TV HAT documentation][rpi]
+
+```ini
+dtoverlay=rpi-tv
+```
+
+After reboot, verify the modules and frontend:
+
+```sh
+dkms status
+modinfo -F cxd2880_kmod_git cxd2880
+modinfo -F cxd2880_kmod_git cxd2880_spi
+ls /dev/dvb/
+```
+
+The build stamp identifies the fork modules selected on disk for the running
+kernel. A successful hardware probe creates a DVB frontend under
+`/dev/dvb/adapterN/`.
+
+## Build without DKMS
+
+Use the [`enrico` source branch][enrico] to build the previous fork release.
+Its build expects Linux headers with `CONFIG_DVB_CXD2880=m`.
+
+```sh
+sudo apt install build-essential git "linux-headers-$(uname -r)"
+git clone --branch enrico https://github.com/enricolorenzoni59/cxd2880.git
+cd cxd2880
+make
+sudo make install
+sudo reboot
+```
+
+`make KDIR=/lib/modules/<version>/build` builds for a different kernel.
+Set `KVER=<version>` as well if installing for that kernel. To stage the
+modules without installing them, use `make DESTDIR=/tmp/stage install`.
+
+Use either the DKMS package or manual installation for a given kernel. To
+remove the manual installation, run `sudo make uninstall` from the same
+checkout and reboot.
+
+## License
+
+The driver is distributed under [GPL-2.0](LICENSE). The driver copyright
+notices are in the source files.
+
+[linux]: https://github.com/torvalds/linux/tree/e5cdd34b5f74/drivers/media/dvb-frontends/cxd2880
+[enrico]: https://github.com/enricolorenzoni59/cxd2880/blob/enrico/README.md
+[releases]: https://github.com/enricolorenzoni59/cxd2880/releases
+[rpi]: https://www.raspberrypi.com/documentation/accessories/tv-hat.html
+[headers]: https://www.raspberrypi.com/documentation/computers/linux_kernel.html#kernel-headers
