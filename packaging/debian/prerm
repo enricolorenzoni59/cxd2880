@@ -5,8 +5,11 @@ set -e
 NAME="cxd2880-kmod"
 VERSION="@VERSION@"
 
+# upgrade and deconfigure too: dpkg runs the old version's prerm before the new
+# postinst, and a tree left behind without its /usr/src directory makes dkms
+# refuse every later add/install with "Manual intervention is required".
 case "$1" in
-remove|purge)
+remove|purge|upgrade|deconfigure)
 	dkms remove -m "${NAME}" -v "${VERSION}" --all || true
 	;;
 esac

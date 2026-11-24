@@ -16,6 +16,14 @@ if [ "$1" = "configure" ]; then
 		exit 0
 	fi
 
+	# A version whose sources are gone (interrupted upgrade, or a build from a
+	# checkout) stays in dkms as "broken" and blocks the install of this one.
+	dkms status 2>/dev/null |
+		awk -F'[/: ]+' -v name="${NAME}" '$1 == name && /broken/ { print $2 }' |
+		while read -r stale; do
+			dkms remove -m "${NAME}" -v "${stale}" --all >/dev/null 2>&1 || true
+		done
+
 	dkms add -m "${NAME}" -v "${VERSION}" >/dev/null 2>&1 || true
 
 	if dkms install -m "${NAME}" -v "${VERSION}" -k "${KVER}"; then
