@@ -57,11 +57,21 @@ jobs:
       - name: Lintian
         run: lintian --fail-on error dist/*.deb
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ${{ steps.build.outputs.name }}
-          path: ${{ steps.build.outputs.deb }}
-          if-no-files-found: error
+      - name: Summary
+        run: |
+          set -euo pipefail
+          deb="dist/${{ steps.build.outputs.name }}"
+          version="$(dpkg-deb -f "$deb" Version)"
+          {
+            echo "### cxd2880-kmod-dkms $version"
+            echo
+            echo '```'
+            sha256sum "$deb"
+            dpkg-deb -I "$deb" | sed -n '/Package:/,$p'
+            echo '```'
+            echo
+            echo "Built but not published: assets go on the Releases page from a v* tag."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
