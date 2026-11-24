@@ -40,11 +40,22 @@ if [ "$1" = "configure" ]; then
 
 	dkms add -m "${NAME}" -v "${VERSION}" >/dev/null 2>&1 || true
 
-	if dkms install -m "${NAME}" -v "${VERSION}" -k "${KVER}"; then
-		depmod -a "${KVER}"
+	# dkms refuses to overwrite a module it did not install itself:
+	#   Module .../updates/dkms/cxd2880.ko.xz already installed (unversioned
+	#   module), override by specifying --force
+	# That is the case for anyone who built this driver by hand before, and for a
+	# DKMS tree whose metadata was lost. These two module names belong to this
+	# package, so take them over instead of leaving the old binary in place.
+	if ! dkms install -m "${NAME}" -v "${VERSION}" -k "${KVER}"; then
+		echo "cxd2880-kmod-dkms: a cxd2880 module without DKMS metadata is in the way, retrying with --force" >&2
+		if dkms install -m "${NAME}" -v "${VERSION}" -k "${KVER}" --force; then
+			depmod -a "${KVER}"
+		else
+			echo "cxd2880-kmod-dkms: DKMS build failed for ${KVER}." >&2
+			echo "  see /var/log/dkms*.log, or run: sudo dkms autoinstall" >&2
+		fi
 	else
-		echo "cxd2880-kmod-dkms: DKMS build failed for ${KVER}." >&2
-		echo "  see /var/log/dkms*.log, or run: sudo dkms autoinstall" >&2
+		depmod -a "${KVER}"
 	fi
 fi
 
