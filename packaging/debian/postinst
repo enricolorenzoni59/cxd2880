@@ -1,0 +1,116 @@
+#!/bin/sh
+set -e
+
+NAME="cxd2880-kmod"
+VERSION="@VERSION@"
+KVER="$(uname -r)"
+ARCH="$(uname -m)"
+DKMS_DIR="/var/lib/dkms/${NAME}"
+MODULE_DIR="/lib/modules/${KVER}/updates/dkms"
+
+has_modules() {
+	for name in cxd2880 cxd2880-spi; do
+		found=
+		for module in "${MODULE_DIR}/${name}.ko" "${MODULE_DIR}/${name}.ko."*; do
+			[ -f "${module}" ] || continue
+			if [ "$(modinfo -F cxd2880_kmod_git "${module}")" = "$1" ]; then
+				found=yes
+				break
+			fi
+		done
+		[ -n "${found}" ] || return 1
+	done
+}
+
+installed_version() {
+	status="$(dkms status -m "${NAME}" -k "${KVER}" -a "${ARCH}")" || return
+	printf '%s\n' "${status}" |
+		sed -n "s|^${NAME}/\([^,]*\), .*: installed.*|\1|p"
+}
+
+version_conflict() {
+	# DKMS 3.2 reports the path for unversioned modules. DKMS 3.0
+	# describes the duplicate version on two successive lines.
+	if grep -Eq '^Module /[^ ]*/updates/dkms/cxd2880(-spi)?\.ko(\.(gz|xz|zst))? already installed \(unversioned module\), override by specifying --force$' "$1"; then
+		return 0
+	fi
+	conflicts="$(awk '/^exactly matches what is already found in kernel .*\.$/ && name { print name }
+		{ name = "" }
+		/^Module version .* for cxd2880(-spi)?\.ko(\.(gz|xz|zst))?$/ { name = $NF }' "$1")"
+	for name in ${conflicts}; do
+		[ ! -f "${MODULE_DIR}/${name}" ] || return 0
+	done
+	return 1
+}
+
+[ "$1" = configure ] || exit 0
+if [ ! -e "/lib/modules/${KVER}/build" ]; then
+	echo "cxd2880-kmod-dkms: kernel headers for ${KVER} are missing, module not built." >&2
+	echo "  install them, then run: sudo dpkg-reconfigure cxd2880-kmod-dkms" >&2
+	echo "  e.g. sudo apt install linux-headers-${KVER}" >&2
+	exit 0
+fi
+
+# Remove dangling registrations left by older packages. Preserved upgrade
+# sources are reached through the DKMS source link.
+for tree in "${DKMS_DIR}"/*; do
+	[ ! -L "${tree}" ] || continue
+	[ -L "${tree}/source" ] || continue
+	[ ! -e "${tree}/source" ] || continue
+	[ ! -d "/usr/src/${NAME}-${tree##*/}" ] || continue
+	rm -rf -- "${tree}"
+done
+for link in "${DKMS_DIR}"/kernel-*; do
+	[ -L "${link}" ] || continue
+	[ ! -e "${link}" ] || continue
+	rm -f -- "${link}"
+done
+
+# Building first leaves the active modules alone if the toolchain or sources
+# fail. DKMS build registers the source automatically if needed.
+dkms build -m "${NAME}" -v "${VERSION}" -k "${KVER}"
+
+previous="$(installed_version)"
+if [ "${previous}" = "${VERSION}" ] && has_modules "${VERSION}"; then
+	exit 0
+fi
+
+log="$(mktemp)"
+trap 'rm -f -- "$log"' EXIT
+result=0
+LC_ALL=C dkms install -m "${NAME}" -v "${VERSION}" -k "${KVER}" >"${log}" 2>&1 || result=$?
+cat "${log}"
+# DKMS can report success after installing only one of the two modules.
+# Retry a documented version conflict, without retrying unrelated failures.
+if { [ "${result}" -ne 0 ] || ! has_modules "${VERSION}"; } &&
+	{ [ "${result}" -eq 0 ] || grep -q 'Installation aborted\.$' "${log}"; } &&
+	version_conflict "${log}"; then
+	echo "cxd2880-kmod-dkms: retrying the CXD2880 module conflict with --force" >&2
+	result=0
+	dkms install -m "${NAME}" -v "${VERSION}" -k "${KVER}" --force || result=$?
+fi
+if [ "${result}" -ne 0 ] || ! has_modules "${VERSION}" ||
+	[ "$(installed_version)" != "${VERSION}" ]; then
+	echo "cxd2880-kmod-dkms: failed to install both modules for ${KVER}." >&2
+	if [ -n "${previous}" ] && [ "${previous}" != "${VERSION}" ] &&
+		[ -d "${DKMS_DIR}/${previous}/upgrade-source" ] &&
+		{ ! has_modules "${previous}" || [ "$(installed_version)" != "${previous}" ]; }; then
+		echo "cxd2880-kmod-dkms: restoring ${previous} for ${KVER}." >&2
+		if ! dkms install -m "${NAME}" -v "${previous}" -k "${KVER}" --force ||
+			! has_modules "${previous}" || [ "$(installed_version)" != "${previous}" ]; then
+			echo "cxd2880-kmod-dkms: restoration failed." >&2
+		fi
+	fi
+	exit 1
+fi
+
+# Keep prior versions while any kernel still needs their modules.
+for old in "${DKMS_DIR}"/*; do
+	[ -d "${old}/upgrade-source" ] || continue
+	[ ! -L "${old}" ] || continue
+	[ "${old##*/}" != "${VERSION}" ] || continue
+	old_status="$(dkms status -m "${NAME}" -v "${old##*/}")"
+	if ! printf '%s\n' "${old_status}" | grep -q ': installed'; then
+		dkms remove -m "${NAME}" -v "${old##*/}" --all
+	fi
+done
