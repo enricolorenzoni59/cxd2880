@@ -1,0 +1,29 @@
+#!/bin/sh
+# Build the modules for the running kernel as soon as the package is configured.
+# A failure here must not break the dpkg transaction: if the headers are missing
+# the message says what to install, and "dkms autoinstall" finishes the job later.
+set -e
+
+NAME="cxd2880-kmod"
+VERSION="@VERSION@"
+KVER="$(uname -r)"
+
+if [ "$1" = "configure" ]; then
+	if [ ! -e "/lib/modules/${KVER}/build" ]; then
+		echo "cxd2880-kmod-dkms: kernel headers for ${KVER} are missing, module not built." >&2
+		echo "  install them, then run: sudo dkms autoinstall" >&2
+		echo "  e.g. sudo apt install linux-headers-${KVER}" >&2
+		exit 0
+	fi
+
+	dkms add -m "${NAME}" -v "${VERSION}" >/dev/null 2>&1 || true
+
+	if dkms install -m "${NAME}" -v "${VERSION}" -k "${KVER}"; then
+		depmod -a "${KVER}"
+	else
+		echo "cxd2880-kmod-dkms: DKMS build failed for ${KVER}." >&2
+		echo "  see /var/log/dkms*.log, or run: sudo dkms autoinstall" >&2
+	fi
+fi
+
+exit 0

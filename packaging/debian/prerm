@@ -1,0 +1,14 @@
+#!/bin/sh
+# Remove the DKMS tree before the sources disappear.
+set -e
+
+NAME="cxd2880-kmod"
+VERSION="@VERSION@"
+
+case "$1" in
+remove|purge)
+	dkms remove -m "${NAME}" -v "${VERSION}" --all || true
+	;;
+esac
+
+exit 0
