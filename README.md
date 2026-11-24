@@ -68,7 +68,10 @@ sudo modprobe -r cxd2880_spi cxd2880; sudo modprobe cxd2880_spi
 | `lna_thrs` | LNA thresholds |
 
 Both `status` and `status_fast` start with `status_version=1`, `ts` with
-`ts_version=1`. The format is documented in the header of `kmod/cxd2880_top.c`
+`ts_version=1`. The read-only files are `0444`, but reading them still needs
+access to the mount: systemd mounts debugfs `0750 root:sudo`, so either the
+reader is in `sudo`, the mount is remounted with `mode=0755`, or the files are
+bind-mounted (a container does not see the host's debugfs by default). The format is documented in the header of `kmod/cxd2880_top.c`
 and changes only with that version number.
 
 ## Differences from the in-tree driver

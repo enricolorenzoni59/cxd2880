@@ -30,8 +30,9 @@ rationale of each one):
   * DVB-T2 SFN echo delay and level, DVB-T channel state and variation word
   * iqcap/cpucmd state kept per device instead of module-wide statics
   * DVBv5 error counters refreshed on FE_GET_PROPERTY
-  * read-only debugfs files are 0444, so a non-root consumer (Tvheadend in
-    a container) can poll them
+  * read-only debugfs files are 0444, so a consumer that is not root can poll
+    them when it can traverse the debugfs mount (systemd mounts it 0750
+    root:sudo; a container needs it bind-mounted)
 
 Two of these (the attach state and the carrier offset sign) have been sent
 upstream to linux-media. If they are merged, prefer the in-tree driver and
