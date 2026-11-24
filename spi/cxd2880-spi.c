@@ -667,5 +667,6 @@ MODULE_AUTHOR("Sony Semiconductor Solutions Corporation");
 MODULE_LICENSE("GPL v2");
 
 #ifdef CXD2880_KMOD_GIT
+MODULE_VERSION(CXD2880_KMOD_GIT);
 MODULE_INFO(cxd2880_kmod_git, CXD2880_KMOD_GIT);
 #endif
