@@ -113,6 +113,13 @@ Run the driver unit tests with GCC, the matching `gcov` and Python 3.
 python3 tests/run_coverage.py
 ```
 
+To run the same host suite with AddressSanitizer and UndefinedBehaviorSanitizer,
+use a Clang installation with its sanitizer runtimes.
+
+```sh
+python3 tests/run_coverage.py --cc clang --sanitize
+```
+
 The tests compile three production files and use a simulated SPI bus to
 exercise signed conversions, register access and SPI transfer framing.
 
