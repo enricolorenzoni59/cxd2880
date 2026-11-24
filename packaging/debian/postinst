@@ -28,6 +28,16 @@ if [ "$1" = "configure" ]; then
 		rm -rf "${tree}"
 	done
 
+	# dkms 3.x keeps a kernel-<version>-<arch> symlink per kernel that points at
+	# the version installed there. Removing an unusable tree leaves it dangling,
+	# and then dkms status reports states that never happened ("built" for a
+	# version whose module is on disk, "installed" for one that is gone).
+	for link in /var/lib/dkms/"${NAME}"/kernel-*; do
+		[ -L "${link}" ] || continue
+		[ -e "${link}" ] && continue
+		rm -f "${link}"
+	done
+
 	dkms add -m "${NAME}" -v "${VERSION}" >/dev/null 2>&1 || true
 
 	if dkms install -m "${NAME}" -v "${VERSION}" -k "${KVER}"; then
