@@ -36,6 +36,12 @@ mkdir -p "$src" "$doc" "$work/DEBIAN" "$root/dist"
 
 install -d "$work/usr/src"
 cp -a kmod spi Makefile LICENSE README.md NOTICE "$src/"
+for dest in "$src" "$doc"; do
+	mkdir -p "$dest/docs" "$dest/overlays"
+	cp docs/cxd2880-registers.md "$dest/docs/"
+	cp overlays/README.md "$dest/overlays/"
+done
+cp overlays/Makefile overlays/tv-hat-spi0.dts overlays/tv-hat-spi1.dts "$src/overlays/"
 sed "s/@VERSION@/$VERSION/" packaging/dkms.conf.in > "$src/dkms.conf"
 
 sed "s/@VERSION@/$VERSION/" packaging/debian/control.in > "$work/DEBIAN/control"

@@ -30,17 +30,13 @@ rationale of each one):
   * DVB-T2 SFN echo delay and level, DVB-T channel state and variation word
   * iqcap/cpucmd state kept per device instead of module-wide statics
   * DVBv5 error counters refreshed on FE_GET_PROPERTY
-  * read-only debugfs files are 0444, so a consumer that is not root can poll
-    them when it can traverse the debugfs mount (systemd mounts it 0750
-    root:sudo; a container needs it bind-mounted)
+  * read-only debugfs files are 0444. Polling them also requires permission
+    to traverse the debugfs mount. Containers need access to the host mount
 
-Two of these (the attach state and the carrier offset sign) have been sent
-upstream to linux-media. If they are merged, prefer the in-tree driver and
-use this fork only for the monitors.
-
-The reverse-engineering notes behind the undocumented registers, the I/Q
-capture and the SFN echo fields are in the commit messages, which is the
-only documentation that exists for them.
+See the README for links to the linux-media submissions and the commits in
+this fork. The register reference in docs/cxd2880-registers.md describes the
+measurements behind the undocumented registers, including I/Q capture and
+SFN echo fields.
 
 There is no vendor support. Bug reports are welcome as GitHub issues with
 the output of:

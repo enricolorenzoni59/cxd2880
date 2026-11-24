@@ -1,33 +1,46 @@
 # Device tree overlays
 
-Raspberry Pi OS ships a `tv-hat` overlay that enables SPI0 with 50 MHz. These
-two are the same thing with an explicit name, plus the SPI1 variant for a second
-CXD2880.
+Raspberry Pi OS ships the `rpi-tv` overlay for one HAT on SPI0 CE0. It sets
+the clock limit to 50 MHz and disables the userspace SPI device on that chip
+select. The HAT EEPROM can load the overlay automatically.
+[Raspberry Pi overlay][rpi-tv], [Raspberry Pi configuration guide][config]
 
-```bash
+The fork includes two overlay sources with an explicit 50 MHz limit. To build
+and install them, run the following from the repository checkout.
+
+```sh
 sudo apt install device-tree-compiler
-make -C overlays install        # or: dtc -@ -I dts -O dtb -o tv-hat-spi0.dtbo tv-hat-spi0.dts
+sudo make -C overlays install
 ```
 
-`/boot/firmware/config.txt`:
+The default destination is `/boot/firmware/overlays`. Set `OVERLAY_DIR` if
+your boot partition uses another path.
 
-```
-dtparam=spi=on
-dtoverlay=tv-hat-spi0
-```
+## Second HAT on SPI1
 
-Second HAT on SPI1 (GPIO 16-21, CS0 on GPIO 18 by default):
+Keep the SPI0 HAT configured and add these lines to
+`/boot/firmware/config.txt`.
 
-```
-dtoverlay=spi1-1cs
+```ini
+dtoverlay=spi1-1cs,cs0_spidev=off
 dtoverlay=tv-hat-spi1
 ```
 
-The SPI frequency is in the overlay (`spi-max-frequency = <50000000>`), and the
-driver uses what the device tree says: this fork does not override it with the
-55 MHz the in-tree driver used to hardcode.
+This uses GPIO19–21 for SPI1 and GPIO18 for CE0. If your wiring uses GPIO16
+for chip select, add `cs0_pin=16` to the `spi1-1cs` line. The wiring assigns
+the chip select. The overlay parameter takes BCM GPIO numbers.
+[Raspberry Pi overlay parameters][params]
 
-Pinout used by the two-HAT board is in the commit that added the second overlay
-and in the notes of the original project; the only non-standard part is CS:
-some boards route HAT2 CS to pin 22 instead of 24, which is why
-`dtoverlay=spi1-1cs,cs0_pin=16` exists (see `dtoverlay -h spi1-1cs`).
+## Explicit SPI0 overlay
+
+`tv-hat-spi0` also adds a tuner on SPI0 CE0. Use it only if the device tree
+leaves that chip select available and you are configuring the HAT manually.
+For a normal single-HAT installation, use the stock `rpi-tv` overlay.
+
+The fork uses the clock limit supplied by the device tree. When `adapter_nr`
+is unset, it prefers the SPI bus number and falls back to a free DVB adapter
+number if needed.
+
+[rpi-tv]: https://github.com/raspberrypi/linux/blob/rpi-6.12.y/arch/arm/boot/dts/overlays/rpi-tv-overlay.dts
+[config]: https://www.raspberrypi.com/documentation/computers/configuration.html
+[params]: https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README
