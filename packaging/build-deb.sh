@@ -70,7 +70,7 @@ if git_ok; then
 		git log --format='  * %s' -20
 		printf '\n -- Enrico Lorenzoni <enricolorenzoni59@gmail.com>  %s\n' \
 			"$(date -R)"
-	} | gzip -9n > "$doc/changelog.gz"
+	} | gzip -9n > "$doc/changelog.Debian.gz"
 fi
 
 deb="$root/dist/${pkg}_${VERSION}_all.deb"
