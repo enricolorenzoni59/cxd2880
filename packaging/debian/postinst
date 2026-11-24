@@ -37,10 +37,10 @@ version_conflict() {
 	conflicts="$(awk '/^exactly matches what is already found in kernel .*\.$/ && name { print name }
 		{ name = "" }
 		/^Module version .* for cxd2880(-spi)?\.ko(\.(gz|xz|zst))?$/ { name = $NF }' "$1")"
-	for name in ${conflicts}; do
-		[ ! -f "${MODULE_DIR}/${name}" ] || return 0
-	done
-	return 1
+	# The copy being replaced is ours either way: our own module under
+	# updates/dkms, or the bundled one under kernel/drivers/media on a kernel
+	# that already ships the driver as a module.
+	[ -n "${conflicts}" ]
 }
 
 [ "$1" = configure ] || exit 0
