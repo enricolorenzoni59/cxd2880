@@ -289,7 +289,7 @@ int cxd2880_tnrdmd_dvbt2_mon_l1_pre(struct cxd2880_tnrdmd *tnr_dmd,
 	l1_pre->t2_version = (enum cxd2880_dvbt2_version)version;
 	l1_pre->l1_post_scrambled = (data[32] & 0x20) >> 5;
 	l1_pre->t2_base_lite = (data[32] & 0x10) >> 4;
-	l1_pre->crc32 = (data[33] << 24);
+	l1_pre->crc32 = ((u32)data[33] << 24);
 	l1_pre->crc32 |= (data[34] << 16);
 	l1_pre->crc32 |= (data[35] << 8);
 	l1_pre->crc32 |= data[36];
@@ -900,7 +900,7 @@ int cxd2880_tnrdmd_dvbt2_mon_l1_post(struct cxd2880_tnrdmd
 	l1_post->num_aux = data[4] & 0x0f;
 	l1_post->aux_cfg_rfu = data[5];
 	l1_post->rf_idx = data[6] & 0x07;
-	l1_post->freq = data[7] << 24;
+	l1_post->freq = ((u32)data[7] << 24);
 	l1_post->freq |= data[8] << 16;
 	l1_post->freq |= data[9] << 8;
 	l1_post->freq |= data[10];
@@ -1433,7 +1433,7 @@ int cxd2880_tnrdmd_dvbt2_mon_sampling_offset(struct cxd2880_tnrdmd
 	u8 nominal_rate_reg[5];
 	u32 trl_ctl_val = 0;
 	u32 trcg_nominal_rate = 0;
-	int num;
+	s64 num;
 	int den;
 	int ret;
 	u8 sync_state = 0;
@@ -1510,12 +1510,12 @@ int cxd2880_tnrdmd_dvbt2_mon_sampling_offset(struct cxd2880_tnrdmd
 	if (diff_upper < -1 || diff_upper > 1)
 		return -EAGAIN;
 
-	trl_ctl_val = ctl_val_reg[1] << 24;
+	trl_ctl_val = (u32)ctl_val_reg[1] << 24;
 	trl_ctl_val |= ctl_val_reg[2] << 16;
 	trl_ctl_val |= ctl_val_reg[3] << 8;
 	trl_ctl_val |= ctl_val_reg[4];
 
-	trcg_nominal_rate = nominal_rate_reg[1] << 24;
+	trcg_nominal_rate = (u32)nominal_rate_reg[1] << 24;
 	trcg_nominal_rate |= nominal_rate_reg[2] << 16;
 	trcg_nominal_rate |= nominal_rate_reg[3] << 8;
 	trcg_nominal_rate |= nominal_rate_reg[4];
@@ -1525,14 +1525,14 @@ int cxd2880_tnrdmd_dvbt2_mon_sampling_offset(struct cxd2880_tnrdmd
 
 	if (diff_upper == 1)
 		num =
-		    (int)((trl_ctl_val + 0x80000000u) -
-			  trcg_nominal_rate);
+		    (s64)(s32)((trl_ctl_val + 0x80000000u) -
+			       trcg_nominal_rate);
 	else if (diff_upper == -1)
 		num =
-		    -(int)((trcg_nominal_rate + 0x80000000u) -
-			   trl_ctl_val);
+		    -(s64)(s32)((trcg_nominal_rate + 0x80000000u) -
+				trl_ctl_val);
 	else
-		num = (int)(trl_ctl_val - trcg_nominal_rate);
+		num = (s64)(s32)(trl_ctl_val - trcg_nominal_rate);
 
 	den = (nominal_rate_reg[0] & 0x7f) << 24;
 	den |= nominal_rate_reg[1] << 16;
@@ -1542,10 +1542,14 @@ int cxd2880_tnrdmd_dvbt2_mon_sampling_offset(struct cxd2880_tnrdmd
 
 	den >>= 1;
 
+	/* An unlocked tuner can report a zero nominal rate. */
+	if (!den)
+		return -EAGAIN;
+
 	if (num >= 0)
-		*ppm = (num + (den / 2)) / den;
+		*ppm = (int)((num + (den / 2)) / den);
 	else
-		*ppm = (num - (den / 2)) / den;
+		*ppm = (int)((num - (den / 2)) / den);
 
 	return 0;
 }
