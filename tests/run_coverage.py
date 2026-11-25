@@ -44,6 +44,7 @@ HEADER_TESTS = (
     (Path("kmod/cxd2880_attach.h"), Path("tests/test_attach.c")),
     (Path("kmod/cxd2880_dbg_chip_id.h"), Path("tests/test_chip_id.c")),
     (Path("kmod/cxd2880_dbg_regs.h"), Path("tests/test_regs.c")),
+    (Path("kmod/cxd2880_dbg_lna.h"), Path("tests/test_lna.c")),
 )
 HEADER_COVERAGE = 100
 
