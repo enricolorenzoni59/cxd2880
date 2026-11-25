@@ -7,33 +7,59 @@
 #include "cxd2880_dbg_regs.h"
 
 static int parse_command(const char *command,
-			 struct cxd2880_dbg_regs_request *req)
+			 struct cxd2880_dbg_regs_request *req,
+			 struct cxd2880_dbg_regs_poke *poke, int *is_poke)
 {
 	char buf[160];
 
 	snprintf(buf, sizeof(buf), "%s", command);
 	memset(req, 0, sizeof(*req));
+	memset(poke, 0, sizeof(*poke));
+	*is_poke = 0;
 
-	return cxd2880_dbg_regs_parse(buf, req);
+	return cxd2880_dbg_regs_parse(buf, req, poke, is_poke);
 }
 
 static void check_read(const char *command, enum cxd2880_io_tgt tgt, u8 bank,
 		       u8 addr, u16 len)
 {
 	struct cxd2880_dbg_regs_request req;
+	struct cxd2880_dbg_regs_poke poke;
+	int is_poke;
 
-	assert(parse_command(command, &req) == 0);
+	assert(parse_command(command, &req, &poke, &is_poke) == 0);
+	assert(!is_poke);
 	assert(req.tgt == tgt);
 	assert(req.bank == bank);
 	assert(req.addr == addr);
 	assert(req.len == len);
+	assert(poke.len == 0);
+}
+
+static void check_poke(const char *command, enum cxd2880_io_tgt tgt, u8 bank,
+		       u8 addr, const u8 *data, unsigned int len)
+{
+	struct cxd2880_dbg_regs_request req;
+	struct cxd2880_dbg_regs_poke poke;
+	int is_poke;
+
+	assert(parse_command(command, &req, &poke, &is_poke) == 0);
+	assert(is_poke);
+	assert(req.tgt == tgt);
+	assert(req.bank == bank);
+	assert(req.addr == addr);
+	assert(req.len == 0);
+	assert(poke.len == len);
+	assert(memcmp(poke.data, data, len) == 0);
 }
 
 static void check_invalid(const char *command)
 {
 	struct cxd2880_dbg_regs_request req;
+	struct cxd2880_dbg_regs_poke poke;
+	int is_poke;
 
-	assert(parse_command(command, &req) == -EINVAL);
+	assert(parse_command(command, &req, &poke, &is_poke) == -EINVAL);
 }
 
 static void test_reads(void)
@@ -72,7 +98,39 @@ static void test_invalid_reads(void)
 	check_invalid("sys 0x 0 1");
 	check_invalid("SYS 0 0 1");
 	check_invalid("dmd0 0 0 1");
-	check_invalid("w sys 0 0 1 2");
+}
+
+static void test_pokes(void)
+{
+	const u8 first[] = { 0x01, 0x02, 0x03 };
+	const u8 wide[16] = { 1, 2, 3, 4, 5, 6, 7, 8,
+			      9, 10, 11, 12, 13, 14, 15, 16 };
+
+	check_poke("w sys 0 0x10 0x01 02 3", CXD2880_IO_TGT_SYS, 0, 0x10,
+		   first, sizeof(first));
+	check_poke("w dmd 3 7 5", CXD2880_IO_TGT_DMD, 3, 7,
+		   (const u8[]){ 5 }, 1);
+	check_poke("w sys 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16",
+		   CXD2880_IO_TGT_SYS, 0, 0, wide, sizeof(wide));
+	check_poke("w sys 0 0xf0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16",
+		   CXD2880_IO_TGT_SYS, 0, 0xf0, wide, sizeof(wide));
+	check_poke("w sys 0 0xff 1", CXD2880_IO_TGT_SYS, 0, 0xff,
+		   (const u8[]){ 1 }, 1);
+}
+
+static void test_invalid_pokes(void)
+{
+	check_invalid("w");
+	check_invalid("w sys");
+	check_invalid("w sys 0");
+	check_invalid("w sys 0 0");
+	check_invalid("w sys 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17");
+	check_invalid("w sys 0 0xf1 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16");
+	check_invalid("w sys 0 0xff 1 2");
+	check_invalid("w sys 0 0 0x100");
+	check_invalid("w sys 0 0 -1");
+	check_invalid("w sys 0 0 1 garbage");
+	check_invalid("w SYS 0 0 1");
 }
 
 static void test_format(void)
@@ -142,8 +200,10 @@ static void test_fuzz(void)
 
 	for (iter = 0; iter < 200000; iter++) {
 		struct cxd2880_dbg_regs_request req;
+		struct cxd2880_dbg_regs_poke poke;
 		unsigned int i, len = 0;
 		unsigned int target = next_random(&state) % 40;
+		int is_poke;
 
 		for (i = 0; i <= target; i++)
 			command[len++] =
@@ -152,18 +212,29 @@ static void test_fuzz(void)
 		command[len] = '\0';
 
 		memset(&req, 0, sizeof(req));
-		if (cxd2880_dbg_regs_parse(command, &req))
+		memset(&poke, 0, sizeof(poke));
+		is_poke = 0;
+
+		if (cxd2880_dbg_regs_parse(command, &req, &poke, &is_poke))
 			continue;
 
 		/*
-		 * Invariants the driver relies on: the dump fits the fixed
-		 * buffer and a request never leaves the selected bank.
+		 * Invariants the driver relies on: a dump fits the fixed
+		 * buffer, and neither a read nor a write leaves the bank.
 		 */
-		assert(req.len >= 1);
-		assert(req.len <= CXD2880_REG_BANK_SIZE);
-		assert(req.len <= CXD2880_REG_BANK_SIZE - req.addr);
-		assert(cxd2880_dbg_regs_format(out, sizeof(out), data,
-					       req.len) == (int)req.len * 3);
+		if (is_poke) {
+			assert(poke.len >= 1);
+			assert(poke.len <= CXD2880_REG_POKE_MAX);
+			assert(poke.len <=
+			       (unsigned int)(CXD2880_REG_BANK_SIZE - req.addr));
+		} else {
+			assert(req.len >= 1);
+			assert(req.len <= CXD2880_REG_BANK_SIZE);
+			assert(req.len <= CXD2880_REG_BANK_SIZE - req.addr);
+			assert(cxd2880_dbg_regs_format(out, sizeof(out), data,
+						       req.len) ==
+			       (int)req.len * 3);
+		}
 	}
 }
 
@@ -171,6 +242,8 @@ int main(void)
 {
 	test_reads();
 	test_invalid_reads();
+	test_pokes();
+	test_invalid_pokes();
 	test_format();
 	test_fuzz();
 	puts("regs command tests passed.");
