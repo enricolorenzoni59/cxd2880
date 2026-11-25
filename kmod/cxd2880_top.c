@@ -8,7 +8,9 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
 
+#include <linux/debugfs.h>
 #include <linux/property.h>
+#include <linux/seq_file.h>
 #include <linux/spi/spi.h>
 
 #include <media/dvb_frontend.h>
@@ -16,6 +18,7 @@
 
 #include "cxd2880.h"
 #include "cxd2880_attach.h"
+#include "cxd2880_dbg_chip_id.h"
 #include "cxd2880_tnrdmd_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_tnrdmd_dvbt_mon.h"
@@ -42,7 +45,11 @@ struct cxd2880_priv {
 	unsigned long ucblock_update;
 	unsigned long ucblock_interval;
 	enum fe_status s;
+	struct dentry *dbg_dir;
 };
+
+static void cxd2880_debugfs_create(struct cxd2880_priv *priv);
+static void cxd2880_debugfs_remove(struct cxd2880_priv *priv);
 
 static int cxd2880_pre_bit_err_t(struct cxd2880_tnrdmd *tnrdmd,
 				 u32 *pre_bit_err, u32 *pre_bit_count)
@@ -483,6 +490,7 @@ static void cxd2880_release(struct dvb_frontend *fe)
 		return;
 	}
 	priv = fe->demodulator_priv;
+	cxd2880_debugfs_remove(priv);
 	kfree(priv);
 }
 
@@ -1875,6 +1883,72 @@ static struct dvb_frontend_ops cxd2880_dvbt_t2_ops = {
 	.get_frontend_algo = cxd2880_get_frontend_algo,
 };
 
+#ifdef CONFIG_DEBUG_FS
+/*
+ * debugfs: /sys/kernel/debug/cxd2880/<spi device>/
+ *   chip_id  rereads SYS bank 0x00 register 0xfd
+ */
+static struct dentry *cxd2880_dbg_root;
+
+static int cxd2880_dbg_chip_id_show(struct seq_file *m, void *v)
+{
+	struct cxd2880_priv *priv = m->private;
+	char line[CXD2880_DBG_CHIP_ID_LINE + 1];
+	u8 data = 0;
+	int ret;
+
+	if (mutex_lock_interruptible(priv->spi_mutex))
+		return -EINTR;
+	ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_SYS,
+				    0x00, 0x00);
+	if (!ret)
+		ret = priv->regio.read_regs(&priv->regio, CXD2880_IO_TGT_SYS,
+					    0xfd, &data, 1);
+	mutex_unlock(priv->spi_mutex);
+	if (ret) {
+		seq_printf(m, "raw=na err=%d valid=0\n", ret);
+		return 0;
+	}
+
+	cxd2880_dbg_chip_id_format(line, sizeof(line), data);
+	seq_puts(m, line);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_chip_id);
+
+static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
+{
+	priv->dbg_dir = debugfs_create_dir(dev_name(&priv->spi->dev),
+					   cxd2880_dbg_root);
+	debugfs_create_file("chip_id", 0444, priv->dbg_dir, priv,
+			    &cxd2880_dbg_chip_id_fops);
+}
+
+static void cxd2880_debugfs_remove(struct cxd2880_priv *priv)
+{
+	debugfs_remove_recursive(priv->dbg_dir);
+	priv->dbg_dir = NULL;
+}
+
+static int __init cxd2880_module_init(void)
+{
+	cxd2880_dbg_root = debugfs_create_dir("cxd2880", NULL);
+	return 0;
+}
+
+static void __exit cxd2880_module_exit(void)
+{
+	debugfs_remove_recursive(cxd2880_dbg_root);
+}
+
+module_init(cxd2880_module_init);
+module_exit(cxd2880_module_exit);
+#else
+static void cxd2880_debugfs_create(struct cxd2880_priv *priv) { }
+static void cxd2880_debugfs_remove(struct cxd2880_priv *priv) { }
+#endif
+
 struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 				    struct cxd2880_config *cfg)
 {
@@ -1952,6 +2026,8 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 		kfree(priv);
 		return NULL;
 	}
+
+	cxd2880_debugfs_create(priv);
 
 	fe->demodulator_priv = priv;
 	pr_info("CXD2880 driver version: Ver %s\n",
