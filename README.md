@@ -1,9 +1,23 @@
 # CXD2880 for Raspberry Pi TV HAT
 
 This is an out-of-tree fork of the Sony CXD2880 DVB-T/T2 driver. The source
-baseline is [Linux `e5cdd34b5f74`][linux]. The
-[previous fork history and feature inventory][enrico] are available on
-the `enrico` branch.
+baseline is [Linux `e5cdd34b5f74`][linux].
+
+## Changes against the upstream driver
+
+Each row links to the pull request that introduced the change in this history.
+
+| Change | Pull request | State |
+|---|---|---|
+| Allocate the frontend state per attach instead of a static pointer, so a second TV HAT does not overwrite the first one | [PR #18][pr-18] | in review |
+| Read the SPI clock from the `spi-max-frequency` property, fall back to `spi_device.max_speed_hz`, and log the effective clock and the raw chip id | [PR #18][pr-18] | in review |
+| Guard the monitor decoders against a zero nominal rate, shift the 24-bit fields through `u32`, and compute the sampling offset difference in `s64` | [PR #43][pr-43] | merged |
+| Build both modules out of tree, stamp them for `modinfo`, and install them from a source-only DKMS package | [PR #16][pr-16], [PR #17][pr-17], [PR #12][pr-12] | merged |
+| Test the register, SPI and monitor layers on the host under ASan and UBSan, with a per-file coverage gate | [PR #13][pr-13], [PR #42][pr-42], [PR #43][pr-43] | merged |
+
+The debugfs monitor interface and the tuning, transport-stream and DKMS upgrade
+fixes of the previous fork are being ported. The
+[previous fork history and feature inventory][enrico] lists the full set.
 
 ## Install on Raspberry Pi OS
 
@@ -151,6 +165,13 @@ The driver is distributed under [GPL-2.0](LICENSE). The driver copyright
 notices are in the source files.
 
 [linux]: https://github.com/torvalds/linux/tree/e5cdd34b5f74/drivers/media/dvb-frontends/cxd2880
+[pr-12]: https://github.com/enricolorenzoni59/cxd2880/pull/12
+[pr-13]: https://github.com/enricolorenzoni59/cxd2880/pull/13
+[pr-16]: https://github.com/enricolorenzoni59/cxd2880/pull/16
+[pr-17]: https://github.com/enricolorenzoni59/cxd2880/pull/17
+[pr-18]: https://github.com/enricolorenzoni59/cxd2880/pull/18
+[pr-42]: https://github.com/enricolorenzoni59/cxd2880/pull/42
+[pr-43]: https://github.com/enricolorenzoni59/cxd2880/pull/43
 [enrico]: https://github.com/enricolorenzoni59/cxd2880/blob/enrico/README.md
 [releases]: https://github.com/enricolorenzoni59/cxd2880/releases
 [rpi]: https://www.raspberrypi.com/documentation/accessories/tv-hat.html
