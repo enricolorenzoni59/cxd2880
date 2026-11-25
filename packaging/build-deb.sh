@@ -2,6 +2,13 @@
 # SPDX-License-Identifier: GPL-2.0
 set -euo pipefail
 
+# mktemp -d makes $work 0700 and mkdir would follow the caller's umask, but
+# dpkg-deb refuses a control directory that is not 0755..0775: a CI step that
+# raised umask to 077 for a key file used to fail here with
+# "control directory has bad permissions 700". Fix the umask for the whole
+# build instead of chasing each directory.
+umask 022
+
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
