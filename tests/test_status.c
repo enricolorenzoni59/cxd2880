@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <assert.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "cxd2880_dbg_status.h"
+
+int main(void)
+{
+	char out[64];
+	s64 last;
+
+	/* A failed read prints "na". */
+	assert(cxd2880_dbg_kv_format(out, sizeof(out), "cpu_status", -EAGAIN, 0) ==
+	       14);
+	assert(!strcmp(out, "cpu_status=na\n"));
+
+	assert(cxd2880_dbg_kv_format(out, sizeof(out), "cpu_status", 0, 1234) ==
+	       16);
+	assert(!strcmp(out, "cpu_status=1234\n"));
+
+	assert(cxd2880_dbg_kv_format(out, sizeof(out), "rf_level_mdbm", 0,
+				     -123) == 19);
+	assert(!strcmp(out, "rf_level_mdbm=-123\n"));
+
+	assert(cxd2880_dbg_kv_format(out, sizeof(out), "x", 0, 0) == 4);
+	assert(!strcmp(out, "x=0\n"));
+
+	assert(cxd2880_dbg_kv_format(out, sizeof(out), "x", 0, LONG_MIN) == 23);
+	assert(!strcmp(out, "x=-9223372036854775808\n"));
+
+	assert(cxd2880_dbg_kv_format(out, sizeof(out), "x", 0, LONG_MAX) == 22);
+	assert(!strcmp(out, "x=9223372036854775807\n"));
+
+	/* The line must fit with the trailing NUL. */
+	assert(cxd2880_dbg_kv_format(out, 17, "cpu_status", 0, 1234) == 16);
+	assert(cxd2880_dbg_kv_format(out, 16, "cpu_status", 0, 1234) == -EINVAL);
+	assert(cxd2880_dbg_kv_format(out, 0, "x", 0, 0) == -EINVAL);
+	assert(cxd2880_dbg_kv_format(out, 2, "x", -1, 0) == -EINVAL);
+	assert(cxd2880_dbg_kv_format(out, 3, "x", 0, -5) == -EINVAL);
+	assert(cxd2880_dbg_kv_format(out, 2, "x", 0, 5) == -EINVAL);
+	assert(cxd2880_dbg_kv_format(out, 4, "x", 0, 1234) == -EINVAL);
+
+	/* A fresh device reads at once and takes the slot. */
+	last = 0;
+	assert(cxd2880_dbg_status_claim(5000, &last, 200) == 0);
+	assert(last == 5000);
+
+	/* Inside the window nothing changes and the caller is told how long. */
+	assert(cxd2880_dbg_status_claim(5000, &last, 200) == 200);
+	assert(last == 5000);
+	assert(cxd2880_dbg_status_claim(5100, &last, 200) == 100);
+	assert(last == 5000);
+	assert(cxd2880_dbg_status_claim(5199, &last, 200) == 1);
+	assert(last == 5000);
+
+	/* The window opening again takes a new slot. */
+	assert(cxd2880_dbg_status_claim(5200, &last, 200) == 0);
+	assert(last == 5200);
+	assert(cxd2880_dbg_status_claim(5201, &last, 200) == 199);
+
+	/* A clock that steps back keeps the slot closed. */
+	assert(cxd2880_dbg_status_claim(10, &last, 200) == 200 - (10 - 5200));
+
+	puts("status formatting tests passed.");
+	return 0;
+}
