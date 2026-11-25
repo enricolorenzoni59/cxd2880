@@ -162,6 +162,10 @@ It lists covered and uncovered lines in the job summary. Missing execution
 data also fails the check. The ARM64 build and DKMS installation run as a
 separate check. Frontend tuning and reception require a real TV HAT.
 
+The Kernel tests workflow runs the tuner monitor cases with KUnit in QEMU on a
+Linux kernel built with KASAN and UBSAN, using the same scripted register
+replies. The line coverage report still comes from the host run above.
+
 ## License
 
 The driver is distributed under [GPL-2.0](LICENSE). The driver copyright

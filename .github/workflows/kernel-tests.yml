@@ -1,0 +1,63 @@
+name: Kernel tests
+
+on:
+  pull_request:
+    paths:
+      - 'kmod/**'
+      - 'tests/test_monitor.c'
+      - 'tests/kernel/**'
+      - '.github/workflows/kernel-tests.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'kmod/**'
+      - 'tests/test_monitor.c'
+      - 'tests/kernel/**'
+      - '.github/workflows/kernel-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitor:
+    name: Monitor KUnit (KASAN + UBSAN)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install kernel build tools and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential flex libelf-dev libssl-dev qemu-system-x86
+
+      - name: Run the monitor tests in an instrumented kernel
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=linux-6.12.118.tar.xz
+          curl --fail --location --retry 3 --output "$archive" \
+            "https://cdn.kernel.org/pub/linux/kernel/v6.x/$archive"
+          printf '%s  %s\n' 08308460320e852ac0745b2be3c7ae1cd81bdad713506ed7d817ba1ec9e1a5a5 \
+            "$archive" | sha256sum --check --strict
+          tar -xf "$archive"
+          cd linux-6.12.118
+          suite=lib/kunit/cxd2880
+          mkdir "$suite"
+          cp "$GITHUB_WORKSPACE"/kmod/cxd2880_{common,tnrdmd_mon}.c "$suite/"
+          cp "$GITHUB_WORKSPACE"/kmod/cxd2880_{common,dtv,dvbt,dvbt2,io,tnrdmd,tnrdmd_mon}.h "$suite/"
+          cp "$GITHUB_WORKSPACE/tests/test_monitor.c" "$GITHUB_WORKSPACE/tests/kernel/Makefile" "$suite/"
+          printf '\nobj-y += cxd2880/\n' >> lib/kunit/Makefile
+
+          python3 tools/testing/kunit/kunit.py run --arch=x86_64 --jobs="$(nproc)" \
+            --kunitconfig="$GITHUB_WORKSPACE/tests/kernel/monitor.kunitconfig" \
+            --build_dir=.kunit-cxd2880 cxd2880-monitor
+          log=.kunit-cxd2880/test.log
+          test -s "$log"
+          if grep -E 'BUG: KASAN:|UBSAN:' "$log"; then
+            exit 1
+          fi
