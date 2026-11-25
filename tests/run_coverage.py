@@ -18,8 +18,11 @@ INTEG = Path("kmod/cxd2880_integ.c")
 IO = Path("kmod/cxd2880_io.c")
 SPI_DEVICE = Path("kmod/cxd2880_spi_device.c")
 TNRDMD_MON = Path("kmod/cxd2880_tnrdmd_mon.c")
+DVBT_MON = Path("kmod/cxd2880_tnrdmd_dvbt_mon.c")
+DVBT2_MON = Path("kmod/cxd2880_tnrdmd_dvbt2_mon.c")
 
-SOURCES = (COMMON, DEVIO_SPI, INTEG, IO, SPI_DEVICE, TNRDMD_MON)
+SOURCES = (COMMON, DEVIO_SPI, INTEG, IO, SPI_DEVICE, TNRDMD_MON, DVBT_MON,
+           DVBT2_MON)
 MINIMUM_COVERAGE = 80
 
 # Each test links the production objects it drives, so a test can provide
@@ -30,6 +33,8 @@ TESTS = (
     (Path("tests/test_integ.c"), (INTEG,)),
     (Path("tests/test_spi_device.c"), (SPI_DEVICE,)),
     (Path("tests/test_tnrdmd_mon.c"), (TNRDMD_MON, COMMON)),
+    (Path("tests/test_dvbt_mon.c"), (DVBT_MON, COMMON, TNRDMD_MON)),
+    (Path("tests/test_dvbt2_mon.c"), (DVBT2_MON, COMMON, TNRDMD_MON)),
 )
 
 
