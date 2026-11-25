@@ -34,7 +34,8 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Attachment | Driver state per attach for multiple HATs, and the SPI clock from the device tree | [PR #18][pr-18] | `main` |
 | Monitors | Zero nominal rate, signed 24-bit shifts and `INT_MIN` arithmetic in the DVB-T/T2 decoders | [PR #43][pr-43] | `main` |
 | Diagnostics | `chip_id` under debugfs returns the raw chip ID and whether it is supported | [PR #46][pr-46] | `main` |
-| Diagnostics | `status`/`status_fast`, `regs`, `lna_thrs`, `iqcap`, `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
+| Diagnostics | `regs` reads a register bank through the same open file, with a fixed buffer and a per-descriptor request | [PR #47][pr-47] | `main` |
+| Diagnostics | `status`/`status_fast`, `regs` writes, `lna_thrs`, `iqcap`, `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
 | Stats | DVBv5 error counters refreshed for clients that only poll `FE_GET_PROPERTY` | — | `azc`; port pending |
 | Fixes | Carrier offset for negative raw values, BER period guard, TS reader resilience | — | `azc`; port pending |
 | Overlays | Device-tree overlays for a TV HAT on SPI0 or SPI1 | — | `azc`; port pending |
@@ -85,6 +86,7 @@ DKMS packaging and tests are in [docs/install.md](docs/install.md).
 ## Documentation
 
 - [Install, build and test](docs/install.md)
+- [Debugfs interface](docs/debugfs.md)
 - [Release provenance and verification](docs/releases.md)
 - [Previous fork history and feature inventory](https://github.com/enricolorenzoni59/cxd2880/blob/enrico/README.md)
 
@@ -105,3 +107,4 @@ driver; the fork's changes are released under the same license. See
 [pr-43]: https://github.com/enricolorenzoni59/cxd2880/pull/43
 [pr-45]: https://github.com/enricolorenzoni59/cxd2880/pull/45
 [pr-46]: https://github.com/enricolorenzoni59/cxd2880/pull/46
+[pr-47]: https://github.com/enricolorenzoni59/cxd2880/pull/47

@@ -19,6 +19,7 @@
 #include "cxd2880.h"
 #include "cxd2880_attach.h"
 #include "cxd2880_dbg_chip_id.h"
+#include "cxd2880_dbg_regs.h"
 #include "cxd2880_tnrdmd_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_tnrdmd_dvbt_mon.h"
@@ -1917,12 +1918,127 @@ static int cxd2880_dbg_chip_id_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_chip_id);
 
+struct cxd2880_dbg_regs_context {
+	struct cxd2880_priv *priv;
+	struct cxd2880_dbg_regs_request request;
+};
+
+static int cxd2880_dbg_regs_show(struct seq_file *m, void *v)
+{
+	struct cxd2880_dbg_regs_context *ctx = m->private;
+	const struct cxd2880_dbg_regs_request *req = &ctx->request;
+	struct cxd2880_priv *priv = ctx->priv;
+	u8 buf[CXD2880_REG_BANK_SIZE];
+	unsigned int i, n;
+	int ret;
+
+	/* seq_read() and seq_lseek() hold m->lock while calling show. */
+	if (!req->len)
+		return 0;
+	if (mutex_lock_interruptible(priv->spi_mutex))
+		return -EINTR;
+	ret = priv->regio.write_reg(&priv->regio, req->tgt, 0x00, req->bank);
+	if (!ret)
+		ret = priv->regio.read_regs(&priv->regio, req->tgt, req->addr,
+					    buf, req->len);
+	mutex_unlock(priv->spi_mutex);
+	if (ret) {
+		seq_printf(m, "err=%d\n", ret);
+		return 0;
+	}
+
+	for (i = 0; i < req->len; i += CXD2880_REG_LINE_SIZE) {
+		char line[CXD2880_REG_LINE_SIZE * 3 + 1];
+
+		n = req->len - i;
+		if (n > CXD2880_REG_LINE_SIZE)
+			n = CXD2880_REG_LINE_SIZE;
+		if (cxd2880_dbg_regs_format(line, sizeof(line), buf + i, n) < 0) {
+			seq_printf(m, "err=%d\n", -EINVAL);
+			break;
+		}
+		seq_puts(m, line);
+	}
+
+	return 0;
+}
+
+static int cxd2880_dbg_regs_open(struct inode *inode, struct file *file)
+{
+	struct cxd2880_dbg_regs_context *ctx;
+	int ret;
+
+	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
+	if (!ctx)
+		return -ENOMEM;
+	ctx->priv = inode->i_private;
+
+	ret = single_open(file, cxd2880_dbg_regs_show, ctx);
+	if (ret)
+		kfree(ctx);
+	return ret;
+}
+
+static ssize_t cxd2880_dbg_regs_write(struct file *file,
+				      const char __user *ubuf,
+				      size_t count, loff_t *ppos)
+{
+	struct seq_file *m = file->private_data;
+	struct cxd2880_dbg_regs_context *ctx = m->private;
+	struct cxd2880_dbg_regs_request req = {};
+	char kbuf[128];
+	int ret;
+
+	if (!count)
+		return 0;
+	if (count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, ubuf, count))
+		return -EFAULT;
+	if (memchr(kbuf, '\0', count))
+		return -EINVAL;
+	kbuf[count] = '\0';
+
+	ret = cxd2880_dbg_regs_parse(kbuf, &req);
+	if (ret)
+		return ret;
+
+	if (mutex_lock_interruptible(&m->lock))
+		return -EINTR;
+	ctx->request = req;
+	/* Restart sequential reads and invalidate cached results for pread(). */
+	m->read_pos = 0;
+	*ppos = 0;
+	mutex_unlock(&m->lock);
+
+	return count;
+}
+
+static int cxd2880_dbg_regs_release(struct inode *inode, struct file *file)
+{
+	struct seq_file *m = file->private_data;
+
+	kfree(m->private);
+	return single_release(inode, file);
+}
+
+static const struct file_operations cxd2880_dbg_regs_fops = {
+	.owner = THIS_MODULE,
+	.open = cxd2880_dbg_regs_open,
+	.read = seq_read,
+	.write = cxd2880_dbg_regs_write,
+	.llseek = seq_lseek,
+	.release = cxd2880_dbg_regs_release,
+};
+
 static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 {
 	priv->dbg_dir = debugfs_create_dir(dev_name(&priv->spi->dev),
 					   cxd2880_dbg_root);
 	debugfs_create_file("chip_id", 0444, priv->dbg_dir, priv,
 			    &cxd2880_dbg_chip_id_fops);
+	debugfs_create_file("regs", 0600, priv->dbg_dir, priv,
+			    &cxd2880_dbg_regs_fops);
 }
 
 static void cxd2880_debugfs_remove(struct cxd2880_priv *priv)
