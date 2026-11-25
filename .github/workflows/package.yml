@@ -13,7 +13,7 @@ permissions:
 jobs:
   coverage:
     name: Driver unit coverage (>80%)
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64]
     permissions:
       contents: read
       pull-requests: write
@@ -21,6 +21,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Ensure the GitHub CLI is available
+        run: |
+          if ! command -v gh >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends gh
+          fi
 
       - name: Test driver logic and enforce line coverage
         run: python3 tests/run_coverage.py --report coverage-comment.md
@@ -55,12 +62,23 @@ jobs:
 
   package:
     name: Package and DKMS (ARM64)
-    runs-on: ubuntu-24.04-arm
+    runs-on: [self-hosted, linux, x64]
+    # The runner defaults containers to arm64 and emulates them with qemu.
     container: debian:trixie
     defaults:
       run:
         shell: bash
     steps:
+      # actions/checkout and the other JavaScript actions run the runner's
+      # x86_64 node inside this arm64 container, so they need the amd64
+      # loader from the foreign architecture.
+      - name: Add the runner's architecture to the container
+        run: |
+          dpkg --add-architecture amd64
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            libc6:amd64 libgcc-s1:amd64 libstdc++6:amd64
+
       - name: Install tools and kernel headers
         run: |
           set -euo pipefail
@@ -162,12 +180,23 @@ jobs:
 
   dkms-bundled:
     name: DKMS 3.0 over bundled modules (ARM64)
-    runs-on: ubuntu-24.04-arm
+    runs-on: [self-hosted, linux, x64]
+    # The runner defaults containers to arm64 and emulates them with qemu.
     container: debian:bookworm
     defaults:
       run:
         shell: bash
     steps:
+      # actions/checkout and the other JavaScript actions run the runner's
+      # x86_64 node inside this arm64 container, so they need the amd64
+      # loader from the foreign architecture.
+      - name: Add the runner's architecture to the container
+        run: |
+          dpkg --add-architecture amd64
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            libc6:amd64 libgcc-s1:amd64 libstdc++6:amd64
+
       - name: Install tools, DKMS and Raspberry Pi headers
         run: |
           set -euo pipefail
@@ -249,7 +278,7 @@ jobs:
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [package, dkms-bundled, coverage]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     permissions:
       contents: write
       id-token: write
