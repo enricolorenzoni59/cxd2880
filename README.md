@@ -129,11 +129,16 @@ bus and a programmable register file:
 - `kmod/cxd2880_io.c`
 - `kmod/cxd2880_spi_device.c`
 - `kmod/cxd2880_tnrdmd_mon.c`
+- `kmod/cxd2880_tnrdmd_dvbt_mon.c`
+- `kmod/cxd2880_tnrdmd_dvbt2_mon.c`
 
 The integration layer runs on a controllable clock, so the internal CPU wait
 is exercised to completion and to its timeout; the SPI device wrapper uses
 stubbed `spi_setup()`, `spi_sync()` and `spi_write_then_read()`; the common
-monitors read a programmable register file that can fail any transfer.
+monitors read a programmable register file that can fail any transfer; the
+DVB-T and DVB-T2 monitors also sweep every register with a few interesting
+values, which is how the sanitizer run caught a zero division and two signed
+shift overflows in the code they check.
 
 The CI job requires **more than 80% executable line coverage in each file**.
 It lists covered and uncovered lines in the job summary. Missing execution
