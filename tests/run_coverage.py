@@ -40,7 +40,10 @@ TESTS = (
 
 # Inline helpers are measured through the test that includes them and have to
 # be fully covered.
-HEADER_TESTS = ((Path("kmod/cxd2880_attach.h"), Path("tests/test_attach.c")),)
+HEADER_TESTS = (
+    (Path("kmod/cxd2880_attach.h"), Path("tests/test_attach.c")),
+    (Path("kmod/cxd2880_dbg_chip_id.h"), Path("tests/test_chip_id.c")),
+)
 HEADER_COVERAGE = 100
 
 
