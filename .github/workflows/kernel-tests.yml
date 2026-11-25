@@ -30,8 +30,10 @@ jobs:
             config: monitor
           - sanitizers: KCSAN
             config: monitor-kcsan
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # QEMU only installs on the VM runner: on the Proxmox host its virtiofsd
+    # breaks qemu-system-common, so the package manager refuses.
+    runs-on: [self-hosted, heymman]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,3 +76,7 @@ jobs:
           if grep -E 'BUG: KASAN:|UBSAN:|BUG: KCSAN:' "$log"; then
             exit 1
           fi
+
+      - name: Remove the kernel tree
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/linux-6.12.118 "$RUNNER_TEMP"/linux-6.12.118.tar.xz
