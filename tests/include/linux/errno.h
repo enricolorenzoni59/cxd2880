@@ -10,3 +10,4 @@
 #define EOPNOTSUPP 95
 #define ETIMEDOUT 110
 #define ECANCELED 125
+#define ERANGE 34
