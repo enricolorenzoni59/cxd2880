@@ -10,10 +10,10 @@
 #ifndef CXD2880_DBG_REGS_H
 #define CXD2880_DBG_REGS_H
 
-#include <linux/kstrtox.h>
 #include <linux/string.h>
 #include <linux/types.h>
 
+#include "cxd2880_dbg_cmd.h"
 #include "cxd2880_io.h"
 
 /* Every register bank holds 256 bytes. */
@@ -41,37 +41,6 @@ struct cxd2880_dbg_regs_poke {
 };
 
 /*
- * Split off the next non-empty token. @args is advanced past it; NULL means
- * the string is exhausted.
- */
-static inline char *cxd2880_dbg_regs_arg(char **args)
-{
-	char *p = *args;
-	char *start;
-
-	if (!p)
-		return NULL;
-	while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
-		p++;
-	if (!*p) {
-		*args = NULL;
-		return NULL;
-	}
-
-	start = p;
-	while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n')
-		p++;
-	if (*p) {
-		*p = '\0';
-		*args = p + 1;
-	} else {
-		*args = NULL;
-	}
-
-	return start;
-}
-
-/*
  * cxd2880_dbg_regs_parse - parse one write() to the regs file
  * @cmd: NUL-terminated command; whitespace is overwritten while parsing
  * @req: receives target, bank and address, plus the length of a read
@@ -92,12 +61,12 @@ static inline int cxd2880_dbg_regs_parse(char *cmd,
 	unsigned int n = 0;
 	u8 bank, addr;
 
-	token = cxd2880_dbg_regs_arg(&args);
+	token = cxd2880_dbg_arg(&args);
 	if (!token)
 		return -EINVAL;
 	*is_poke = !strcmp(token, "w");
 	if (*is_poke)
-		token = cxd2880_dbg_regs_arg(&args);
+		token = cxd2880_dbg_arg(&args);
 	if (!token)
 		return -EINVAL;
 	if (!strcmp(token, "sys"))
@@ -107,17 +76,17 @@ static inline int cxd2880_dbg_regs_parse(char *cmd,
 	else
 		return -EINVAL;
 
-	token = cxd2880_dbg_regs_arg(&args);
+	token = cxd2880_dbg_arg(&args);
 	if (!token || kstrtou8(token, 0, &bank))
 		return -EINVAL;
-	token = cxd2880_dbg_regs_arg(&args);
+	token = cxd2880_dbg_arg(&args);
 	if (!token || kstrtou8(token, 0, &addr))
 		return -EINVAL;
 	req->bank = bank;
 	req->addr = addr;
 
 	if (*is_poke) {
-		while ((token = cxd2880_dbg_regs_arg(&args))) {
+		while ((token = cxd2880_dbg_arg(&args))) {
 			if (n == CXD2880_REG_POKE_MAX ||
 			    kstrtou8(token, 0, &poke->data[n]))
 				return -EINVAL;
@@ -129,10 +98,10 @@ static inline int cxd2880_dbg_regs_parse(char *cmd,
 		return 0;
 	}
 
-	token = cxd2880_dbg_regs_arg(&args);
+	token = cxd2880_dbg_arg(&args);
 	if (!token || kstrtou16(token, 0, &req->len) || !req->len ||
 	    req->len > CXD2880_REG_BANK_SIZE - addr ||
-	    cxd2880_dbg_regs_arg(&args))
+	    cxd2880_dbg_arg(&args))
 		return -EINVAL;
 
 	return 0;
