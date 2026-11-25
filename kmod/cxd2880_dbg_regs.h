@@ -25,11 +25,19 @@
 /* Two hex digits and a separator per byte, without the trailing NUL. */
 #define CXD2880_REG_DUMP_SIZE (CXD2880_REG_BANK_SIZE * 3)
 
+/* A single "w" command writes at most 16 bytes. */
+#define CXD2880_REG_POKE_MAX 16
+
 struct cxd2880_dbg_regs_request {
 	enum cxd2880_io_tgt tgt;
 	u8 bank;
 	u8 addr;
 	u16 len;
+};
+
+struct cxd2880_dbg_regs_poke {
+	u8 data[CXD2880_REG_POKE_MAX];
+	unsigned int len;
 };
 
 /*
@@ -66,19 +74,30 @@ static inline char *cxd2880_dbg_regs_arg(char **args)
 /*
  * cxd2880_dbg_regs_parse - parse one write() to the regs file
  * @cmd: NUL-terminated command; whitespace is overwritten while parsing
- * @req: receives the dump request
+ * @req: receives target, bank and address, plus the length of a read
+ * @poke: receives the bytes of a register write
+ * @is_poke: set to 1 when the command writes registers
  *
- * Format: "<sys|dmd> <bank> <addr> <len>".
+ * Formats: "<sys|dmd> <bank> <addr> <len>" for a read and
+ * "w <sys|dmd> <bank> <addr> <byte>..." for a write.
  *
  * Return: 0, or -EINVAL when the command is malformed.
  */
 static inline int cxd2880_dbg_regs_parse(char *cmd,
-					 struct cxd2880_dbg_regs_request *req)
+					 struct cxd2880_dbg_regs_request *req,
+					 struct cxd2880_dbg_regs_poke *poke,
+					 int *is_poke)
 {
 	char *args = cmd, *token;
+	unsigned int n = 0;
 	u8 bank, addr;
 
 	token = cxd2880_dbg_regs_arg(&args);
+	if (!token)
+		return -EINVAL;
+	*is_poke = !strcmp(token, "w");
+	if (*is_poke)
+		token = cxd2880_dbg_regs_arg(&args);
 	if (!token)
 		return -EINVAL;
 	if (!strcmp(token, "sys"))
@@ -94,14 +113,27 @@ static inline int cxd2880_dbg_regs_parse(char *cmd,
 	token = cxd2880_dbg_regs_arg(&args);
 	if (!token || kstrtou8(token, 0, &addr))
 		return -EINVAL;
+	req->bank = bank;
+	req->addr = addr;
+
+	if (*is_poke) {
+		while ((token = cxd2880_dbg_regs_arg(&args))) {
+			if (n == CXD2880_REG_POKE_MAX ||
+			    kstrtou8(token, 0, &poke->data[n]))
+				return -EINVAL;
+			n++;
+		}
+		if (!n || n > (unsigned int)(CXD2880_REG_BANK_SIZE - addr))
+			return -EINVAL;
+		poke->len = n;
+		return 0;
+	}
+
 	token = cxd2880_dbg_regs_arg(&args);
 	if (!token || kstrtou16(token, 0, &req->len) || !req->len ||
 	    req->len > CXD2880_REG_BANK_SIZE - addr ||
 	    cxd2880_dbg_regs_arg(&args))
 		return -EINVAL;
-
-	req->bank = bank;
-	req->addr = addr;
 
 	return 0;
 }

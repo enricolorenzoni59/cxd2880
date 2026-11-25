@@ -35,7 +35,8 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Monitors | Zero nominal rate, signed 24-bit shifts and `INT_MIN` arithmetic in the DVB-T/T2 decoders | [PR #43][pr-43] | `main` |
 | Diagnostics | `chip_id` under debugfs returns the raw chip ID and whether it is supported | [PR #46][pr-46] | `main` |
 | Diagnostics | `regs` reads a register bank through the same open file, with a fixed buffer and a per-descriptor request | [PR #47][pr-47] | `main` |
-| Diagnostics | `status`/`status_fast`, `regs` writes, `lna_thrs`, `iqcap`, `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
+| Diagnostics | `regs` writes up to 16 registers with the `w` prefix | [PR #48][pr-48] | `main` |
+| Diagnostics | `status`/`status_fast`, `lna_thrs`, `iqcap`, `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
 | Stats | DVBv5 error counters refreshed for clients that only poll `FE_GET_PROPERTY` | — | `azc`; port pending |
 | Fixes | Carrier offset for negative raw values, BER period guard, TS reader resilience | — | `azc`; port pending |
 | Overlays | Device-tree overlays for a TV HAT on SPI0 or SPI1 | — | `azc`; port pending |
@@ -108,3 +109,4 @@ driver; the fork's changes are released under the same license. See
 [pr-45]: https://github.com/enricolorenzoni59/cxd2880/pull/45
 [pr-46]: https://github.com/enricolorenzoni59/cxd2880/pull/46
 [pr-47]: https://github.com/enricolorenzoni59/cxd2880/pull/47
+[pr-48]: https://github.com/enricolorenzoni59/cxd2880/pull/48

@@ -1923,6 +1923,23 @@ struct cxd2880_dbg_regs_context {
 	struct cxd2880_dbg_regs_request request;
 };
 
+static int cxd2880_dbg_regs_poke(struct cxd2880_priv *priv,
+				 const struct cxd2880_dbg_regs_request *req,
+				 const struct cxd2880_dbg_regs_poke *poke)
+{
+	int ret;
+
+	if (mutex_lock_interruptible(priv->spi_mutex))
+		return -EINTR;
+	ret = priv->regio.write_reg(&priv->regio, req->tgt, 0x00, req->bank);
+	if (!ret)
+		ret = priv->regio.write_regs(&priv->regio, req->tgt, req->addr,
+					     poke->data, poke->len);
+	mutex_unlock(priv->spi_mutex);
+
+	return ret;
+}
+
 static int cxd2880_dbg_regs_show(struct seq_file *m, void *v)
 {
 	struct cxd2880_dbg_regs_context *ctx = m->private;
@@ -1986,7 +2003,9 @@ static ssize_t cxd2880_dbg_regs_write(struct file *file,
 	struct seq_file *m = file->private_data;
 	struct cxd2880_dbg_regs_context *ctx = m->private;
 	struct cxd2880_dbg_regs_request req = {};
+	struct cxd2880_dbg_regs_poke poke = {};
 	char kbuf[128];
+	int is_poke;
 	int ret;
 
 	if (!count)
@@ -1999,9 +2018,14 @@ static ssize_t cxd2880_dbg_regs_write(struct file *file,
 		return -EINVAL;
 	kbuf[count] = '\0';
 
-	ret = cxd2880_dbg_regs_parse(kbuf, &req);
+	ret = cxd2880_dbg_regs_parse(kbuf, &req, &poke, &is_poke);
 	if (ret)
 		return ret;
+
+	if (is_poke) {
+		ret = cxd2880_dbg_regs_poke(ctx->priv, &req, &poke);
+		return ret ?: count;
+	}
 
 	if (mutex_lock_interruptible(&m->lock))
 		return -EINTR;
