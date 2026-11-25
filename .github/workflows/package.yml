@@ -14,13 +14,44 @@ jobs:
   coverage:
     name: Driver unit coverage (>80%)
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Test driver logic and enforce line coverage
-        run: python3 tests/run_coverage.py
+        run: python3 tests/run_coverage.py --report coverage-comment.md
+
+      - name: Post the coverage comment
+        if: >-
+          always() && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          hashFiles('coverage-comment.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          marker='<!-- cxd2880-coverage -->'
+          {
+            printf '%s\n' "$marker"
+            printf '### Driver unit-test coverage\n\n'
+            cat coverage-comment.md
+            printf '\nEach production source must exceed 80%% line coverage.\n'
+            printf '\n[Workflow run](https://github.com/%s/actions/runs/%s)\n' "$REPO" "$RUN_ID"
+          } > coverage-body.md
+          id="$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --paginate \
+                 --jq '.[] | select(.body | startswith("<!-- cxd2880-coverage -->")) | .id' | head -1)"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@coverage-body.md >/dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@coverage-body.md >/dev/null
+          fi
 
   package:
     name: Package and DKMS (ARM64)

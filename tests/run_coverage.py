@@ -109,7 +109,31 @@ def read_coverage(gcov, build_dir, source):
     raise SystemExit(f"No measurable production lines for {source}")
 
 
-def report_coverage(coverage):
+def write_comment(path, coverage):
+    """Compact Markdown table for the pull request comment."""
+    rows = [
+        "| File | Lines | Coverage |",
+        "| --- | ---: | ---: |",
+    ]
+    total = 0
+    covered = 0
+    for measured, lines in coverage.items():
+        missing = [line["line_number"] for line in lines if line["count"] == 0]
+        executed = len(lines) - len(missing)
+        total += len(lines)
+        covered += executed
+        rows.append(
+            f"| `{measured}` | {executed}/{len(lines)} | "
+            f"{100 * executed / len(lines):.2f}% |"
+        )
+    rows.append(
+        f"| **Total** | **{covered}/{total}** | "
+        f"**{100 * covered / total:.2f}%** |"
+    )
+    Path(path).write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def report_coverage(coverage, comment_path=None):
     rows = [
         "## Driver unit-test line coverage",
         "",
@@ -134,6 +158,9 @@ def report_coverage(coverage):
     rows.append(f"| **Total** | **{covered}/{total}** | **{100 * covered / total:.2f}%** | |")
     rows.extend(["", f"Each listed production source must exceed {MINIMUM_COVERAGE}% line coverage."])
 
+    if comment_path:
+        write_comment(comment_path, coverage)
+
     report = "\n".join(rows) + "\n"
     print(report, end="")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -154,6 +181,10 @@ def main():
         action="store_true",
         help="Run with AddressSanitizer and UndefinedBehaviorSanitizer",
     )
+    parser.add_argument(
+        "--report",
+        help="Also write a compact Markdown table to this path",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="cxd2880-coverage-") as tmp:
         build_dir = Path(tmp)
@@ -161,7 +192,7 @@ def main():
         if args.sanitize:
             return
         coverage = {source: read_coverage(args.gcov, build_dir, source) for source in SOURCES}
-        report_coverage(coverage)
+        report_coverage(coverage, args.report)
 
 
 if __name__ == "__main__":
