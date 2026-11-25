@@ -9,6 +9,7 @@ SPI lock as the frontend.
 |---|---|---|
 | `chip_id` | `0444` | `raw=0xXX valid=V`: the chip ID register, reread from SYS bank `0x00`, register `0xfd`. |
 | `regs` | `0600` | Raw register reads and writes. Write `<sys\|dmd> <bank> <addr> <len>`, then read the dump from the same open file; `len` is 1–256 and `addr + len` must stay inside the bank. Prefix `w` and supply up to 16 bytes in place of the length to write registers. |
+| `lna_thrs` | `0600` | Experimental override of the terrestrial LNA switch thresholds. Write `<off_on> <on_off>` to apply one pair to all 24 air-table entries, or `default` to restore the SDK pair; read returns the pair in use, or `default`. |
 
 ## Registers
 
@@ -48,3 +49,44 @@ The write is performed before the command returns; the stored read request is
 left alone, so send a read request before asking for the dump. Writing the
 wrong register can leave the tuner in a state that needs a power cycle to
 recover.
+
+## LNA thresholds
+
+The chip has a low-noise amplifier in front of the demodulator and switches it
+itself, following a threshold table: 24 entries, one per frequency segment,
+each holding two raw values that mark where the LNA turns off and on. The
+table lives in SYS bank `0x00`, from register `0x10` in steps of six bytes,
+and the driver writes it on every chip initialisation.
+
+The SDK ships two sets, `6 7` for stationary receivers and `0 8` for portable
+ones. This driver is built for stationary use, so `6 7` is the default:
+
+```sh
+sudo sh -c 'echo "6 7" > /sys/kernel/debug/cxd2880/spi0.0/lna_thrs'    # the default
+sudo sh -c 'echo "0 8" > /sys/kernel/debug/cxd2880/spi0.0/lna_thrs'    # the portable pair
+sudo sh -c 'echo default > /sys/kernel/debug/cxd2880/spi0.0/lna_thrs'  # forget the override
+```
+
+### What we know, and what we do not
+
+Nothing here is measured. We do not know which segment each of the 24 entries
+belongs to, the two numbers are raw register values rather than dBm, and this
+file applies one pair to every entry, so it cannot follow a real frequency
+plan. The SDK exposes the table only as a board-tuning hook
+(`cxd2880_tnrdmd_set_lna_thrs()`), documents no value beyond the two sets
+above, and this driver never touched it before this file existed.
+
+The reason to keep the knob is overload: a strong local transmitter can push
+the LNA out of its linear range and raise the noise floor for the rest of the
+multiplex, and moving the switch points is the obvious experiment. If you try
+it, measure instead of trusting the numbers: `dvb-fe-tool -m` reports the
+signal strength together with SNR and BER. Take those readings on a weak
+multiplex and on the strong-signal case before and after the change, and keep
+`off_on` below `on_off` as both SDK sets do; the driver does not validate the
+order.
+
+The override lives in the driver state, not in the tuner: it can be set
+before the first tune, and each chip initialisation writes it again. It does
+not survive a reload or a reboot; `default` restores the SDK pair. If you find a pair that helps a specific setup, it is worth
+reporting: it would be the first data either this documentation or the old
+fork had.

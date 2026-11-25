@@ -36,7 +36,8 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Diagnostics | `chip_id` under debugfs returns the raw chip ID and whether it is supported | [PR #46][pr-46] | `main` |
 | Diagnostics | `regs` reads a register bank through the same open file, with a fixed buffer and a per-descriptor request | [PR #47][pr-47] | `main` |
 | Diagnostics | `regs` writes up to 16 registers with the `w` prefix | [PR #48][pr-48] | `main` |
-| Diagnostics | `status`/`status_fast`, `lna_thrs`, `iqcap`, `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
+| Diagnostics | `lna_thrs` experiments with the terrestrial LNA switch thresholds | [PR #49][pr-49] | `main` |
+| Diagnostics | `status`/`status_fast`, `iqcap`, `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
 | Stats | DVBv5 error counters refreshed for clients that only poll `FE_GET_PROPERTY` | — | `azc`; port pending |
 | Fixes | Carrier offset for negative raw values, BER period guard, TS reader resilience | — | `azc`; port pending |
 | Overlays | Device-tree overlays for a TV HAT on SPI0 or SPI1 | — | `azc`; port pending |
@@ -110,3 +111,4 @@ driver; the fork's changes are released under the same license. See
 [pr-46]: https://github.com/enricolorenzoni59/cxd2880/pull/46
 [pr-47]: https://github.com/enricolorenzoni59/cxd2880/pull/47
 [pr-48]: https://github.com/enricolorenzoni59/cxd2880/pull/48
+[pr-49]: https://github.com/enricolorenzoni59/cxd2880/pull/49
