@@ -105,3 +105,21 @@ also reads the internal CPU status and the RF level; a failed read prints
 `na`. Reads are limited to one every 200 ms per device, because each one
 costs SPI transactions that would otherwise delay the transport stream.
 `rf_level_mdbm` is the value to compare when trying `lna_thrs` pairs.
+
+On DVB-T the active snapshot continues with the channel state:
+
+| Key | Meaning |
+|---|---|
+| `sync_state` | Demodulator synchronisation |
+| `ts_lock` | Transport stream locked |
+| `unlock_detected` | Loss of lock since the last tune |
+| `mode` | FFT mode (0 = 2K, 1 = 8K) |
+| `guard` | Guard interval (0 = 1/32, 1 = 1/16, 2 = 1/8, 3 = 1/4) |
+| `carrier_offset_hz` | Carrier offset in Hz |
+| `sampling_offset` | Sampling offset in ppm |
+| `snr_mdb` | Estimated SNR in mdB |
+| `packet_errors` | Transport stream packet errors |
+
+A demodulator that has not locked yet returns `EAGAIN` for the
+synchronisation read; the fields are still printed, because they carry the
+current reading rather than a failure.
