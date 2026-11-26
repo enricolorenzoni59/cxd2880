@@ -102,6 +102,27 @@ int main(void)
 					"1234567890123456789012345678", 0, 1,
 					1) == -EINVAL);
 
+	/* DVB-T and DVB-T2 share four lines: one helper keeps them in step. */
+	{
+		struct cxd2880_dbg_field f[4];
+		const struct cxd2880_dbg_status_common common = {
+			.carrier_ret = 0, .carrier_hz = -300,
+			.sampling_ret = -EIO, .sampling_ppm = 0,
+			.snr_ret = 0, .snr_mdb = 31000,
+			.pen_ret = 0, .packet_errors = 12,
+		};
+
+		assert(cxd2880_dbg_status_fill_common(f, &common) == 4);
+		assert(!strcmp(f[0].key, "carrier_offset_hz"));
+		assert(f[0].ret == 0 && f[0].val == -300);
+		assert(!strcmp(f[1].key, "sampling_offset"));
+		assert(f[1].ret == -EIO);
+		assert(!strcmp(f[2].key, "snr_mdb"));
+		assert(f[2].val == 31000);
+		assert(!strcmp(f[3].key, "packet_errors"));
+		assert(f[3].val == 12);
+	}
+
 	puts("status formatting tests passed.");
 	return 0;
 }
