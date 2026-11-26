@@ -73,6 +73,22 @@ int main(void)
 	assert(cxd2880_dbg_status_ret(-EIO) == -EIO);
 	assert(cxd2880_dbg_status_ret(-ETIMEDOUT) == -ETIMEDOUT);
 
+	/* A block is rendered line by line, with "na" for a failed field. */
+	{
+		const struct cxd2880_dbg_field fields[] = {
+			{ "a", 0, 7 },
+			{ "b", -EIO, 0 },
+		};
+
+		assert(cxd2880_dbg_fields_format(out, sizeof(out), fields,
+						 2) == 9);
+		assert(!strcmp(out, "a=7\nb=na\n"));
+		/* The last line needs its NUL inside the buffer. */
+		assert(cxd2880_dbg_fields_format(out, 10, fields, 2) == 9);
+		assert(cxd2880_dbg_fields_format(out, 9, fields, 2) == -EINVAL);
+		assert(cxd2880_dbg_fields_format(out, sizeof(out), fields, 0) == 0);
+	}
+
 	puts("status formatting tests passed.");
 	return 0;
 }
