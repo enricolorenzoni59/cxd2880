@@ -7,6 +7,7 @@
 #ifndef CXD2880_DBG_STATUS_H
 #define CXD2880_DBG_STATUS_H
 
+#include <linux/errno.h>
 #include <linux/string.h>
 #include <linux/types.h>
 
@@ -109,6 +110,18 @@ static inline s64 cxd2880_dbg_status_claim(s64 now_ms, s64 *last_ms,
 	*last_ms = now_ms;
 
 	return 0;
+}
+
+/*
+ * cxd2880_dbg_status_ret - normalise the result of a monitor read
+ * @ret: return value of a cxd2880_tnrdmd_*_mon_* call
+ *
+ * -EAGAIN means the demodulator has not locked yet: the fields it filled are
+ * still the current reading, so they must be printed instead of "na".
+ */
+static inline int cxd2880_dbg_status_ret(int ret)
+{
+	return ret == -EAGAIN ? 0 : ret;
 }
 
 #endif /* CXD2880_DBG_STATUS_H */

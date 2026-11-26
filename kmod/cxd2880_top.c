@@ -2069,6 +2069,51 @@ static const struct file_operations cxd2880_dbg_regs_fops = {
  * status: key=value snapshot read under spi_mutex. Each read costs SPI
  * transactions, so pollers are limited to one read every 200 ms per device.
  */
+/*
+ * DVB-T channel state: synchronisation, transmission parameters, offsets and
+ * SNR. sync_stat() reports -EAGAIN while the demodulator has not locked, with
+ * the fields filled: print the reading, do not turn it into "na".
+ */
+static void cxd2880_dbg_status_dvbt(struct seq_file *m,
+				    struct cxd2880_tnrdmd *t)
+{
+	enum cxd2880_dvbt_mode mode;
+	enum cxd2880_dvbt_guard guard;
+	u8 sync = 0, ts_lock = 0, unlock = 0;
+	u32 err = 0;
+	char line[64];
+	int ret, val = 0;
+
+	ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(t, &sync, &ts_lock, &unlock);
+	ret = cxd2880_dbg_status_ret(ret);
+	cxd2880_dbg_kv_format(line, sizeof(line), "sync_state", ret, sync);
+	seq_puts(m, line);
+	cxd2880_dbg_kv_format(line, sizeof(line), "ts_lock", ret, ts_lock);
+	seq_puts(m, line);
+	cxd2880_dbg_kv_format(line, sizeof(line), "unlock_detected", ret,
+			      unlock);
+	seq_puts(m, line);
+
+	ret = cxd2880_tnrdmd_dvbt_mon_mode_guard(t, &mode, &guard);
+	cxd2880_dbg_kv_format(line, sizeof(line), "mode", ret, mode);
+	seq_puts(m, line);
+	cxd2880_dbg_kv_format(line, sizeof(line), "guard", ret, guard);
+	seq_puts(m, line);
+
+	ret = cxd2880_tnrdmd_dvbt_mon_carrier_offset(t, &val);
+	cxd2880_dbg_kv_format(line, sizeof(line), "carrier_offset_hz", ret, val);
+	seq_puts(m, line);
+	ret = cxd2880_tnrdmd_dvbt_mon_sampling_offset(t, &val);
+	cxd2880_dbg_kv_format(line, sizeof(line), "sampling_offset", ret, val);
+	seq_puts(m, line);
+	ret = cxd2880_tnrdmd_dvbt_mon_snr(t, &val);
+	cxd2880_dbg_kv_format(line, sizeof(line), "snr_mdb", ret, val);
+	seq_puts(m, line);
+	ret = cxd2880_tnrdmd_dvbt_mon_packet_error_number(t, &err);
+	cxd2880_dbg_kv_format(line, sizeof(line), "packet_errors", ret, err);
+	seq_puts(m, line);
+}
+
 static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 {
 	struct cxd2880_priv *priv = m->private;
@@ -2106,6 +2151,8 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 		cxd2880_dbg_kv_format(line, sizeof(line), "rf_level_mdbm", ret,
 				      val);
 		seq_puts(m, line);
+		if (t->sys == CXD2880_DTV_SYS_DVBT)
+			cxd2880_dbg_status_dvbt(m, t);
 	}
 	mutex_unlock(priv->spi_mutex);
 
