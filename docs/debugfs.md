@@ -131,3 +131,6 @@ The multiplex description follows, read once per lock:
 | `tps_*` | TPS fields: constellation, hierarchy, code rates, guard, FFT mode, frame number, cell id and its validity |
 | `ssi_pct` | Signal strength as a percentage |
 | `spectrum_inv` | Spectrum inverted by the broadcaster (DVB-T only) |
+| `pre_bit_err`, `pre_bit_cnt` | Bit errors and bits counted before Viterbi |
+| `post_bit_err`, `post_bit_cnt` | Bit errors and bits counted after Viterbi |
+| `block_err`, `block_cnt` | Block errors and blocks counted |

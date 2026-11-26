@@ -2098,6 +2098,16 @@ static void cxd2880_dbg_status_dvbt_tps(struct seq_file *m,
 	}
 }
 
+/* One "key_err" / "key_cnt" pair. */
+static void cxd2880_dbg_status_ratio(struct seq_file *m, const char *key,
+				     int ret, u32 err, u32 cnt)
+{
+	char buf[96];
+
+	if (cxd2880_dbg_ratio_format(buf, sizeof(buf), key, ret, err, cnt) > 0)
+		seq_puts(m, buf);
+}
+
 /* Signal strength and spectrum inversion, both cheap reads. */
 static void cxd2880_dbg_status_dvbt_quality(struct seq_file *m,
 					    struct cxd2880_tnrdmd *t)
@@ -2132,7 +2142,7 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	enum cxd2880_dvbt_mode mode;
 	enum cxd2880_dvbt_guard guard;
 	u8 sync = 0, ts_lock = 0, unlock = 0;
-	u32 err = 0;
+	u32 err = 0, cnt = 0;
 	char line[64];
 	int ret, val = 0;
 
@@ -2168,6 +2178,13 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	ret = cxd2880_tnrdmd_dvbt_mon_packet_error_number(t, &err);
 	cxd2880_dbg_kv_format(line, sizeof(line), "packet_errors", ret, err);
 	seq_puts(m, line);
+
+	ret = cxd2880_pre_bit_err_t(t, &err, &cnt);
+	cxd2880_dbg_status_ratio(m, "pre_bit", ret, err, cnt);
+	ret = cxd2880_post_bit_err_t(t, &err, &cnt);
+	cxd2880_dbg_status_ratio(m, "post_bit", ret, err, cnt);
+	ret = cxd2880_read_block_err_t(t, &err, &cnt);
+	cxd2880_dbg_status_ratio(m, "block", ret, err, cnt);
 }
 
 static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
