@@ -123,6 +123,17 @@ int main(void)
 		assert(f[3].val == 12);
 	}
 
+	/* The fast snapshot skips the blocks that need a lock. */
+	assert(cxd2880_dbg_status_block_locked(CXD2880_DBG_STATUS_MUX));
+	assert(cxd2880_dbg_status_block_locked(CXD2880_DBG_STATUS_QUALITY));
+	assert(cxd2880_dbg_status_block_locked(CXD2880_DBG_STATUS_SSI));
+	assert(!cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_MUX, true));
+	assert(cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_MUX, false));
+	assert(!cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_QUALITY, true));
+	assert(cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_QUALITY, false));
+	assert(!cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_SSI, true));
+	assert(cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_SSI, false));
+
 	puts("status formatting tests passed.");
 	return 0;
 }
