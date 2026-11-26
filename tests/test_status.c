@@ -64,6 +64,15 @@ int main(void)
 	/* A clock that steps back keeps the slot closed. */
 	assert(cxd2880_dbg_status_claim(10, &last, 200) == 200 - (10 - 5200));
 
+	/*
+	 * A demodulator that has not locked yet returns -EAGAIN with the
+	 * fields filled: it is a reading, not a failure.
+	 */
+	assert(cxd2880_dbg_status_ret(0) == 0);
+	assert(cxd2880_dbg_status_ret(-EAGAIN) == 0);
+	assert(cxd2880_dbg_status_ret(-EIO) == -EIO);
+	assert(cxd2880_dbg_status_ret(-ETIMEDOUT) == -ETIMEDOUT);
+
 	puts("status formatting tests passed.");
 	return 0;
 }
