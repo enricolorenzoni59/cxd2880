@@ -39,7 +39,11 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Diagnostics | `lna_thrs` experiments with the terrestrial LNA switch thresholds | [PR #49][pr-49] | `main` |
 | Diagnostics | `status` returns a rate-limited key=value snapshot of the tuner state | [PR #50][pr-50] | `main` |
 | Diagnostics | `status` reports the DVB-T channel state: sync, mode, guard, offsets, SNR and packet errors | [PR #55][pr-55] | `main` |
-| Diagnostics | `status` TPS and DVB-T2 fields, `status_fast`, `iqcap`, `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
+| Diagnostics | `status` reports the DVB-T TPS block and signal strength | [PR #56][pr-56] | `main` |
+| Diagnostics | `status` reports the pre/post-Viterbi and block error counters | [PR #57][pr-57] | `main` |
+| Diagnostics | `status` reports the DVB-T2 fields | [PR #58][pr-58] | `main` |
+| Diagnostics | `status_fast` omits the blocks that need a lock or many registers | [PR #59][pr-59] | `main` |
+| Diagnostics | `iqcap`, `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
 | Stats | DVBv5 error counters refreshed for clients that only poll `FE_GET_PROPERTY` | — | `azc`; port pending |
 | Fixes | Carrier offset for negative raw values, BER period guard, TS reader resilience | — | `azc`; port pending |
 | Overlays | Device-tree overlays for a TV HAT on SPI0 or SPI1 | — | `azc`; port pending |
@@ -116,3 +120,7 @@ driver; the fork's changes are released under the same license. See
 [pr-49]: https://github.com/enricolorenzoni59/cxd2880/pull/49
 [pr-50]: https://github.com/enricolorenzoni59/cxd2880/pull/50
 [pr-55]: https://github.com/enricolorenzoni59/cxd2880/pull/55
+[pr-56]: https://github.com/enricolorenzoni59/cxd2880/pull/56
+[pr-57]: https://github.com/enricolorenzoni59/cxd2880/pull/57
+[pr-58]: https://github.com/enricolorenzoni59/cxd2880/pull/58
+[pr-59]: https://github.com/enricolorenzoni59/cxd2880/pull/59
