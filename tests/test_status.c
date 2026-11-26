@@ -89,6 +89,19 @@ int main(void)
 		assert(cxd2880_dbg_fields_format(out, sizeof(out), fields, 0) == 0);
 	}
 
+	/* Error counters come in pairs, with "na" for both sides. */
+	assert(cxd2880_dbg_ratio_format(out, sizeof(out), "pre_bit", 0, 3, 10) ==
+	       29);
+	assert(!strcmp(out, "pre_bit_err=3\npre_bit_cnt=10\n"));
+	assert(cxd2880_dbg_ratio_format(out, sizeof(out), "b", -EIO, 0, 0) ==
+	       18);
+	assert(!strcmp(out, "b_err=na\nb_cnt=na\n"));
+
+	/* The prefix has to leave room for the suffix and the NUL. */
+	assert(cxd2880_dbg_ratio_format(out, sizeof(out),
+					"1234567890123456789012345678", 0, 1,
+					1) == -EINVAL);
+
 	puts("status formatting tests passed.");
 	return 0;
 }
