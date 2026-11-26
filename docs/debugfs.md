@@ -123,3 +123,11 @@ On DVB-T the active snapshot continues with the channel state:
 A demodulator that has not locked yet returns `EAGAIN` for the
 synchronisation read; the fields are still printed, because they carry the
 current reading rather than a failure.
+
+The multiplex description follows, read once per lock:
+
+| Key | Meaning |
+|---|---|
+| `tps_*` | TPS fields: constellation, hierarchy, code rates, guard, FFT mode, frame number, cell id and its validity |
+| `ssi_pct` | Signal strength as a percentage |
+| `spectrum_inv` | Spectrum inverted by the broadcaster (DVB-T only) |

@@ -112,6 +112,42 @@ static inline s64 cxd2880_dbg_status_claim(s64 now_ms, s64 *last_ms,
 	return 0;
 }
 
+/* One "key=value" line of a status block. */
+struct cxd2880_dbg_field {
+	const char *key;
+	int ret;
+	long val;
+};
+
+/*
+ * cxd2880_dbg_fields_format - render a block of "key=value" lines
+ * @out: destination
+ * @size: size of @out
+ * @fields: lines to render
+ * @count: number of lines
+ *
+ * Return: the number of bytes written, or -EINVAL when @out is too small.
+ */
+static inline int cxd2880_dbg_fields_format(char *out, size_t size,
+					    const struct cxd2880_dbg_field *fields,
+					    unsigned int count)
+{
+	unsigned int i;
+	int pos = 0;
+
+	for (i = 0; i < count; i++) {
+		int n = cxd2880_dbg_kv_format(out + pos, size - (size_t)pos,
+					      fields[i].key, fields[i].ret,
+					      fields[i].val);
+
+		if (n < 0)
+			return n;
+		pos += n;
+	}
+
+	return pos;
+}
+
 /*
  * cxd2880_dbg_status_ret - normalise the result of a monitor read
  * @ret: return value of a cxd2880_tnrdmd_*_mon_* call

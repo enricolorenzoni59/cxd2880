@@ -2069,6 +2069,58 @@ static const struct file_operations cxd2880_dbg_regs_fops = {
  * status: key=value snapshot read under spi_mutex. Each read costs SPI
  * transactions, so pollers are limited to one read every 200 ms per device.
  */
+/* TPS: the multiplex description, read once per lock. */
+static void cxd2880_dbg_status_dvbt_tps(struct seq_file *m,
+					struct cxd2880_tnrdmd *t)
+{
+	struct cxd2880_dvbt_tpsinfo tps;
+	char buf[320];
+	int ret;
+
+	ret = cxd2880_tnrdmd_dvbt_mon_tps_info(t, &tps);
+	{
+		const struct cxd2880_dbg_field fields[] = {
+			{ "tps_constellation", ret, tps.constellation },
+			{ "tps_hierarchy", ret, tps.hierarchy },
+			{ "tps_rate_hp", ret, tps.rate_hp },
+			{ "tps_rate_lp", ret, tps.rate_lp },
+			{ "tps_guard", ret, tps.guard },
+			{ "tps_mode", ret, tps.mode },
+			{ "tps_fnum", ret, tps.fnum },
+			{ "tps_length_indicator", ret, tps.length_indicator },
+			{ "tps_cell_id", ret, tps.cell_id },
+			{ "tps_cell_id_ok", ret, tps.cell_id_ok },
+		};
+
+		if (cxd2880_dbg_fields_format(buf, sizeof(buf), fields,
+					      ARRAY_SIZE(fields)) > 0)
+			seq_puts(m, buf);
+	}
+}
+
+/* Signal strength and spectrum inversion, both cheap reads. */
+static void cxd2880_dbg_status_dvbt_quality(struct seq_file *m,
+					    struct cxd2880_tnrdmd *t)
+{
+	enum cxd2880_tnrdmd_spectrum_sense sense = 0;
+	u8 ssi = 0;
+	char buf[96];
+	int ret_ssi, ret_sense;
+
+	ret_ssi = cxd2880_tnrdmd_dvbt_mon_ssi(t, &ssi);
+	ret_sense = cxd2880_tnrdmd_dvbt_mon_spectrum_sense(t, &sense);
+	{
+		const struct cxd2880_dbg_field fields[] = {
+			{ "ssi_pct", ret_ssi, ssi },
+			{ "spectrum_inv", ret_sense, sense },
+		};
+
+		if (cxd2880_dbg_fields_format(buf, sizeof(buf), fields,
+					      ARRAY_SIZE(fields)) > 0)
+			seq_puts(m, buf);
+	}
+}
+
 /*
  * DVB-T channel state: synchronisation, transmission parameters, offsets and
  * SNR. sync_stat() reports -EAGAIN while the demodulator has not locked, with
@@ -2100,6 +2152,8 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	cxd2880_dbg_kv_format(line, sizeof(line), "guard", ret, guard);
 	seq_puts(m, line);
 
+	cxd2880_dbg_status_dvbt_tps(m, t);
+
 	ret = cxd2880_tnrdmd_dvbt_mon_carrier_offset(t, &val);
 	cxd2880_dbg_kv_format(line, sizeof(line), "carrier_offset_hz", ret, val);
 	seq_puts(m, line);
@@ -2109,6 +2163,8 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	ret = cxd2880_tnrdmd_dvbt_mon_snr(t, &val);
 	cxd2880_dbg_kv_format(line, sizeof(line), "snr_mdb", ret, val);
 	seq_puts(m, line);
+
+	cxd2880_dbg_status_dvbt_quality(m, t);
 	ret = cxd2880_tnrdmd_dvbt_mon_packet_error_number(t, &err);
 	cxd2880_dbg_kv_format(line, sizeof(line), "packet_errors", ret, err);
 	seq_puts(m, line);
