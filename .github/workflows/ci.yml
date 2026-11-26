@@ -92,36 +92,13 @@ jobs:
           shellcheck -S warning "${scripts[@]}"
 
   modules:
-    runs-on: [self-hosted, linux, x64]
-    # The runner defaults containers to arm64 and emulates them with qemu.
+    # Native arm64: the container used to run under qemu on the x86 runners.
+    runs-on: [self-hosted, arm64]
     container: ubuntu:24.04
     defaults:
       run:
         shell: bash
     steps:
-      # actions/checkout and the other JavaScript actions run the runner's
-      # x86_64 node inside this arm64 container, so they need the amd64
-      # loader from the foreign architecture. Ubuntu serves arm64 from
-      # ports.ubuntu.com, which has no amd64 packages: add the archive.
-      - name: Add the runner's architecture to the container
-        run: |
-          dpkg --add-architecture amd64
-          . /etc/os-release
-          if [ "$ID" = ubuntu ]; then
-            # ports.ubuntu.com has no amd64 packages: keep the arm64 sources
-            # on arm64 and take the loader from the amd64 archive.
-            sed -i 's/^Types: deb$/Types: deb\nArchitectures: arm64/' \
-              /etc/apt/sources.list.d/ubuntu.sources
-            cat > /etc/apt/sources.list.d/amd64.list <<EOF
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu $VERSION_CODENAME main universe
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu $VERSION_CODENAME-updates main universe
-          deb [arch=amd64] http://archive.ubuntu.com/ubuntu $VERSION_CODENAME-security main universe
-          EOF
-          fi
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            libc6:amd64 libgcc-s1:amd64 libstdc++6:amd64
-
       - name: Install build tools, headers and kmod
         run: |
           apt-get update
@@ -172,3 +149,11 @@ jobs:
             echo "install accepted a kernel tree without a release" >&2
             exit 1
           fi
+
+      # A container job runs as root and leaves root-owned build output: the
+      # next checkout cannot clean it, so hand the tree back to the runner.
+      - name: Hand the workspace back to the runner user
+        if: always()
+        run: |
+          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
+          chown -R "$owner" "$GITHUB_WORKSPACE"
