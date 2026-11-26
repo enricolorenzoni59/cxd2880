@@ -1,0 +1,114 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * cxd2880_dbg_status.h
+ * key=value formatting for the debugfs status file.
+ */
+
+#ifndef CXD2880_DBG_STATUS_H
+#define CXD2880_DBG_STATUS_H
+
+#include <linux/string.h>
+#include <linux/types.h>
+
+/* Append @text at @pos; returns the new position or -EINVAL when it fits not. */
+static inline int cxd2880_dbg_put(char *out, size_t size, int pos,
+				  const char *text)
+{
+	size_t len = strlen(text);
+
+	if (pos < 0 || (size_t)pos + len >= size)
+		return -EINVAL;
+	memcpy(out + pos, text, len + 1);
+
+	return pos + (int)len;
+}
+
+static inline int cxd2880_dbg_put_long(char *out, size_t size, int pos,
+				       long val)
+{
+	char tmp[21];
+	unsigned long mag;
+	int n = 0;
+
+	if (val < 0) {
+		pos = cxd2880_dbg_put(out, size, pos, "-");
+		mag = -(unsigned long)val;
+	} else {
+		mag = (unsigned long)val;
+	}
+	if (pos < 0)
+		return pos;
+
+	do {
+		tmp[n++] = (char)('0' + mag % 10);
+		mag /= 10;
+	} while (mag);
+
+	while (n) {
+		char digit[2];
+
+		digit[0] = tmp[--n];
+		digit[1] = '\0';
+		pos = cxd2880_dbg_put(out, size, pos, digit);
+		if (pos < 0)
+			return pos;
+	}
+
+	return pos;
+}
+
+/*
+ * cxd2880_dbg_kv_format - render one "key=value" line
+ * @out: destination
+ * @size: size of @out
+ * @key: key name
+ * @ret: result of the monitor call; a non zero value prints "na"
+ * @val: value to print, ignored when @ret is set
+ *
+ * Return: the number of bytes written, or -EINVAL when @out is too small.
+ */
+static inline int cxd2880_dbg_kv_format(char *out, size_t size,
+					const char *key, int ret, long val)
+{
+	int pos = cxd2880_dbg_put(out, size, 0, key);
+
+	if (pos < 0)
+		return pos;
+	if (ret)
+		return cxd2880_dbg_put(out, size, pos, "=na\n");
+
+	pos = cxd2880_dbg_put(out, size, pos, "=");
+	if (pos < 0)
+		return pos;
+	pos = cxd2880_dbg_put_long(out, size, pos, val);
+	if (pos < 0)
+		return pos;
+
+	return cxd2880_dbg_put(out, size, pos, "\n");
+}
+
+/*
+ * cxd2880_dbg_status_claim - reserve the next status snapshot slot
+ * @now_ms: monotonic time in milliseconds
+ * @last_ms: slot taken by the previous snapshot; updated when this call wins
+ * @interval_ms: minimum distance between two snapshots
+ *
+ * The caller must hold the device lock around this call: the check and the
+ * update have to be one step, or concurrent readers all see the same expired
+ * slot and take back-to-back snapshots.
+ *
+ * Return: 0 when the caller may read now, otherwise the milliseconds to wait.
+ */
+static inline s64 cxd2880_dbg_status_claim(s64 now_ms, s64 *last_ms,
+					   s64 interval_ms)
+{
+	s64 wait_ms = interval_ms - (now_ms - *last_ms);
+
+	if (wait_ms > 0)
+		return wait_ms;
+	*last_ms = now_ms;
+
+	return 0;
+}
+
+#endif /* CXD2880_DBG_STATUS_H */

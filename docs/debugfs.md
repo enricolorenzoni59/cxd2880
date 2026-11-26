@@ -7,6 +7,7 @@ SPI lock as the frontend.
 
 | File | Mode | Contents |
 |---|---|---|
+| `status` | `0444` | Rate-limited `key=value` snapshot: `state`, `sys`, `freq_khz`, `bw_mhz`, then `cpu_status` and `rf_level_mdbm` when the tuner is active. |
 | `chip_id` | `0444` | `raw=0xXX valid=V`: the chip ID register, reread from SYS bank `0x00`, register `0xfd`. |
 | `regs` | `0600` | Raw register reads and writes. Write `<sys\|dmd> <bank> <addr> <len>`, then read the dump from the same open file; `len` is 1–256 and `addr + len` must stay inside the bank. Prefix `w` and supply up to 16 bytes in place of the length to write registers. |
 | `lna_thrs` | `0600` | Experimental override of the terrestrial LNA switch thresholds. Write `<off_on> <on_off>` to apply one pair to all 24 air-table entries, or `default` to restore the SDK pair; read returns the pair in use, or `default`. |
@@ -90,3 +91,17 @@ before the first tune, and each chip initialisation writes it again. It does
 not survive a reload or a reboot; `default` restores the SDK pair. If you find a pair that helps a specific setup, it is worth
 reporting: it would be the first data either this documentation or the old
 fork had.
+## Status snapshot
+
+`status` returns the driver state as `key=value` lines:
+
+```sh
+cat /sys/kernel/debug/cxd2880/spi0.0/status
+```
+
+`state` and `sys` are the tuner state and delivery system, `freq_khz` the
+tuned frequency and `bw_mhz` the bandwidth. When the tuner is active the file
+also reads the internal CPU status and the RF level; a failed read prints
+`na`. Reads are limited to one every 200 ms per device, because each one
+costs SPI transactions that would otherwise delay the transport stream.
+`rf_level_mdbm` is the value to compare when trying `lna_thrs` pairs.
