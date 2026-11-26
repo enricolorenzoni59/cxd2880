@@ -62,23 +62,13 @@ jobs:
 
   package:
     name: Package and DKMS (ARM64)
-    runs-on: [self-hosted, linux, x64]
-    # The runner defaults containers to arm64 and emulates them with qemu.
+    # Native arm64: the container used to run under qemu on the x86 runners.
+    runs-on: [self-hosted, arm64]
     container: debian:trixie
     defaults:
       run:
         shell: bash
     steps:
-      # actions/checkout and the other JavaScript actions run the runner's
-      # x86_64 node inside this arm64 container, so they need the amd64
-      # loader from the foreign architecture.
-      - name: Add the runner's architecture to the container
-        run: |
-          dpkg --add-architecture amd64
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            libc6:amd64 libgcc-s1:amd64 libstdc++6:amd64
-
       - name: Install tools and kernel headers
         run: |
           set -euo pipefail
@@ -178,25 +168,23 @@ jobs:
           overwrite: true
           retention-days: 7
 
+      # A container job runs as root and leaves root-owned build output: the
+      # next checkout cannot clean it, so hand the tree back to the runner.
+      - name: Hand the workspace back to the runner user
+        if: always()
+        run: |
+          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
+          chown -R "$owner" "$GITHUB_WORKSPACE"
+
   dkms-bundled:
     name: DKMS 3.0 over bundled modules (ARM64)
-    runs-on: [self-hosted, linux, x64]
-    # The runner defaults containers to arm64 and emulates them with qemu.
+    # Native arm64: the container used to run under qemu on the x86 runners.
+    runs-on: [self-hosted, arm64]
     container: debian:bookworm
     defaults:
       run:
         shell: bash
     steps:
-      # actions/checkout and the other JavaScript actions run the runner's
-      # x86_64 node inside this arm64 container, so they need the amd64
-      # loader from the foreign architecture.
-      - name: Add the runner's architecture to the container
-        run: |
-          dpkg --add-architecture amd64
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            libc6:amd64 libgcc-s1:amd64 libstdc++6:amd64
-
       - name: Install tools, DKMS and Raspberry Pi headers
         run: |
           set -euo pipefail
@@ -275,6 +263,14 @@ jobs:
           done
           dpkg -r cxd2880-kmod-dkms
 
+      # A container job runs as root and leaves root-owned build output: the
+      # next checkout cannot clean it, so hand the tree back to the runner.
+      - name: Hand the workspace back to the runner user
+        if: always()
+        run: |
+          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
+          chown -R "$owner" "$GITHUB_WORKSPACE"
+
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [package, dkms-bundled, coverage]
@@ -312,3 +308,4 @@ jobs:
           else
             gh release create "$tag" dist/* --verify-tag --title "$tag" --generate-notes
           fi
+
