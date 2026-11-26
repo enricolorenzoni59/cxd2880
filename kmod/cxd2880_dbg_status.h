@@ -149,6 +149,45 @@ static inline int cxd2880_dbg_fields_format(char *out, size_t size,
 	return pos;
 }
 
+/* The four readings DVB-T and DVB-T2 report with the same names. */
+struct cxd2880_dbg_status_common {
+	int carrier_ret;
+	long carrier_hz;
+	int sampling_ret;
+	long sampling_ppm;
+	int snr_ret;
+	long snr_mdb;
+	int pen_ret;
+	long packet_errors;
+};
+
+/*
+ * cxd2880_dbg_status_fill_common - build the shared field lines
+ * @fields: room for four entries
+ * @common: results and values of the four monitor reads
+ *
+ * Return: the number of fields written.
+ */
+static inline unsigned int
+cxd2880_dbg_status_fill_common(struct cxd2880_dbg_field *fields,
+			       const struct cxd2880_dbg_status_common *common)
+{
+	fields[0] = (struct cxd2880_dbg_field){
+		"carrier_offset_hz", common->carrier_ret, common->carrier_hz,
+	};
+	fields[1] = (struct cxd2880_dbg_field){
+		"sampling_offset", common->sampling_ret, common->sampling_ppm,
+	};
+	fields[2] = (struct cxd2880_dbg_field){
+		"snr_mdb", common->snr_ret, common->snr_mdb,
+	};
+	fields[3] = (struct cxd2880_dbg_field){
+		"packet_errors", common->pen_ret, common->packet_errors,
+	};
+
+	return 4;
+}
+
 /*
  * cxd2880_dbg_ratio_format - render one error counter pair
  * @out: destination

@@ -2132,6 +2132,55 @@ static void cxd2880_dbg_status_dvbt_quality(struct seq_file *m,
 }
 
 /*
+ * DVB-T2: synchronisation, the shared offsets and counters, and the error
+ * counters through the T2 sampling helpers.
+ */
+static void cxd2880_dbg_status_dvbt2(struct seq_file *m,
+				     struct cxd2880_tnrdmd *t)
+{
+	struct cxd2880_dbg_status_common common;
+	struct cxd2880_dbg_field fields[4];
+	u8 sync = 0, ts_lock = 0, unlock = 0, ssi = 0;
+	u32 err = 0, cnt = 0;
+	char line[64], buf[160];
+	int ret, val = 0;
+
+	ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(t, &sync, &ts_lock, &unlock);
+	ret = cxd2880_dbg_status_ret(ret);
+	cxd2880_dbg_kv_format(line, sizeof(line), "sync_state", ret, sync);
+	seq_puts(m, line);
+	cxd2880_dbg_kv_format(line, sizeof(line), "ts_lock", ret, ts_lock);
+	seq_puts(m, line);
+	cxd2880_dbg_kv_format(line, sizeof(line), "unlock_detected", ret,
+			      unlock);
+	seq_puts(m, line);
+
+	ret = cxd2880_tnrdmd_dvbt2_mon_ssi(t, &ssi);
+	cxd2880_dbg_kv_format(line, sizeof(line), "ssi_pct", ret, ssi);
+	seq_puts(m, line);
+
+	common.carrier_ret = cxd2880_tnrdmd_dvbt2_mon_carrier_offset(t, &val);
+	common.carrier_hz = val;
+	common.sampling_ret = cxd2880_tnrdmd_dvbt2_mon_sampling_offset(t, &val);
+	common.sampling_ppm = val;
+	common.snr_ret = cxd2880_tnrdmd_dvbt2_mon_snr(t, &val);
+	common.snr_mdb = val;
+	common.pen_ret = cxd2880_tnrdmd_dvbt2_mon_packet_error_number(t, &err);
+	common.packet_errors = err;
+	cxd2880_dbg_status_fill_common(fields, &common);
+	if (cxd2880_dbg_fields_format(buf, sizeof(buf), fields,
+				      ARRAY_SIZE(fields)) > 0)
+		seq_puts(m, buf);
+
+	ret = cxd2880_pre_bit_err_t2(t, &err, &cnt);
+	cxd2880_dbg_status_ratio(m, "pre_bit", ret, err, cnt);
+	ret = cxd2880_post_bit_err_t2(t, &err, &cnt);
+	cxd2880_dbg_status_ratio(m, "post_bit", ret, err, cnt);
+	ret = cxd2880_read_block_err_t2(t, &err, &cnt);
+	cxd2880_dbg_status_ratio(m, "block", ret, err, cnt);
+}
+
+/*
  * DVB-T channel state: synchronisation, transmission parameters, offsets and
  * SNR. sync_stat() reports -EAGAIN while the demodulator has not locked, with
  * the fields filled: print the reading, do not turn it into "na".
@@ -2142,8 +2191,10 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	enum cxd2880_dvbt_mode mode;
 	enum cxd2880_dvbt_guard guard;
 	u8 sync = 0, ts_lock = 0, unlock = 0;
+	struct cxd2880_dbg_status_common common;
+	struct cxd2880_dbg_field fields[4];
 	u32 err = 0, cnt = 0;
-	char line[64];
+	char line[64], buf[160];
 	int ret, val = 0;
 
 	ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(t, &sync, &ts_lock, &unlock);
@@ -2164,20 +2215,20 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 
 	cxd2880_dbg_status_dvbt_tps(m, t);
 
-	ret = cxd2880_tnrdmd_dvbt_mon_carrier_offset(t, &val);
-	cxd2880_dbg_kv_format(line, sizeof(line), "carrier_offset_hz", ret, val);
-	seq_puts(m, line);
-	ret = cxd2880_tnrdmd_dvbt_mon_sampling_offset(t, &val);
-	cxd2880_dbg_kv_format(line, sizeof(line), "sampling_offset", ret, val);
-	seq_puts(m, line);
-	ret = cxd2880_tnrdmd_dvbt_mon_snr(t, &val);
-	cxd2880_dbg_kv_format(line, sizeof(line), "snr_mdb", ret, val);
-	seq_puts(m, line);
-
 	cxd2880_dbg_status_dvbt_quality(m, t);
-	ret = cxd2880_tnrdmd_dvbt_mon_packet_error_number(t, &err);
-	cxd2880_dbg_kv_format(line, sizeof(line), "packet_errors", ret, err);
-	seq_puts(m, line);
+
+	common.carrier_ret = cxd2880_tnrdmd_dvbt_mon_carrier_offset(t, &val);
+	common.carrier_hz = val;
+	common.sampling_ret = cxd2880_tnrdmd_dvbt_mon_sampling_offset(t, &val);
+	common.sampling_ppm = val;
+	common.snr_ret = cxd2880_tnrdmd_dvbt_mon_snr(t, &val);
+	common.snr_mdb = val;
+	common.pen_ret = cxd2880_tnrdmd_dvbt_mon_packet_error_number(t, &err);
+	common.packet_errors = err;
+	cxd2880_dbg_status_fill_common(fields, &common);
+	if (cxd2880_dbg_fields_format(buf, sizeof(buf), fields,
+				      ARRAY_SIZE(fields)) > 0)
+		seq_puts(m, buf);
 
 	ret = cxd2880_pre_bit_err_t(t, &err, &cnt);
 	cxd2880_dbg_status_ratio(m, "pre_bit", ret, err, cnt);
@@ -2226,6 +2277,8 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 		seq_puts(m, line);
 		if (t->sys == CXD2880_DTV_SYS_DVBT)
 			cxd2880_dbg_status_dvbt(m, t);
+		else if (t->sys == CXD2880_DTV_SYS_DVBT2)
+			cxd2880_dbg_status_dvbt2(m, t);
 	}
 	mutex_unlock(priv->spi_mutex);
 
