@@ -9,6 +9,8 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
 
 #include <linux/debugfs.h>
+#include <linux/delay.h>
+#include <linux/ktime.h>
 #include <linux/property.h>
 #include <linux/seq_file.h>
 #include <linux/spi/spi.h>
@@ -21,6 +23,7 @@
 #include "cxd2880_dbg_chip_id.h"
 #include "cxd2880_dbg_lna.h"
 #include "cxd2880_dbg_regs.h"
+#include "cxd2880_dbg_status.h"
 #include "cxd2880_tnrdmd_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_tnrdmd_dvbt_mon.h"
@@ -48,6 +51,7 @@ struct cxd2880_priv {
 	unsigned long ucblock_interval;
 	enum fe_status s;
 	struct dentry *dbg_dir;
+	s64 dbg_last_ms;	/* status reads are rate limited */
 	struct cxd2880_dbg_lna_state lna;
 };
 
@@ -2059,6 +2063,56 @@ static const struct file_operations cxd2880_dbg_regs_fops = {
 	.release = cxd2880_dbg_regs_release,
 };
 
+#define CXD2880_DBG_MIN_INTERVAL_MS 200
+
+/*
+ * status: key=value snapshot read under spi_mutex. Each read costs SPI
+ * transactions, so pollers are limited to one read every 200 ms per device.
+ */
+static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
+{
+	struct cxd2880_priv *priv = m->private;
+	struct cxd2880_tnrdmd *t = &priv->tnrdmd;
+	char line[64];
+	u16 cpu = 0;
+	int ret, val = 0;
+	s64 wait_ms;
+
+	/*
+	 * Rate limit: the slot is claimed under spi_mutex so concurrent
+	 * readers cannot both see an expired deadline, and the sleep happens
+	 * with the lock released.
+	 */
+	for (;;) {
+		if (mutex_lock_interruptible(priv->spi_mutex))
+			return -EINTR;
+		wait_ms = cxd2880_dbg_status_claim(ktime_to_ms(ktime_get()),
+						   &priv->dbg_last_ms,
+						   CXD2880_DBG_MIN_INTERVAL_MS);
+		if (!wait_ms)
+			break;
+		mutex_unlock(priv->spi_mutex);
+		if (msleep_interruptible(wait_ms))
+			return -EINTR;
+	}
+	seq_printf(m, "state=%d\nsys=%d\nfreq_khz=%u\nbw_mhz=%d\n",
+		   t->state, t->sys, t->frequency_khz, t->bandwidth);
+	if (t->state == CXD2880_TNRDMD_STATE_ACTIVE) {
+		ret = cxd2880_tnrdmd_mon_internal_cpu_status(t, &cpu);
+		cxd2880_dbg_kv_format(line, sizeof(line), "cpu_status", ret,
+				      cpu);
+		seq_puts(m, line);
+		ret = cxd2880_tnrdmd_mon_rf_lvl(t, &val);
+		cxd2880_dbg_kv_format(line, sizeof(line), "rf_level_mdbm", ret,
+				      val);
+		seq_puts(m, line);
+	}
+	mutex_unlock(priv->spi_mutex);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_status);
+
 /*
  * lna_thrs: "<off_on> <on_off>" applies one threshold pair to all 24 entries
  * of the air table, "default" goes back to the SDK values. The table pointer
@@ -2136,6 +2190,8 @@ static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 {
 	priv->dbg_dir = debugfs_create_dir(dev_name(&priv->spi->dev),
 					   cxd2880_dbg_root);
+	debugfs_create_file("status", 0444, priv->dbg_dir, priv,
+			    &cxd2880_dbg_status_fops);
 	debugfs_create_file("chip_id", 0444, priv->dbg_dir, priv,
 			    &cxd2880_dbg_chip_id_fops);
 	debugfs_create_file("regs", 0600, priv->dbg_dir, priv,
