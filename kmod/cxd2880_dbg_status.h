@@ -8,6 +8,7 @@
 #define CXD2880_DBG_STATUS_H
 
 #include <linux/errno.h>
+#include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/types.h>
 
@@ -146,6 +147,39 @@ static inline int cxd2880_dbg_fields_format(char *out, size_t size,
 	}
 
 	return pos;
+}
+
+/*
+ * cxd2880_dbg_ratio_format - render one error counter pair
+ * @out: destination
+ * @size: size of @out
+ * @key: counter name, without the _err/_cnt suffix
+ * @ret: result of the counter read; a non zero value prints "na" twice
+ * @err: error count, ignored when @ret is set
+ * @cnt: bit count, ignored when @ret is set
+ *
+ * Return: the number of bytes written, or -EINVAL when @key is too long or
+ * @out is too small.
+ */
+static inline int cxd2880_dbg_ratio_format(char *out, size_t size,
+					   const char *key, int ret,
+					   u32 err, u32 cnt)
+{
+	char k_err[32], k_cnt[32];
+	const struct cxd2880_dbg_field fields[] = {
+		{ k_err, ret, err },
+		{ k_cnt, ret, cnt },
+	};
+	size_t len = strlen(key);
+
+	if (len + sizeof("_err") > sizeof(k_err))
+		return -EINVAL;
+	memcpy(k_err, key, len);
+	memcpy(k_err + len, "_err", sizeof("_err"));
+	memcpy(k_cnt, key, len);
+	memcpy(k_cnt + len, "_cnt", sizeof("_cnt"));
+
+	return cxd2880_dbg_fields_format(out, size, fields, ARRAY_SIZE(fields));
 }
 
 /*
