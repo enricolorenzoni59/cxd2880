@@ -149,6 +149,39 @@ static inline int cxd2880_dbg_fields_format(char *out, size_t size,
 	return pos;
 }
 
+/*
+ * The blocks whose reads take the tuner lock or many registers: the fast
+ * snapshot leaves them out and keeps the cheap counters.
+ */
+enum cxd2880_dbg_status_block {
+	CXD2880_DBG_STATUS_MUX,
+	CXD2880_DBG_STATUS_QUALITY,
+	CXD2880_DBG_STATUS_SSI,
+};
+
+static inline bool
+cxd2880_dbg_status_block_locked(enum cxd2880_dbg_status_block block)
+{
+	static const bool locked[] = {
+		[CXD2880_DBG_STATUS_MUX] = true,
+		[CXD2880_DBG_STATUS_QUALITY] = true,
+		[CXD2880_DBG_STATUS_SSI] = true,
+	};
+
+	return locked[block];
+}
+
+/*
+ * cxd2880_dbg_status_wanted - is this block part of the snapshot?
+ * @block: block being emitted
+ * @fast: the caller asked for the fast snapshot
+ */
+static inline bool cxd2880_dbg_status_wanted(enum cxd2880_dbg_status_block block,
+					     bool fast)
+{
+	return !fast || !cxd2880_dbg_status_block_locked(block);
+}
+
 /* The four readings DVB-T and DVB-T2 report with the same names. */
 struct cxd2880_dbg_status_common {
 	int carrier_ret;

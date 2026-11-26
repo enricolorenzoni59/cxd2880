@@ -8,6 +8,7 @@ SPI lock as the frontend.
 | File | Mode | Contents |
 |---|---|---|
 | `status` | `0444` | Rate-limited `key=value` snapshot: `state`, `sys`, `freq_khz`, `bw_mhz`, then `cpu_status` and `rf_level_mdbm` when the tuner is active. |
+| `status_fast` | `0444` | Same snapshot without the blocks that need a lock or many registers: no TPS/quality on DVB-T, no signal strength on DVB-T2. Cheaper to poll. |
 | `chip_id` | `0444` | `raw=0xXX valid=V`: the chip ID register, reread from SYS bank `0x00`, register `0xfd`. |
 | `regs` | `0600` | Raw register reads and writes. Write `<sys\|dmd> <bank> <addr> <len>`, then read the dump from the same open file; `len` is 1–256 and `addr + len` must stay inside the bank. Prefix `w` and supply up to 16 bytes in place of the length to write registers. |
 | `lna_thrs` | `0600` | Experimental override of the terrestrial LNA switch thresholds. Write `<off_on> <on_off>` to apply one pair to all 24 air-table entries, or `default` to restore the SDK pair; read returns the pair in use, or `default`. |
@@ -143,3 +144,8 @@ On DVB-T2 the snapshot reports the same shape through the T2 monitor calls:
 `sync_state`, `ts_lock`, `unlock_detected`, `carrier_offset_hz`,
 `sampling_offset`, `snr_mdb`, `ssi_pct`, `packet_errors` and the three error
 counter pairs.
+
+`status_fast` leaves out exactly the blocks that take the tuner lock or read
+many registers — the TPS block, the quality block and the DVB-T2 signal
+strength — and keeps everything else. Both files share one emit path, so
+they share the same 200 ms slot per device.

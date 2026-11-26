@@ -2136,7 +2136,7 @@ static void cxd2880_dbg_status_dvbt_quality(struct seq_file *m,
  * counters through the T2 sampling helpers.
  */
 static void cxd2880_dbg_status_dvbt2(struct seq_file *m,
-				     struct cxd2880_tnrdmd *t)
+				     struct cxd2880_tnrdmd *t, bool fast)
 {
 	struct cxd2880_dbg_status_common common;
 	struct cxd2880_dbg_field fields[4];
@@ -2155,9 +2155,11 @@ static void cxd2880_dbg_status_dvbt2(struct seq_file *m,
 			      unlock);
 	seq_puts(m, line);
 
-	ret = cxd2880_tnrdmd_dvbt2_mon_ssi(t, &ssi);
-	cxd2880_dbg_kv_format(line, sizeof(line), "ssi_pct", ret, ssi);
-	seq_puts(m, line);
+	if (cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_SSI, fast)) {
+		ret = cxd2880_tnrdmd_dvbt2_mon_ssi(t, &ssi);
+		cxd2880_dbg_kv_format(line, sizeof(line), "ssi_pct", ret, ssi);
+		seq_puts(m, line);
+	}
 
 	common.carrier_ret = cxd2880_tnrdmd_dvbt2_mon_carrier_offset(t, &val);
 	common.carrier_hz = val;
@@ -2186,7 +2188,7 @@ static void cxd2880_dbg_status_dvbt2(struct seq_file *m,
  * the fields filled: print the reading, do not turn it into "na".
  */
 static void cxd2880_dbg_status_dvbt(struct seq_file *m,
-				    struct cxd2880_tnrdmd *t)
+				    struct cxd2880_tnrdmd *t, bool fast)
 {
 	enum cxd2880_dvbt_mode mode;
 	enum cxd2880_dvbt_guard guard;
@@ -2213,9 +2215,11 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	cxd2880_dbg_kv_format(line, sizeof(line), "guard", ret, guard);
 	seq_puts(m, line);
 
-	cxd2880_dbg_status_dvbt_tps(m, t);
+	if (cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_MUX, fast))
+		cxd2880_dbg_status_dvbt_tps(m, t);
 
-	cxd2880_dbg_status_dvbt_quality(m, t);
+	if (cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_QUALITY, fast))
+		cxd2880_dbg_status_dvbt_quality(m, t);
 
 	common.carrier_ret = cxd2880_tnrdmd_dvbt_mon_carrier_offset(t, &val);
 	common.carrier_hz = val;
@@ -2238,7 +2242,7 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	cxd2880_dbg_status_ratio(m, "block", ret, err, cnt);
 }
 
-static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
+static int cxd2880_dbg_status_emit(struct seq_file *m, void *v, bool fast)
 {
 	struct cxd2880_priv *priv = m->private;
 	struct cxd2880_tnrdmd *t = &priv->tnrdmd;
@@ -2276,15 +2280,27 @@ static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
 				      val);
 		seq_puts(m, line);
 		if (t->sys == CXD2880_DTV_SYS_DVBT)
-			cxd2880_dbg_status_dvbt(m, t);
+			cxd2880_dbg_status_dvbt(m, t, fast);
 		else if (t->sys == CXD2880_DTV_SYS_DVBT2)
-			cxd2880_dbg_status_dvbt2(m, t);
+			cxd2880_dbg_status_dvbt2(m, t, fast);
 	}
 	mutex_unlock(priv->spi_mutex);
 
 	return 0;
 }
+
+static int cxd2880_dbg_status_show(struct seq_file *m, void *v)
+{
+	return cxd2880_dbg_status_emit(m, v, false);
+}
+
+static int cxd2880_dbg_status_fast_show(struct seq_file *m, void *v)
+{
+	return cxd2880_dbg_status_emit(m, v, true);
+}
+
 DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_status);
+DEFINE_SHOW_ATTRIBUTE(cxd2880_dbg_status_fast);
 
 /*
  * lna_thrs: "<off_on> <on_off>" applies one threshold pair to all 24 entries
@@ -2365,6 +2381,8 @@ static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 					   cxd2880_dbg_root);
 	debugfs_create_file("status", 0444, priv->dbg_dir, priv,
 			    &cxd2880_dbg_status_fops);
+	debugfs_create_file("status_fast", 0444, priv->dbg_dir, priv,
+			    &cxd2880_dbg_status_fast_fops);
 	debugfs_create_file("chip_id", 0444, priv->dbg_dir, priv,
 			    &cxd2880_dbg_chip_id_fops);
 	debugfs_create_file("regs", 0600, priv->dbg_dir, priv,
