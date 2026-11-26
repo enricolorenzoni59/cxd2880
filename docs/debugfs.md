@@ -134,3 +134,12 @@ The multiplex description follows, read once per lock:
 | `pre_bit_err`, `pre_bit_cnt` | Bit errors and bits counted before Viterbi |
 | `post_bit_err`, `post_bit_cnt` | Bit errors and bits counted after Viterbi |
 | `block_err`, `block_cnt` | Block errors and blocks counted |
+
+`carrier_offset_hz`, `sampling_offset`, `snr_mdb`, `packet_errors` and the
+error counter pairs come from one shared renderer, so DVB-T and DVB-T2
+cannot drift apart.
+
+On DVB-T2 the snapshot reports the same shape through the T2 monitor calls:
+`sync_state`, `ts_lock`, `unlock_detected`, `carrier_offset_hz`,
+`sampling_offset`, `snr_mdb`, `ssi_pct`, `packet_errors` and the three error
+counter pairs.
