@@ -115,6 +115,18 @@ jobs:
           [[ "$GITHUB_REF_NAME" =~ ^v1\.4\.1-rebuild\.[0-9]+$ ]]
           git merge-base --is-ancestor HEAD refs/remotes/origin/main
 
+      # The kernel running this container has no headers installed here, so the
+      # postinst must take its missing-headers path: exit 0 with instructions,
+      # instead of failing the dpkg transaction.
+      - name: Run the postinst without kernel headers
+        run: |
+          set -euo pipefail
+          log="$(sh packaging/debian/postinst configure 2>&1)"
+          printf '%s\n' "$log"
+          printf '%s\n' "$log" | grep -q 'kernel headers for .* are missing'
+          printf '%s\n' "$log" | grep -q 'dpkg-reconfigure cxd2880-kmod-dkms'
+          printf '%s\n' "$log" | grep -q 'linux-headers-'
+
       - name: Build both external modules
         id: modules
         run: |
