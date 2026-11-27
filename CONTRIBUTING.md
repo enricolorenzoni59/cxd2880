@@ -4,6 +4,15 @@ Thanks for taking the time. This is a fork of Sony's CXD2880 driver that builds
 out of tree, so a change has to keep working on a stock Raspberry Pi OS kernel
 as well as on the CI runners.
 
+## Where things go
+
+A reproducible problem — the driver, the package, a debugfs format — is an
+issue. "Does it work on my board?" and setup questions go to
+[Discussions](https://github.com/enricolorenzoni59/cxd2880/discussions), so the
+issue tracker stays actionable. A hardware report is still useful: board,
+kernel, module stamp, `dvb-fe-tool -m` and the debugfs output, the same data the
+bug template asks for.
+
 ## Before you start
 
 - Behaviour changes and new debugfs interfaces start as an issue: the format of
