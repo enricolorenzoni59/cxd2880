@@ -1,0 +1,81 @@
+# Qualification checklist
+
+The gate before the first `v1.4.1-rebuild.N` tag, and reusable for any release
+that changes the driver. CI covers the build, the package, the DKMS install over
+a kernel's bundled modules, the host suite and KUnit; it cannot tune a tuner, so
+this is the part only a board can answer.
+
+A release is not published while a required box is open. Run the checks on the
+candidate commit, attach the evidence to the release issue, then fill the row in
+[status](status.md).
+
+Reference point for a healthy board: the last `azc` run was a Raspberry Pi 4B,
+`6.18.50+rpt-rpi-v8`, package `1.4.1+azc.34.g49546c4`, lock at 529.833 MHz,
+2026-11-24.
+
+## Build and install
+
+- [ ] Both modules build on the kernels the release claims to support (6.6 LTS,
+  6.12 and 6.18 is the target of #35).
+- [ ] DKMS install on a clean Raspberry Pi OS, with no in-tree `cxd2880`
+  loaded.
+- [ ] DKMS install over a kernel whose bundled `cxd2880` is a module — the same
+  path the `dkms-bundled` job takes in a container.
+- [ ] Upgrade from the previous release and roll back: no stale module left in
+  `/lib/modules/*/updates`.
+- [ ] `dpkg -r` removes the modules and the DKMS tree; a reboot comes back
+  without a trace.
+
+## Hardware
+
+- [ ] Raspberry Pi 4B + TV HAT, stock `dtoverlay=rpi-tv`, SPI0.
+- [ ] Two HATs on SPI0 and SPI1, adapters numbered independently.
+- [ ] Raspberry Pi 5 (`2712`) if available, build-only otherwise.
+- [ ] 32-bit Raspberry Pi OS (`v7l`) if available, build-only otherwise.
+
+## Functional
+
+- [ ] Probe: `/dev/dvb/adapterN` appears, the chip ID matches, `dmesg` has no
+  warning.
+- [ ] DVB-T lock on a real multiplex.
+- [ ] DVB-T2 lock on a real multiplex, including a multi-PLP one if receivable.
+- [ ] `dvb-fe-tool -m` reports plausible CNR and BER, and `status` /
+  `status_fast` agree with it.
+- [ ] Ten-minute capture: expected bitrate, zero continuity errors, no PCR
+  discontinuity.
+- [ ] Every debugfs file readable as root; a `regs` read does not disturb
+  streaming; no WARN or oops.
+
+## Soak and lifecycle
+
+- [ ] 24–48 h of continuous streaming on one multiplex: no oops or WARN, flat
+  TS error counters, stable module memory.
+- [ ] Unload and reload the modules while streaming; open and close the
+  frontend twice.
+- [ ] Kernel upgrade with DKMS autoinstall, reboot, retune without manual
+  steps.
+
+## Evidence
+
+Attach to the release issue:
+
+```console
+$ dkms status -m cxd2880-kmod
+$ modinfo -F cxd2880_kmod_git cxd2880
+$ uname -r
+$ dvb-fe-tool -m -d 0
+$ cat /sys/kernel/debug/cxd2880/spi0.0/status
+$ cat /sys/kernel/debug/cxd2880_spi/spi0.0/ts
+$ dmesg | grep -iE 'cxd2880|dvb|spi'
+```
+
+plus the soak summary (duration, multiplex, continuity errors, memory) and the
+row for the README and [status](status.md).
+
+## Pass criteria
+
+- probe, DVB-T and DVB-T2 lock;
+- zero continuity errors in the ten-minute capture;
+- 24 h soak with no kernel warning;
+- a clean upgrade and rollback;
+- two HATs working independently, since that is the feature the fork adds.

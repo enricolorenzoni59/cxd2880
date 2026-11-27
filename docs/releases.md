@@ -109,6 +109,9 @@ gh release edit v1.4.1-azc.6 --notes \
 ## Before tagging
 
 - `main` is green, including `dkms-bundled`.
+- The [qualification checklist](qualification.md) is complete for the
+  candidate commit, with the evidence attached to the release issue and the
+  row added to [status](status.md).
 - The Debian version sorts above the previous release.
 - The tag is created on `main` and matches the `rebuild` pattern.
 - The notes preview lists the expected pull requests.
