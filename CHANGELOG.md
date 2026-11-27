@@ -40,5 +40,12 @@ All notable changes to this project are documented here. The format follows
   validation, the read and the dump, and the buffer is fixed.
 - `iqcap` publishes a new result at the start of the file and stores a sample
   only after a successful SPI read.
+- The carrier offset keeps its sign for negative raw values: the bandwidth is an
+  enum, so the scaling promoted the offset to unsigned and wrapped, reporting
+  about -17.7 MHz instead of +35 kHz.
+- The transport-stream reader retries an SPI error instead of returning from its
+  thread, which could leave an already reaped task behind a later
+  `kthread_stop()` and stopped the stream for good; each SPI command now holds
+  the lock shared with the frontend.
 
 [keepachangelog]: https://keepachangelog.com/en/1.1.0/
