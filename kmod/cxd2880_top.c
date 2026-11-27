@@ -14,6 +14,7 @@
 #include <linux/property.h>
 #include <linux/seq_file.h>
 #include <linux/spi/spi.h>
+#include <linux/vmalloc.h>
 
 #include <media/dvb_frontend.h>
 #include <linux/int_log.h>
@@ -21,6 +22,7 @@
 #include "cxd2880.h"
 #include "cxd2880_attach.h"
 #include "cxd2880_dbg_chip_id.h"
+#include "cxd2880_dbg_iqcap.h"
 #include "cxd2880_dbg_lna.h"
 #include "cxd2880_dbg_regs.h"
 #include "cxd2880_dbg_status.h"
@@ -53,6 +55,9 @@ struct cxd2880_priv {
 	struct dentry *dbg_dir;
 	s64 dbg_last_ms;	/* status reads are rate limited */
 	struct cxd2880_dbg_lna_state lna;
+	struct cxd2880_dbg_iqcap_rec *iqcap_buf;
+	size_t iqcap_len;
+	struct mutex iqcap_lock;	/* serialises a capture and its read */
 };
 
 static void cxd2880_debugfs_create(struct cxd2880_priv *priv);
@@ -2366,6 +2371,99 @@ static ssize_t cxd2880_dbg_lna_write(struct file *file,
 	return ret ? ret : count;
 }
 
+/*
+ * iqcap: capture of the undocumented I/Q sample monitor in DMD bank 0x1b,
+ * registers 0x45-0x48: two 12-bit two's complement values, I then Q, fresh
+ * on every read. Write the sample count, then read that many records of
+ * eight bytes: u32 nanoseconds since the first sample, s16 I, s16 Q. The
+ * SPI mutex is released every 256 samples so TS reads keep flowing.
+ */
+static ssize_t cxd2880_dbg_iqcap_write(struct file *file,
+				       const char __user *ubuf,
+				       size_t count, loff_t *ppos)
+{
+	struct cxd2880_priv *priv = file->private_data;
+	unsigned int n, k = 0, j;
+	u64 dt_ns;
+	ktime_t t0;
+	u8 d[4];
+	char kbuf[32];
+	int ret = 0;
+
+	if (count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, ubuf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+
+	if (cxd2880_dbg_iqcap_parse(kbuf, &n))
+		return -EINVAL;
+
+	if (mutex_lock_interruptible(&priv->iqcap_lock))
+		return -EINTR;
+	if (!priv->iqcap_buf) {
+		size_t size = array_size(CXD2880_DBG_IQCAP_MAX,
+					 sizeof(*priv->iqcap_buf));
+
+		priv->iqcap_buf = vmalloc(size);
+	}
+	if (!priv->iqcap_buf) {
+		mutex_unlock(&priv->iqcap_lock);
+		return -ENOMEM;
+	}
+	priv->iqcap_len = 0;
+	t0 = ktime_get();
+	while (k < n && !ret) {
+		if (mutex_lock_interruptible(priv->spi_mutex)) {
+			ret = -EINTR;
+			break;
+		}
+		ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_DMD,
+					    0x00, 0x1b);
+		for (j = 0; !ret && j < 256 && k < n; j++, k++) {
+			ret = priv->regio.read_regs(&priv->regio,
+						    CXD2880_IO_TGT_DMD, 0x45,
+						    d, sizeof(d));
+			dt_ns = ktime_to_ns(ktime_sub(ktime_get(), t0));
+			priv->iqcap_buf[k].t_ns = cpu_to_le32(dt_ns);
+			priv->iqcap_buf[k].i =
+				cpu_to_le16(cxd2880_dbg_iqcap_s12(d[0], d[1]));
+			priv->iqcap_buf[k].q =
+				cpu_to_le16(cxd2880_dbg_iqcap_s12(d[2], d[3]));
+		}
+		mutex_unlock(priv->spi_mutex);
+		cond_resched();
+	}
+	priv->iqcap_len = k * sizeof(*priv->iqcap_buf);
+	mutex_unlock(&priv->iqcap_lock);
+
+	return ret ? ret : count;
+}
+
+static ssize_t cxd2880_dbg_iqcap_read(struct file *file, char __user *ubuf,
+				      size_t count, loff_t *ppos)
+{
+	struct cxd2880_priv *priv = file->private_data;
+	ssize_t r;
+
+	if (mutex_lock_interruptible(&priv->iqcap_lock))
+		return -EINTR;
+	r = priv->iqcap_buf ?
+	    simple_read_from_buffer(ubuf, count, ppos, priv->iqcap_buf,
+				    priv->iqcap_len) : 0;
+	mutex_unlock(&priv->iqcap_lock);
+
+	return r;
+}
+
+static const struct file_operations cxd2880_dbg_iqcap_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = cxd2880_dbg_iqcap_read,
+	.write = cxd2880_dbg_iqcap_write,
+	.llseek = default_llseek,
+};
+
 static const struct file_operations cxd2880_dbg_lna_fops = {
 	.owner = THIS_MODULE,
 	.open = cxd2880_dbg_lna_open,
@@ -2389,12 +2487,16 @@ static void cxd2880_debugfs_create(struct cxd2880_priv *priv)
 			    &cxd2880_dbg_regs_fops);
 	debugfs_create_file("lna_thrs", 0600, priv->dbg_dir, priv,
 			    &cxd2880_dbg_lna_fops);
+	debugfs_create_file("iqcap", 0600, priv->dbg_dir, priv,
+			    &cxd2880_dbg_iqcap_fops);
 }
 
 static void cxd2880_debugfs_remove(struct cxd2880_priv *priv)
 {
 	debugfs_remove_recursive(priv->dbg_dir);
 	priv->dbg_dir = NULL;
+	vfree(priv->iqcap_buf);
+	priv->iqcap_buf = NULL;
 }
 
 static int __init cxd2880_module_init(void)
@@ -2437,6 +2539,7 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 	priv->spi = cfg->spi;
 	priv->spi_mutex = cfg->spi_mutex;
 	priv->spi_device.spi = cfg->spi;
+	mutex_init(&priv->iqcap_lock);
 
 	memcpy(&fe->ops, &cxd2880_dvbt_t2_ops,
 	       sizeof(struct dvb_frontend_ops));
