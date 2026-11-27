@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Hardware reports and setup questions
+    url: https://github.com/enricolorenzoni59/cxd2880/discussions
+    about: Does it work on my board or kernel? Configuration questions belong in Discussions, not in the issue tracker.
   - name: Install, build and test
     url: https://github.com/enricolorenzoni59/cxd2880/blob/main/docs/install.md
     about: Build the modules, install the DKMS package, stage a build.

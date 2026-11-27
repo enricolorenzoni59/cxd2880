@@ -95,6 +95,14 @@ If APT has no headers for the running kernel, boot a kernel with matching
 headers before building. Detailed instructions for headers, manual builds,
 DKMS packaging and tests are in [docs/install.md](docs/install.md).
 
+## Where to ask
+
+- A reproducible problem in the driver, the package or the debugfs files: open
+  an issue, the template asks for the kernel, the module build and the board.
+- "Does it work on my board / kernel?", setup photos and configuration
+  questions: [Discussions](https://github.com/enricolorenzoni59/cxd2880/discussions).
+  The issue tracker stays for things that can be reproduced and fixed.
+
 ## Documentation
 
 - [Install, build and test](docs/install.md)
