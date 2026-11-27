@@ -9,9 +9,10 @@ A release is not published while a required box is open. Run the checks on the
 candidate commit, attach the evidence to the release issue, then fill the row in
 [status](status.md).
 
-Reference point for a healthy board: the last `azc` run was a Raspberry Pi 4B,
-`6.18.50+rpt-rpi-v8`, package `1.4.1+azc.34.g49546c4`, lock at 529.833 MHz,
-2026-11-24.
+Reference point for a healthy board, from the 2026-11-27 run: Raspberry Pi 4B
+Rev 1.5, Debian 13, `6.18.50+rpt-rpi-v8`, package `1.4.1+rebuild.80.g447f505`,
+DVB-T and DVB-T2 locked, ten-minute capture at 34.8 Mbit/s with no continuity
+error.
 
 ## Build and install
 
