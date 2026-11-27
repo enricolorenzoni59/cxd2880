@@ -1,0 +1,40 @@
+name: Feature request
+description: A behaviour, a file or a measurement the driver should expose
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Behaviour changes and new debugfs files start as an issue: a file
+        format is a user-space interface once it ships, and the command
+        formats are documented in `docs/debugfs.md`.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation, the hardware and the tool that needs the data.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should the driver do?
+      description: If you have a register, a command format or an upstream patch in mind, say it here.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried instead
+      description: Other tuners, a local patch, an external tool.
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: This needs a new debugfs file or a change to an existing format.
+        - label: I can test it on a TV HAT and report the before/after output.
