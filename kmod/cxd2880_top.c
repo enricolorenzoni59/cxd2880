@@ -59,8 +59,7 @@ struct cxd2880_priv {
 	struct cxd2880_dbg_iqcap_rec *iqcap_buf;
 	size_t iqcap_len;
 	struct mutex iqcap_lock;	/* serialises a capture and its read */
-	u8 cpucmd_res[CXD2880_DBG_CPUCMD_RESULT_SIZE];
-	int cpucmd_ret;
+	struct cxd2880_dbg_cpucmd_state cpucmd;
 	struct mutex cpucmd_lock;	/* serialises a command and its read */
 };
 
@@ -2472,6 +2471,7 @@ static ssize_t cxd2880_dbg_cpucmd_write(struct file *file,
 {
 	struct cxd2880_priv *priv = file->private_data;
 	struct cxd2880_dbg_cpucmd_cmd cmd;
+	u8 res[CXD2880_DBG_CPUCMD_RESULT_SIZE];
 	u8 bytes[2];
 	char kbuf[48];
 	int ret;
@@ -2498,15 +2498,14 @@ static ssize_t cxd2880_dbg_cpucmd_write(struct file *file,
 		ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_SYS,
 					    0x00, 0x1a);
 	}
+	if (!ret)
+		ret = priv->regio.read_regs(&priv->regio, CXD2880_IO_TGT_SYS,
+					    0x10, res, sizeof(res));
 	if (mutex_lock_interruptible(&priv->cpucmd_lock)) {
 		mutex_unlock(priv->spi_mutex);
 		return -EINTR;
 	}
-	if (!ret)
-		ret = priv->regio.read_regs(&priv->regio, CXD2880_IO_TGT_SYS,
-					    0x10, priv->cpucmd_res,
-					    sizeof(priv->cpucmd_res));
-	priv->cpucmd_ret = ret;
+	cxd2880_dbg_cpucmd_publish(&priv->cpucmd, ret, res, ppos);
 	mutex_unlock(&priv->cpucmd_lock);
 	mutex_unlock(priv->spi_mutex);
 
@@ -2517,14 +2516,14 @@ static ssize_t cxd2880_dbg_cpucmd_read(struct file *file, char __user *ubuf,
 				       size_t count, loff_t *ppos)
 {
 	struct cxd2880_priv *priv = file->private_data;
-	u8 res[sizeof(priv->cpucmd_res)];
+	u8 res[sizeof(priv->cpucmd.res)];
 	char out[3 * sizeof(res) + 16];
 	int n, ret;
 
 	if (mutex_lock_interruptible(&priv->cpucmd_lock))
 		return -EINTR;
-	memcpy(res, priv->cpucmd_res, sizeof(res));
-	ret = priv->cpucmd_ret;
+	memcpy(res, priv->cpucmd.res, sizeof(res));
+	ret = priv->cpucmd.ret;
 	mutex_unlock(&priv->cpucmd_lock);
 
 	n = cxd2880_dbg_cpucmd_format(out, sizeof(out), ret, res);
