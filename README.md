@@ -55,6 +55,8 @@ to `main`; the rebuild series lists only what `main` contains.
 
 ## Tested on
 
+The dated, authoritative list lives in [docs/status.md](docs/status.md).
+
 | Hardware | OS / kernel | Package | Result | Date |
 |---|---|---|---|---|
 | Raspberry Pi 4B + TV HAT | Raspberry Pi OS, `6.18.50+rpt-rpi-v8` | `1.4.1+azc.34.g49546c4` (withdrawn) | DKMS installed, frontend locked at 529.833 MHz | 2026-11-24 |
@@ -96,6 +98,7 @@ DKMS packaging and tests are in [docs/install.md](docs/install.md).
 ## Documentation
 
 - [Install, build and test](docs/install.md)
+- [Status: what works, what is experimental](docs/status.md)
 - [Contributing: build, tests, commit style](CONTRIBUTING.md)
 - [Changes between releases](CHANGELOG.md)
 - [Security policy and private reporting](SECURITY.md)
