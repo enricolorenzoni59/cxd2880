@@ -56,6 +56,7 @@ The CI builds against three kernel flavours every week (`.github/workflows/kerne
 | Linux 6.6 LTS | kernel.org tarball, `defconfig` + `modules_prepare`, then both modules |
 | Linux 6.12 | same, current stable |
 | Raspberry Pi 5 | `linux-headers-rpi-2712` from the Raspberry Pi archive |
+| Newest non-LTS (6.18) | same flow as the LTS entries; `continue-on-error`, so a break is visible without failing the run |
 
 Each entry checks the vermagic and the `cxd2880_kmod_git` stamp. Run one
 locally with the same script the workflow uses:

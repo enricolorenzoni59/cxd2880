@@ -23,6 +23,10 @@ jobs:
     defaults:
       run:
         shell: bash
+    # The newest non-LTS is allowed to fail: it is where an API change shows up
+    # first, and a red run would block an unrelated pull request request. The
+    # LTS entries and the Pi headers stay required.
+    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
@@ -30,9 +34,15 @@ jobs:
           - version: 6.6.163
             url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.163.tar.xz
             sha256: 08ca57ee614714958ffc6aa6451e34fb96fc398001e7e16ff7fc6dbfccb94688
+            experimental: false
           - version: 6.12.119
             url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.119.tar.xz
             sha256: 143b287965acb9e270095b95894e59e2eba306d7e1f6b260d4ba74fca70c0333
+            experimental: false
+          - version: 6.18.65
+            url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.65.tar.xz
+            sha256: c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d
+            experimental: true
     steps:
       - name: Install the kernel build tools
         run: |
