@@ -44,7 +44,8 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Diagnostics | `status` reports the DVB-T2 fields | [PR #58][pr-58] | `main` |
 | Diagnostics | `status_fast` omits the blocks that need a lock or many registers | [PR #59][pr-59] | `main` |
 | Diagnostics | `iqcap` captures I/Q samples from the undocumented monitor | [PR #60][pr-60] | `main` |
-| Diagnostics | `cpucmd`, TS counters and raw capture under debugfs | — | `azc`; port pending |
+| Diagnostics | `cpucmd` drives the internal CPU mailbox and returns its 32-byte result | [PR #61][pr-61] | `main` |
+| Diagnostics | TS counters and raw capture under debugfs | — | `azc`; port pending |
 | Stats | DVBv5 error counters refreshed for clients that only poll `FE_GET_PROPERTY` | — | `azc`; port pending |
 | Fixes | Carrier offset for negative raw values, BER period guard, TS reader resilience | — | `azc`; port pending |
 | Overlays | Device-tree overlays for a TV HAT on SPI0 or SPI1 | — | `azc`; port pending |
@@ -126,3 +127,4 @@ driver; the fork's changes are released under the same license. See
 [pr-58]: https://github.com/enricolorenzoni59/cxd2880/pull/58
 [pr-59]: https://github.com/enricolorenzoni59/cxd2880/pull/59
 [pr-60]: https://github.com/enricolorenzoni59/cxd2880/pull/60
+[pr-61]: https://github.com/enricolorenzoni59/cxd2880/pull/61
