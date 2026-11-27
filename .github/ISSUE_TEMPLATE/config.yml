@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Install, build and test
+    url: https://github.com/enricolorenzoni59/cxd2880/blob/main/docs/install.md
+    about: Build the modules, install the DKMS package, stage a build.
+  - name: Debugfs interface
+    url: https://github.com/enricolorenzoni59/cxd2880/blob/main/docs/debugfs.md
+    about: What every debugfs file returns and how to write to it.
+  - name: Contributing
+    url: https://github.com/enricolorenzoni59/cxd2880/blob/main/CONTRIBUTING.md
+    about: Tests, static checks, commit style and hardware validation.

@@ -1,0 +1,109 @@
+name: Bug report
+description: Something in the driver, the package or the debugfs files does not work
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. A driver bug is almost always about the kernel
+        and the board, so please fill the fields below: they are the difference
+        between a reply and a guess.
+
+        If this is a **security** problem, do not file it here: use
+        [private reporting](../security/policy) instead.
+
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board
+      options:
+        - Raspberry Pi 4
+        - Raspberry Pi 5
+        - Raspberry Pi 3 model B+
+        - Compute Module 4
+        - other (say which in the description)
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: "`cat /etc/os-release` — distribution and version"
+      placeholder: "Raspberry Pi OS 13 (trixie)"
+    validations:
+      required: true
+
+  - type: input
+    id: kernel
+    attributes:
+      label: Kernel
+      description: "`uname -r`"
+      placeholder: "6.12.47+rpt-rpi-v8"
+    validations:
+      required: true
+
+  - type: textarea
+    id: install
+    attributes:
+      label: How the driver was installed
+      description: |
+        Paste the output of these, so the module and its build are known:
+        ```sh
+        dpkg -l cxd2880-kmod-dkms
+        dkms status
+        modinfo -F cxd2880_kmod_git cxd2880
+        lsmod | grep cxd2880
+        ```
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: setup
+    attributes:
+      label: Device tree and module state
+      description: |
+        The overlay lines in `config.txt`, and whether the in-tree driver is
+        still loaded or blacklisted:
+        ```sh
+        grep -n cxd2880 /boot/firmware/config.txt
+        grep -l cxd2880 /etc/modprobe.d/*.conf 2>/dev/null
+        ```
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: symptom
+    attributes:
+      label: What happens, and what you expected
+      description: The commands you ran (tuning, streaming, a debugfs read), and the result.
+    validations:
+      required: true
+
+  - type: textarea
+    id: frontend
+    attributes:
+      label: Frontend output
+      description: "`dvb-fe-tool -m` on the multiplex that fails, if you can run it"
+      render: shell
+
+  - type: textarea
+    id: dmesg
+    attributes:
+      label: Kernel log
+      description: "`dmesg | grep -iE 'cxd2880|dvb|spi'` around attach and tune"
+      render: shell
+
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: Before filing
+      options:
+        - label: I read the install guide and the debugfs page.
+          required: true
+        - label: I am running `main` or the latest release, not a local patch.
+          required: true
+        - label: I searched the existing issues for the same symptom.
+          required: true
