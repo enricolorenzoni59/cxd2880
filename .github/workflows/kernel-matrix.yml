@@ -1,0 +1,102 @@
+name: Kernel matrix
+
+# Builds both modules against the kernels this fork claims to support. Weekly,
+# not per pull request: preparing a kernel tree dominates the runtime, and a
+# driver does not break on a Tuesday afternoon. The release checklist
+# (docs/qualification.md) requires this workflow green for the candidate
+# commit, so a kernel change cannot reach a tag unnoticed.
+
+on:
+  schedule:
+    - cron: '41 5 * * 3'   # Wednesdays, 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel-org:
+    name: Linux ${{ matrix.version }}
+    runs-on: [self-hosted, arm64]
+    container: debian:trixie
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 6.6.163
+            url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.163.tar.xz
+            sha256: 08ca57ee614714958ffc6aa6451e34fb96fc398001e7e16ff7fc6dbfccb94688
+          - version: 6.12.119
+            url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.119.tar.xz
+            sha256: 143b287965acb9e270095b95894e59e2eba306d7e1f6b260d4ba74fca70c0333
+    steps:
+      - name: Install the kernel build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential bc \
+            bison ca-certificates curl flex kmod libelf-dev libssl-dev
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare the tree and build both modules
+        run: tests/kernel-matrix.sh "${{ matrix.version }}" "${{ matrix.url }}" "${{ matrix.sha256 }}"
+
+      - name: Hand the workspace back to the runner user
+        if: always()
+        run: |
+          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
+          chown -R "$owner" "$GITHUB_WORKSPACE"
+
+  rpi:
+    name: Raspberry Pi 5 headers (2712)
+    runs-on: [self-hosted, arm64]
+    container: debian:bookworm
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install the Raspberry Pi headers
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential \
+            ca-certificates curl gnupg kmod
+          curl -fsSL https://archive.raspberrypi.org/debian/raspberrypi.gpg.key |
+            gpg --dearmor -o /usr/share/keyrings/raspberrypi.gpg
+          echo "deb [signed-by=/usr/share/keyrings/raspberrypi.gpg] http://archive.raspberrypi.org/debian bookworm main" \
+            > /etc/apt/sources.list.d/raspi.list
+          apt-get update
+          apt-get install -y --no-install-recommends linux-headers-rpi-2712
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build both modules against the Pi 5 headers
+        run: |
+          set -euo pipefail
+          headers=(/usr/src/linux-headers-*-rpi-2712)
+          test -d "${headers[0]}"
+          make -j"$(nproc)" KDIR="${headers[0]}" CXD2880_KMOD_GIT=matrix
+          release="$(cat "${headers[0]}/include/config/kernel.release")"
+          for module in kmod/cxd2880.ko spi/cxd2880-spi.ko; do
+            case "$(modinfo -F vermagic "$module")" in
+            "$release "*) ;;
+            *) echo "$module: vermagic does not match $release" >&2; exit 1 ;;
+            esac
+            test "$(modinfo -F cxd2880_kmod_git "$module")" = matrix
+          done
+          echo "linux $release (rpi-2712): both modules build and carry the stamp"
+
+      - name: Hand the workspace back to the runner user
+        if: always()
+        run: |
+          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
+          chown -R "$owner" "$GITHUB_WORKSPACE"

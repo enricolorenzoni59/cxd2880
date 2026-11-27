@@ -69,6 +69,13 @@ external build works with the bundled CXD2880 configured as a module or
 disabled. The driver needs Linux 6.6 or newer: it uses `linux/int_log.h`, which
 older kernels do not ship.
 
+The supported range is tested by the weekly `kernel-matrix` workflow: a 6.6 LTS
+tree and a current 6.12 from kernel.org, plus the Raspberry Pi 5 headers
+(`rpi-2712`) from the Raspberry Pi archive. A new kernel is added to the matrix
+when a release is cut against it; until then, a newer kernel builds or it does
+not, but nothing claims otherwise. 32-bit Raspberry Pi OS is not covered: the
+bookworm archive no longer ships `rpi-v7l` headers.
+
 ```sh
 sudo apt install build-essential git "linux-headers-$(uname -r)"
 git clone https://github.com/enricolorenzoni59/cxd2880.git
