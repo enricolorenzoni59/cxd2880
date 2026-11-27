@@ -93,6 +93,44 @@ previous=old
 STUB_HAS_MODULES=no
 expect "upgrade source gone" no
 
+# DKMS refuses to install a version it considers older than the one already in
+# the kernel. That is what a rollback to the previous package looks like, and
+# the postinst retries those conflicts with --force; anything else must fail
+# loudly instead of being force-installed.
+eval "$(sed -n '/^version_conflict()/,/^}/p' "$repo/packaging/debian/postinst")"
+
+conflict()
+{
+	want=$1
+	description=$2
+	shift 2
+	printf '%s\n' "$@" > "$tmp/log"
+	if version_conflict "$tmp/log"; then got=yes; else got=no; fi
+	[ "$got" = "$want" ] ||
+		fail "$description: version_conflict returned $got, want $want"
+}
+
+conflict yes "DKMS 3.2 unversioned module" \
+	'Error! Module /lib/modules/6.18.50/updates/dkms/cxd2880.ko.xz already installed (unversioned module), override by specifying --force'
+
+conflict yes "DKMS 3.0 equal version" \
+	'Module version 1.4.1+azc.35 for cxd2880-spi.ko.xz' \
+	'exactly matches what is already found in kernel 6.18.50+rpt-rpi-v8 (1.4.1+azc.35).' \
+	'You may override by specifying --force.'
+
+conflict yes "rollback to an older version" \
+	'Error! Module version 1.4.1+rebuild.0 for cxd2880.ko.xz' \
+	'is not newer than what is already found in kernel 6.18.50+rpt-rpi-v8 (1.4.1+rebuild.80.g447f505).' \
+	'You may override by specifying --force.'
+
+conflict no "missing kernel headers" \
+	'Error! echo' \
+	'Your kernel headers for kernel 6.18.50+rpt-rpi-v8 cannot be found.'
+
+conflict no "another module's conflict" \
+	'Error! Module version 2.0 for dvb-usb.ko.xz' \
+	'is not newer than what is already found in kernel 6.18.50 (3.0).'
+
 if [ "$failures" -ne 0 ]; then
 	echo "$failures failure(s)" >&2
 	exit 1
