@@ -119,6 +119,12 @@ If your system enforces signatures:
 - `dkms autoinstall` runs the same signing step on a kernel upgrade, which is
   why the DKMS configuration, not the package, is the place for it.
 
+## Second HAT on SPI1
+
+Raspberry Pi OS ships `rpi-tv` for one HAT on SPI0. For a second HAT, build and
+install the overlay in [overlays](../overlays/README.md) and add the two
+configuration lines it documents; each HAT gets its own adapter.
+
 ## Build a DKMS package
 
 On Debian or Raspberry Pi OS, run `packaging/build-deb.sh` from the checkout.
