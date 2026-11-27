@@ -97,6 +97,8 @@ DKMS packaging and tests are in [docs/install.md](docs/install.md).
 
 - [Install, build and test](docs/install.md)
 - [Contributing: build, tests, commit style](CONTRIBUTING.md)
+- [Changes between releases](CHANGELOG.md)
+- [Security policy and private reporting](SECURITY.md)
 - [Debugfs interface](docs/debugfs.md)
 - [Release provenance and verification](docs/releases.md)
 - [Previous fork history and feature inventory](https://github.com/enricolorenzoni59/cxd2880/blob/enrico/README.md)

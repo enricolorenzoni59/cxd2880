@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog][keepachangelog], and releases are tagged
+`v1.4.1-rebuild.N` on top of Sony's 1.4.1 driver.
+
+## [Unreleased]
+
+### Added
+
+- Out-of-tree build of both modules for kernels from 6.6, with a `modinfo`
+  build stamp and a vermagic check before install.
+- Source-only DKMS package (`cxd2880-kmod-dkms`) that replaces the kernel's
+  bundled modules, including the equal-version conflict on DKMS 3.0.
+- Per-attach driver state, so several TV HATs can be driven by the same
+  modules, and the SPI clock read from the device tree.
+- Debugfs interface: `chip_id`, `status`, `status_fast`, `regs` (reads and
+  writes), `lna_thrs`, `iqcap`, `cpucmd`, and `cxd2880_spi/<device>/{ts,tsraw}`
+  for the transport stream. See `docs/debugfs.md`.
+- Host test suite for the register, SPI, integration and monitor layers under
+  ASan, UBSan and TSan, with a per-file line coverage gate and dedicated tests
+  for every inline helper.
+- KUnit monitor tests under KASAN and KCSAN, plus the documented kernel config
+  fragments and the `regs` stress script.
+- CI building with `W=1` and `sparse`, packaging and installing over the
+  kernel's bundled modules, `lintian`, `shellcheck`, and the coverage table
+  posted on pull requests.
+
+### Changed
+
+- The DVB-T/T2 monitoring decoders no longer shift signed 24-bit values or
+  divide by a zero nominal rate.
+
+### Fixed
+
+- The BER period arithmetic validates the decoded TPS/L1 values against its
+  tables and falls back to a conservative polling interval when they do not
+  fit or when a rate is zero.
+- `regs` reads belong to the open file: the length cannot change between the
+  validation, the read and the dump, and the buffer is fixed.
+- `iqcap` publishes a new result at the start of the file and stores a sample
+  only after a successful SPI read.
+
+[keepachangelog]: https://keepachangelog.com/en/1.1.0/
