@@ -1,8 +1,24 @@
 # Upstream status
 
 The driver here is Sony's 1.4.1 code, imported from Linux
-[`e5cdd34b5f74`][linux]. This page tracks what this fork changed, what was
-sent to `linux-media`, and what is meant to stay local.
+[`e5cdd34b5f74`][linux] (2026-02-25). This page tracks what this fork changed,
+what was sent to `linux-media`, and what is meant to stay local.
+
+## How we notice an upstream change
+
+`.github/workflows/upstream.yml` runs every Monday, asks GitHub for commits
+under `drivers/media/dvb-frontends/cxd2880` from the last eight days, and opens
+an issue labelled `upstream-watch` when it finds one. It rebases nothing: it is
+a reminder, and it stays quiet while an issue is open.
+
+The mailing list is the earlier signal — a patch usually shows up on
+`linux-media` weeks before it reaches `torvalds/linux` — so
+[lore.kernel.org/linux-media/?q=cxd2880][lore] is worth a look when a rebase is
+planned.
+
+As of 2026-11-27 the path has not moved since the import: the last upstream
+commits are the February 2026 `kmalloc_obj` treewide conversions, which
+`e5cdd34b5f74` already contains.
 
 The thread is the source of truth for a submission: where a row says
 "submitted", read the link before assuming anything about its state.
@@ -50,3 +66,4 @@ The thread is the source of truth for a submission: where a row says
 [patch-attach]: https://lore.kernel.org/linux-media/20261118220732.29246-2-enricolorenzoni59@gmail.com/
 [patch-ts]: https://lkml.iu.edu/hypermail/linux/kernel/2611.2/11078.html
 [patch-log]: https://lkml.iu.edu/hypermail/linux/kernel/2611.2/11079.html
+[lore]: https://lore.kernel.org/linux-media/?q=cxd2880
