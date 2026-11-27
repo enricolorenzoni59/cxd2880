@@ -11,6 +11,7 @@
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/ktime.h>
+#include <linux/math64.h>
 #include <linux/property.h>
 #include <linux/seq_file.h>
 #include <linux/spi/spi.h>
@@ -21,6 +22,7 @@
 
 #include "cxd2880.h"
 #include "cxd2880_attach.h"
+#include "cxd2880_ber_period.h"
 #include "cxd2880_dbg_chip_id.h"
 #include "cxd2880_dbg_cpucmd.h"
 #include "cxd2880_dbg_iqcap.h"
@@ -739,6 +741,13 @@ static int cxd2880_set_ber_per_period_t(struct dvb_frontend *fe)
 		info.rate_lp = CXD2880_DVBT_CODERATE_1_2;
 	}
 
+	if (!cxd2880_ber_dvbt_in_range(info.guard, info.constellation,
+				       info.hierarchy, info.rate_hp,
+				       info.rate_lp)) {
+		pr_info("TPS outside the BER tables, polling conservatively\n");
+		goto use_default_periods;
+	}
+
 	if (info.hierarchy == CXD2880_DVBT_HIERARCHY_NON) {
 		pre_ber_rate = 63000000 * bw * (info.constellation * 2 + 2) /
 			       denominator_tbl[info.guard];
@@ -791,6 +800,11 @@ static int cxd2880_set_ber_per_period_t(struct dvb_frontend *fe)
 		}
 	}
 
+	if (!cxd2880_ber_rates_valid(pre_ber_rate, post_ber_rate, ucblock_rate)) {
+		pr_info("BER rates are zero, polling conservatively\n");
+		goto use_default_periods;
+	}
+
 	mes_exp = pre_ber_rate < 8192 ? 8 : intlog2(pre_ber_rate) >> 24;
 	priv->pre_ber_interval =
 		((1U << mes_exp) * 1000 + (pre_ber_rate / 2)) /
@@ -814,6 +828,20 @@ static int cxd2880_set_ber_per_period_t(struct dvb_frontend *fe)
 	cxd2880_tnrdmd_set_cfg(&priv->tnrdmd,
 			       CXD2880_TNRDMD_CFG_DVBT_PER_MES,
 			       mes_exp);
+
+	return 0;
+
+use_default_periods:
+	priv->pre_ber_interval = CXD2880_BER_PERIOD_DEFAULT_MS;
+	priv->post_ber_interval = CXD2880_BER_PERIOD_DEFAULT_MS;
+	priv->ucblock_interval = CXD2880_BER_PERIOD_DEFAULT_MS;
+	cxd2880_tnrdmd_set_cfg(&priv->tnrdmd,
+			       CXD2880_TNRDMD_CFG_DVBT_VBER_PERIOD, 0);
+	cxd2880_tnrdmd_set_cfg(&priv->tnrdmd,
+			       CXD2880_TNRDMD_CFG_DVBT_BERN_PERIOD, 0);
+	cxd2880_tnrdmd_set_cfg(&priv->tnrdmd,
+			       CXD2880_TNRDMD_CFG_DVBT_PER_MES,
+			       CXD2880_BER_PERIOD_DEFAULT_PER_MES);
 
 	return 0;
 }
@@ -869,6 +897,11 @@ static int cxd2880_set_ber_per_period_t2(struct dvb_frontend *fe)
 		goto error_ber_setting;
 	}
 
+	if (!cxd2880_ber_dvbt2_in_range(l1pre.fft_mode, l1pre.gi)) {
+		pr_info("L1 outside the BER tables, polling conservatively\n");
+		goto error_ber_setting;
+	}
+
 	term_a =
 		(mode_tbl[l1pre.fft_mode] * (1024 + gi_tbl[l1pre.gi])) *
 		(l1pre.num_symbols + n_tbl[l1pre.fft_mode]) + 2048;
@@ -882,7 +915,8 @@ static int cxd2880_set_ber_per_period_t2(struct dvb_frontend *fe)
 
 	switch (bw) {
 	case CXD2880_DTV_BW_1_7_MHZ:
-		denominator = ((term_a + term_b) * 71 + (131 / 2)) / 131;
+		denominator = div_u64((u64)(term_a + term_b) * 71 + (131 / 2),
+				      131);
 		break;
 	case CXD2880_DTV_BW_5_MHZ:
 		denominator = ((term_a + term_b) * 7 + 20) / 40;
@@ -899,17 +933,15 @@ static int cxd2880_set_ber_per_period_t2(struct dvb_frontend *fe)
 		break;
 	}
 
-	if (plp.til_type && plp.til_len) {
-		pre_ber_rate =
-			(plp.num_blocks_max * 1000000 + (denominator / 2)) /
-			denominator;
-		pre_ber_rate = (pre_ber_rate + (plp.til_len / 2)) /
-			       plp.til_len;
-	} else {
-		pre_ber_rate =
-			(plp.num_blocks_max * 1000000 + (denominator / 2)) /
-			denominator;
-	}
+	if (!denominator)
+		goto error_ber_setting;
+
+	pre_ber_rate = (plp.num_blocks_max * 1000000 + (denominator / 2)) /
+		       denominator;
+	if (plp.til_type && plp.til_len)
+		pre_ber_rate = (pre_ber_rate + (plp.til_len / 2)) / plp.til_len;
+	if (!pre_ber_rate)
+		goto error_ber_setting;
 
 	post_ber_rate = pre_ber_rate;
 
@@ -937,6 +969,10 @@ static int cxd2880_set_ber_per_period_t2(struct dvb_frontend *fe)
 		goto error_ucblock_setting;
 	}
 
+	if (plp.fec >= ARRAY_SIZE(kbch_tbl) ||
+	    plp.plp_cr >= ARRAY_SIZE(kbch_tbl[0]))
+		goto error_ucblock_setting;
+
 	if (bbheader.plp_mode == CXD2880_DVBT2_PLP_MODE_NM) {
 		if (!bbheader.issy_indicator) {
 			ucblock_rate =
@@ -955,6 +991,9 @@ static int cxd2880_set_ber_per_period_t2(struct dvb_frontend *fe)
 		pr_info("plp mode is not Normal or HEM\n");
 		goto error_ucblock_setting;
 	}
+
+	if (!ucblock_rate)
+		goto error_ucblock_setting;
 
 	mes_exp = intlog2(ucblock_rate) >> 24;
 	priv->ucblock_interval =
