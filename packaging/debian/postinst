@@ -28,6 +28,19 @@ installed_version() {
 		sed -n "s|^${NAME}/\([^,]*\), .*: installed.*|\1|p"
 }
 
+# Restore the previous version only when the new one did not take over and the
+# old one is no longer installed: if it still works, leave it alone.
+restore_needed() {
+	[ -n "${previous}" ] || return 1
+	[ "${previous}" != "${VERSION}" ] || return 1
+	[ -d "${DKMS_DIR}/${previous}/upgrade-source" ] || return 1
+	if has_modules "${previous}" &&
+		[ "$(installed_version)" = "${previous}" ]; then
+		return 1
+	fi
+	return 0
+}
+
 version_conflict() {
 	# DKMS 3.2 reports the path for unversioned modules. DKMS 3.0
 	# describes the duplicate version on two successive lines.
@@ -92,9 +105,7 @@ fi
 if [ "${result}" -ne 0 ] || ! has_modules "${VERSION}" ||
 	[ "$(installed_version)" != "${VERSION}" ]; then
 	echo "cxd2880-kmod-dkms: failed to install both modules for ${KVER}." >&2
-	if [ -n "${previous}" ] && [ "${previous}" != "${VERSION}" ] &&
-		[ -d "${DKMS_DIR}/${previous}/upgrade-source" ] &&
-		{ ! has_modules "${previous}" || [ "$(installed_version)" != "${previous}" ]; }; then
+	if restore_needed; then
 		echo "cxd2880-kmod-dkms: restoring ${previous} for ${KVER}." >&2
 		if ! dkms install -m "${NAME}" -v "${previous}" -k "${KVER}" --force ||
 			! has_modules "${previous}" || [ "$(installed_version)" != "${previous}" ]; then

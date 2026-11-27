@@ -82,6 +82,7 @@ uninstall: check-kver
 
 check:
 	sh tests/test_build.sh
+	sh tests/test_postinst.sh
 
 # Build the source-only .deb twice and compare: needs dpkg-deb.
 check-deb:
