@@ -68,11 +68,44 @@ static void test_record(void)
 	assert(sizeof(struct cxd2880_dbg_iqcap_rec) == 8);
 }
 
+static void test_exhaustive_s12(void)
+{
+	unsigned int hi, lo;
+
+	/*
+	 * Every byte pair: the decoded value is the low 12 bits interpreted
+	 * as two's complement, whatever the upper nibble of the first byte.
+	 */
+	for (hi = 0; hi < 256; hi++) {
+		for (lo = 0; lo < 256; lo++) {
+			int raw = ((hi & 0x0f) << 8) | lo;
+			s16 expected = raw < 0x800 ? raw : raw - 0x1000;
+
+			assert(cxd2880_dbg_iqcap_s12((u8)hi, (u8)lo) ==
+			       expected);
+		}
+	}
+}
+
+static void test_decode(void)
+{
+	struct cxd2880_dbg_iqcap_rec rec;
+	const u8 d[4] = { 0x08, 0x00, 0x07, 0xff };
+
+	memset(&rec, 0, sizeof(rec));
+	cxd2880_dbg_iqcap_decode(&rec, 12345, d);
+	assert(rec.t_ns == 12345);
+	assert((s16)rec.i == -2048);
+	assert((s16)rec.q == 2047);
+}
+
 int main(void)
 {
 	test_parse();
 	test_s12();
 	test_record();
+	test_exhaustive_s12();
+	test_decode();
 	puts("iqcap command tests passed.");
 	return 0;
 }
