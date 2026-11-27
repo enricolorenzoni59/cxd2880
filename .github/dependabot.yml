@@ -1,0 +1,15 @@
+# Action pins are commit SHAs: Dependabot rewrites the SHA and the "# vN"
+# comment together, so an update is a reviewable pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns:
+          - "*"
