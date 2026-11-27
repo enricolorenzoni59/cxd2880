@@ -49,6 +49,7 @@ HEADER_TESTS = (
     (Path("kmod/cxd2880_dbg_iqcap.h"), Path("tests/test_iqcap.c")),
     (Path("kmod/cxd2880_dbg_cpucmd.h"), Path("tests/test_cpucmd.c")),
     (Path("kmod/cxd2880_dbg_tsraw.h"), Path("tests/test_tsraw.c")),
+    (Path("kmod/cxd2880_ber_period.h"), Path("tests/test_ber_period.c")),
 )
 HEADER_COVERAGE = 100
 
