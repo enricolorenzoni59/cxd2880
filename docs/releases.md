@@ -42,6 +42,26 @@ tag validation step before packaging.
 The Debian version includes the commit count and the short commit ID, so the
 asset name identifies the source it was built from.
 
+## Rebuild a release
+
+The `.deb` is reproducible from the tag: the archive metadata and the Debian
+changelog use the commit timestamp, and dpkg-deb records a fixed owner.
+
+```sh
+git checkout v1.4.1-rebuild.1
+export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+packaging/build-deb.sh
+sha256sum dist/*.deb      # must match the SHA256SUMS asset
+```
+
+`packaging/check-reproducible.sh` (also `make check-deb`) does exactly that
+twice and fails if the two archives differ; the package job runs it on every
+build, so a change that breaks reproducibility fails before the tag.
+
+Outside a git checkout there is no commit timestamp: `build-deb.sh` falls back
+to the current time and the version to `1.4.1+rebuild.0`, so a build from an
+unpacked tarball is not bit-identical.
+
 ## Verify a download
 
 ```sh

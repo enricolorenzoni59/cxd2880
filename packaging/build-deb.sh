@@ -28,13 +28,14 @@ dpkg --validate-version "$version"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$default_timestamp}"
 
 package=cxd2880-kmod-dkms
+dist="${DISTDIR:-$root/dist}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 chmod 0755 "$work"
 
 source_dir="$work/usr/src/cxd2880-kmod-$version"
 doc_dir="$work/usr/share/doc/$package"
-mkdir -p "$source_dir/kmod" "$source_dir/spi" "$doc_dir" "$work/DEBIAN" "$root/dist"
+mkdir -p "$source_dir/kmod" "$source_dir/spi" "$doc_dir" "$work/DEBIAN" "$dist"
 
 install -m 0644 Makefile LICENSE README.md "$source_dir/"
 install -m 0644 kmod/Makefile kmod/Kconfig "$source_dir/kmod/"
@@ -80,6 +81,6 @@ fi
 		"$(date -u -R -d "@$SOURCE_DATE_EPOCH")"
 } | gzip -9n > "$doc_dir/$changelog"
 
-deb="$root/dist/${package}_${version}_all.deb"
+deb="$dist/${package}_${version}_all.deb"
 dpkg-deb --root-owner-group -Zxz --build "$work" "$deb" >/dev/null
 printf '%s\n' "$deb"

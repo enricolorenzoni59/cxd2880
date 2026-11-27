@@ -22,7 +22,7 @@ CXD2880_KMOD_GIT ?= $(shell git describe --tags --always --dirty 2>/dev/null || 
 
 export CXD2880_KMOD_GIT
 
-.PHONY: all kmod spi check-kdir check-kver check-built install uninstall check clean
+.PHONY: all kmod spi check-kdir check-kver check-built install uninstall check check-deb clean
 
 all: spi
 
@@ -82,6 +82,10 @@ uninstall: check-kver
 
 check:
 	sh tests/test_build.sh
+
+# Build the source-only .deb twice and compare: needs dpkg-deb.
+check-deb:
+	packaging/check-reproducible.sh
 
 clean:
 	@if [ -d "$(KDIR)" ]; then \

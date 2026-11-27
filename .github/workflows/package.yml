@@ -128,6 +128,9 @@ jobs:
           test -s spi/cxd2880-spi.ko
           echo "kernel_version=$kernel_version" >> "$GITHUB_OUTPUT"
 
+      - name: Check the package rebuild is reproducible
+        run: packaging/check-reproducible.sh
+
       - name: Check scripts and build Debian package
         id: deb
         run: |
