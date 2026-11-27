@@ -190,3 +190,23 @@ sudo sh -c '
 The command runs atomically under the SPI mutex; the read returns the result
 of the last command as 32 space separated hex bytes, or `err=<ret>` when the
 mailbox read failed.
+
+## Transport-stream capture
+
+The SPI adapter creates its own directory,
+`/sys/kernel/debug/cxd2880_spi/<spi device>/`, with two files:
+
+| File | Mode | Contents |
+|---|---|---|
+| `ts` | `0400` | Counters of the TS thread: `feed_count`, `starts`, `pkts`, `clear_err`, `info_err`, `read_err`, `overflow`, `underflow`, `max_backlog`. |
+| `tsraw` | `0600` | Write N (1–4194304) to capture the next N bytes read from the chip, before the demux drops anything without a `0x47` sync byte; read returns what has been captured so far. |
+
+```sh
+sudo sh -c 'echo 65536 > /sys/kernel/debug/cxd2880_spi/spi0.0/tsraw'
+sudo cat /sys/kernel/debug/cxd2880_spi/spi0.0/tsraw > /tmp/ts.bin
+```
+
+`tsraw` needs an active feed (a playing service) and only arms a capture: it
+does nothing until the TS thread reads the next blocks. It exists to inspect
+what the demux hides — test or debug modes of the TS output path — not as a
+streaming interface.
