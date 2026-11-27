@@ -128,6 +128,26 @@ static void test_carrier_offset(void)
 				  &mon.dmd, &offset));
 }
 
+/*
+ * A negative raw offset has to stay negative through the scaling: the
+ * bandwidth is an enum, so the multiplication promotes the signed value to
+ * unsigned and wraps without the cast.
+ */
+static void test_carrier_offset_sign(void)
+{
+	struct mon_fixture mon;
+	int offset = 0;
+
+	mon_reset(&mon, DVBT);
+	/* ctl_val 0x1ff00000 is -1048576 in 29-bit two's complement. */
+	fake_io_set(&mon.fake, CXD2880_IO_TGT_DMD, 0x1d,
+		    (const u8[]){ 0x1f, 0xf0, 0x00, 0x00 }, 4);
+	mon.dmd.bandwidth = CXD2880_DTV_BW_8_MHZ;
+	assert(cxd2880_tnrdmd_dvbt_mon_carrier_offset(&mon.dmd, &offset) == 0);
+	/* -1 * (-1048576 * 8 / 235) */
+	assert(offset == 35696);
+}
+
 static void test_carrier_offset_sub(void)
 {
 	struct mon_pair pair;
@@ -326,6 +346,7 @@ int main(void)
 	test_sync_stat_sub();
 	test_mode_guard();
 	test_carrier_offset();
+	test_carrier_offset_sign();
 	test_carrier_offset_sub();
 	test_tps_info();
 	test_packet_error_number();
