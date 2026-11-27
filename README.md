@@ -17,11 +17,12 @@ and a packaged, reproducible build.
 still in review.
 
 The build, the DKMS package, the CI checks, the host and kernel test suites,
-the per-attach state, the device-tree SPI clock and the monitor decoder fixes
-are on `main`. The debugfs diagnostics and the remaining tuning and
-transport-stream fixes of the previous fork are being ported; the first
-`v1.4.1-rebuild.N` release from `main` will be the supported one. How a release
-is built and verified is documented in [docs/releases.md](docs/releases.md).
+the per-attach state, the device-tree SPI clock, the debugfs diagnostics and
+the driver fixes of the previous fork are on `main`; the remaining differences
+are the ones listed in [docs/upstream.md](docs/upstream.md), which are still in
+review upstream. The first `v1.4.1-rebuild.N` release from `main` will be the
+supported one. How a release is built and verified is documented in
+[docs/releases.md](docs/releases.md).
 
 ## What this fork adds
 
@@ -52,8 +53,9 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Fixes | The TS reader retries SPI errors and cannot outlive its thread | [PR #85][pr-85] | `main` |
 | Overlays | `tv-hat-spi1` for a second HAT on SPI1, and an explicit `tv-hat-spi0`; both compiled in CI | [PR #79][pr-79] | `main` |
 
-Rows marked `azc` exist only in the previous fork history and are being ported
-to `main`; the rebuild series lists only what `main` contains.
+Every row above is on `main`: the port from the previous fork is complete, and
+the changes still under review upstream are listed in
+[docs/upstream.md](docs/upstream.md) instead.
 
 ## Tested on
 
@@ -61,14 +63,15 @@ The dated, authoritative list lives in [docs/status.md](docs/status.md).
 
 | Hardware | OS / kernel | Package | Result | Date |
 |---|---|---|---|---|
-| Raspberry Pi 4B + TV HAT | Raspberry Pi OS, `6.18.50+rpt-rpi-v8` | `1.4.1+azc.34.g49546c4` (withdrawn) | DKMS installed, frontend locked at 529.833 MHz | 2026-11-24 |
+| Raspberry Pi 4B Rev 1.5 + TV HAT | Debian 13, `6.18.50+rpt-rpi-v8` | `1.4.1+rebuild.80.g447f505` | DVB-T and DVB-T2 locked; ten-minute capture at 34.8 Mbit/s with no continuity error | 2026-11-27 |
 
-The hardware run above used the withdrawn `azc` package; the `rebuild` series
-has no hardware run yet. `main` is validated in CI on Ubuntu 24.04 ARM64:
-module build, staging install, and DKMS install over the kernel's bundled
-modules, plus host tests and KUnit in QEMU. Other boards and kernels are not
-verified yet. The driver needs Linux 6.6 or newer, because it uses
-`linux/int_log.h`.
+`main` is also validated in CI on Ubuntu 24.04 ARM64: module build, staging
+install, and DKMS install over the kernel's bundled modules, plus host tests
+and KUnit in QEMU. The ten-minute capture and the DKMS upgrade, rollback and
+removal were measured on the board above; the 24-hour soak is still open in
+issue #40, so no release is tagged yet. Other boards, the second HAT on SPI1
+and 32-bit userlands are not verified. The driver needs Linux 6.6 or newer,
+because it uses `linux/int_log.h`.
 
 ## Install
 

@@ -12,7 +12,7 @@ code contains, not what was measured.
 | DVB-T2 reception | works | one PLP at a time, the one the frontend tunes |
 | Multi-PLP streams | not verified | the API selects the active PLP; no test on `main` covers a multi-PLP mux |
 | SFN-specific data | not implemented | echo delay and transmitter identity were experiments in the old fork, not ported |
-| DVBv5 statistics refresh | not implemented | clients that only poll `FE_GET_PROPERTY` still read the cached counters (`azc` history) |
+| DVBv5 statistics refresh | works | `get_frontend()` refreshes the counters, so clients that only poll `FE_GET_PROPERTY` see live values |
 | Per-attach state, several HATs | works | one driver instance per SPI device |
 | SPI clock from the device tree | works | `spi-max-frequency`, clamped to what the controller allows |
 | Out-of-tree build, kernel 6.6+ | works | needs `linux/int_log.h` |
@@ -81,9 +81,15 @@ max_backlog=114
 | Date | Commit | Hardware | Kernel | Package | Result |
 |---|---|---|---|---|---|
 | 2026-11-24 | `49546c4` (previous history) | Raspberry Pi 4B + TV HAT | Raspberry Pi OS, `6.18.50+rpt-rpi-v8` | `1.4.1+azc.34.g49546c4` (withdrawn) | DKMS installed, frontend locked at 529.833 MHz |
+| 2026-11-27 | `447f505` | Raspberry Pi 4B Rev 1.5 + TV HAT | Debian 13, `6.18.50+rpt-rpi-v8` | `1.4.1+rebuild.80.g447f505` | DVB-T (490 MHz) and DVB-T2 (545.833 MHz) locked; ten-minute capture 34.8 Mbit/s, 0 continuity errors, 0 PCR gaps; upgrade from `1.4.1+azc.35`, rollback to `1.4.1+rebuild.0` and `dpkg -r` all clean |
 
-`main` has not been re-verified on hardware since the history rebuild: the CI
-covers the build, the package, the DKMS install over the bundled modules, the
-host tests and KUnit, but not a tune. The first `v1.4.1-rebuild.N` release has
-to record its own row here before it is tagged, as described in
-[releases](releases.md).
+The 2026-11-27 run covered the build and install path, both delivery systems,
+a ten-minute capture and the debugfs files, with `status` and `status_fast`
+agreeing with `dvb-fe-tool`. Still open before the first tag, as listed in
+[qualification](qualification.md) and tracked in issue #40: the 24-hour soak,
+the second HAT on SPI1 and a multi-PLP multiplex.
+
+`main` is otherwise validated in CI: the build, the package, the DKMS install
+over the bundled modules, the host tests and KUnit. The first
+`v1.4.1-rebuild.N` release has to record its own row here before it is tagged,
+as described in [releases](releases.md).
