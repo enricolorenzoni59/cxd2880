@@ -7,6 +7,7 @@
 #ifndef CXD2880_DBG_IQCAP_H
 #define CXD2880_DBG_IQCAP_H
 
+#include <linux/bitops.h>
 #include <linux/kstrtox.h>
 #include <linux/types.h>
 
@@ -29,7 +30,21 @@ struct cxd2880_dbg_iqcap_rec {
  */
 static inline s16 cxd2880_dbg_iqcap_s12(u8 hi, u8 lo)
 {
-	return (s16)((((hi & 0x0f) << 8) | lo) << 4) >> 4;
+	return (s16)sign_extend32(((hi & 0x0f) << 8) | lo, 11);
+}
+
+/*
+ * cxd2880_dbg_iqcap_decode - fill one record from a monitor read
+ * @rec: destination record
+ * @t_ns: nanoseconds since the first sample
+ * @d: the four bytes read from the monitor
+ */
+static inline void cxd2880_dbg_iqcap_decode(struct cxd2880_dbg_iqcap_rec *rec,
+					    u32 t_ns, const u8 *d)
+{
+	rec->t_ns = cpu_to_le32(t_ns);
+	rec->i = cpu_to_le16(cxd2880_dbg_iqcap_s12(d[0], d[1]));
+	rec->q = cpu_to_le16(cxd2880_dbg_iqcap_s12(d[2], d[3]));
 }
 
 /*

@@ -2460,18 +2460,21 @@ static ssize_t cxd2880_dbg_iqcap_write(struct file *file,
 			ret = -EINTR;
 			break;
 		}
+		/*
+		 * A failed bank select must abort before the reads: they would
+		 * succeed and overwrite the error, capturing another bank.
+		 */
 		ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_DMD,
 					    0x00, 0x1b);
-		for (j = 0; !ret && j < 256 && k < n; j++, k++) {
+		for (j = 0; !ret && j < 256 && k < n; j++) {
 			ret = priv->regio.read_regs(&priv->regio,
 						    CXD2880_IO_TGT_DMD, 0x45,
 						    d, sizeof(d));
+			if (ret)
+				break;
 			dt_ns = ktime_to_ns(ktime_sub(ktime_get(), t0));
-			priv->iqcap_buf[k].t_ns = cpu_to_le32(dt_ns);
-			priv->iqcap_buf[k].i =
-				cpu_to_le16(cxd2880_dbg_iqcap_s12(d[0], d[1]));
-			priv->iqcap_buf[k].q =
-				cpu_to_le16(cxd2880_dbg_iqcap_s12(d[2], d[3]));
+			cxd2880_dbg_iqcap_decode(&priv->iqcap_buf[k], dt_ns, d);
+			k++;
 		}
 		mutex_unlock(priv->spi_mutex);
 		cond_resched();
