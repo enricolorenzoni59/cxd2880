@@ -1,0 +1,59 @@
+# Feature delta against the in-tree driver
+
+`main` starts from Sony's 1.4.1 driver as shipped in Linux and adds the
+following. The in-tree driver is the reference: nothing here changes DVB-T or
+DVB-T2 reception itself.
+
+## Build and packaging
+
+- **Out-of-tree build for 6.6+**: the two modules compile from this tree
+  against the headers of any 6.6+ kernel, with the bundled in-tree driver
+  either enabled or disabled. The Makefile builds `cxd2880` first and passes
+  its symbols to `cxd2880-spi`.
+- **Build stamps**: `modinfo -F cxd2880_kmod_git` reports the commit the
+  module was built from, and `make install` checks the vermagic before
+  copying anything into `/lib/modules`.
+- **DKMS package**: `cxd2880-kmod-dkms` is source-only and `Architecture:
+  all`; DKMS builds it on the target board. The maintainer scripts handle the
+  case where the kernel ships its own `cxd2880` module without a
+  `MODULE_VERSION` (Raspberry Pi OS), including the DKMS 3.0 equal-version
+  conflict, and keep a recoverable version on failed installs.
+- **Reproducible package**: `SOURCE_DATE_EPOCH` comes from the commit
+  timestamp; two builds from a tag produce the same `.deb` (checked in CI).
+
+## Driver behaviour
+
+- **Per-attach state**: each SPI device owns its frontend state, so several TV
+  HATs run from the same modules.
+- **SPI clock from the device tree**: `spi-max-frequency` is used when the DT
+  provides it, clamped to the controller's maximum.
+- **Decoder fixes**: the DVB-T and DVB-T2 monitors no longer shift signed
+  24-bit values, divide by a zero nominal rate, or overflow on `INT_MIN`
+  arithmetic.
+- **BER period guard**: the period arithmetic validates the decoded TPS and L1
+  values against its tables and falls back to a conservative poll when they do
+  not fit or when a rate comes out zero.
+
+## Diagnostics
+
+Debugfs files under `/sys/kernel/debug/cxd2880/<spi device>/`: `chip_id`,
+`status`, `status_fast`, `regs` (reads and writes), `lna_thrs`, `iqcap`,
+`cpucmd`. The adapter adds `cxd2880_spi/<spi device>/{ts,tsraw}` for the
+transport stream. Formats and examples are in [debugfs](debugfs.md); the I/Q,
+mailbox and threshold files are experimental and say so there.
+
+## Tests and CI
+
+- Host suite for the register, SPI, integration and monitor layers, compiled
+  from the same headers as the driver, under ASan/UBSan and TSan, with a
+  line-coverage gate per file and 100% on the inline helpers.
+- KUnit tests for the monitors under KASAN and KCSAN, in a QEMU kernel.
+- `W=1`, `sparse`, `smatch` and `gcc -fanalyzer` in CI, plus the DKMS package
+  built and installed over a kernel's bundled modules on ARM64.
+
+## Not here (any more)
+
+The previous `v1.4.1-azc.N` series also carried a DVBv5 statistics refresh for
+clients that only poll `FE_GET_PROPERTY`, SFN echo-delay experiments, AGC and
+survey readings, and device-tree overlays under `overlays/`. None of that is
+on `main`; see [status](status.md) for what is and is not supported today.

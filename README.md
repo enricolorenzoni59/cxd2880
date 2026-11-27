@@ -99,10 +99,14 @@ DKMS packaging and tests are in [docs/install.md](docs/install.md).
 
 - [Install, build and test](docs/install.md)
 - [Status: what works, what is experimental](docs/status.md)
+- [Architecture: modules, register I/O, transport stream](docs/architecture.md)
+- [Feature delta against the in-tree driver](docs/features.md)
+- [Testing: host suite, kernel tests, a board](docs/testing.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Debugfs interface](docs/debugfs.md)
 - [Contributing: build, tests, commit style](CONTRIBUTING.md)
 - [Changes between releases](CHANGELOG.md)
 - [Security policy and private reporting](SECURITY.md)
-- [Debugfs interface](docs/debugfs.md)
 - [Release provenance and verification](docs/releases.md)
 - [Previous fork history and feature inventory](https://github.com/enricolorenzoni59/cxd2880/blob/enrico/README.md)
 
