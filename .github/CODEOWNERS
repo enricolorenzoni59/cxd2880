@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# One maintainer today: every path asks for the same review. The per-directory
+# entries are here so a second owner can be added without reshuffling the file.
+
+*                       @enricolorenzoni59
+/kmod/                  @enricolorenzoni59
+/spi/                   @enricolorenzoni59
+/packaging/             @enricolorenzoni59
+/.github/               @enricolorenzoni59

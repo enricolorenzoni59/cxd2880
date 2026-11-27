@@ -100,6 +100,25 @@ Use either the DKMS package or manual installation for a given kernel. To
 remove the manual installation, run `sudo make uninstall` from the same
 checkout and reboot.
 
+## Module signing
+
+Raspberry Pi OS kernels do not enforce module signature verification, so the
+modules from this package load as they are: **the package does not sign
+anything**. On a kernel that enforces signatures (`CONFIG_MODULE_SIG_FORCE`),
+or with Secure Boot active, an unsigned module is refused with "module
+verification failed".
+
+If your system enforces signatures:
+
+- enroll a Machine Owner Key (MOK) as the distribution describes, and sign the
+  built module with it (`scripts/sign-file` from the kernel tree) after each
+  DKMS build, or configure DKMS to sign for you
+  (`sign_tool=` and `mok_signing_key=` in `/etc/dkms/framework.conf`);
+- the key must be available to root on the board, so a signing setup is a
+  local decision, not something a shareable package can carry;
+- `dkms autoinstall` runs the same signing step on a kernel upgrade, which is
+  why the DKMS configuration, not the package, is the place for it.
+
 ## Build a DKMS package
 
 On Debian or Raspberry Pi OS, run `packaging/build-deb.sh` from the checkout.

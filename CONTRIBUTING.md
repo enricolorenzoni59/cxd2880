@@ -102,6 +102,18 @@ checked on a TV HAT before the pull request, and the pull request lists:
 
 A change that only touches docs, packaging or CI does not need a board.
 
+## Issues and pull requests that go quiet
+
+No stale bot: the rules are written down and applied by hand, so a ping always
+comes before a close.
+
+- an issue waiting for data from a board gets the `needs-hardware` label and a
+  ping after four weeks;
+- an issue with no answer after eight weeks is closed with a note saying it can
+  be reopened with the missing data;
+- a pull request waiting on the author for more than four weeks gets the same
+  ping, and is closed after eight with the branch kept for reference.
+
 ## Pull requests
 
 CI runs the host tests under ASan/UBSan and TSan, the coverage gate, `W=1` and
