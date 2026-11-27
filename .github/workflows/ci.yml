@@ -91,6 +91,37 @@ jobs:
           test "${#scripts[@]}" -gt 0
           shellcheck -S warning "${scripts[@]}"
 
+
+  static-analysis:
+    name: Static analysis (sparse + smatch)
+    # Native arm64: the x64 runners pin their container platform to arm64 for
+    # the packaging jobs, so a container job there would run under qemu.
+    runs-on: [self-hosted, arm64]
+    container: debian:trixie
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install the checkers and a 6.12 kernel tree
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential \
+            ca-certificates git libsqlite3-dev libssl-dev sparse \
+            linux-headers-arm64
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Run sparse and smatch
+        run: tests/static-analysis.sh
+
+      - name: Hand the workspace back to the runner user
+        if: always()
+        run: |
+          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
+          chown -R "$owner" "$GITHUB_WORKSPACE"
+
   modules:
     # Native arm64: the container used to run under qemu on the x86 runners.
     runs-on: [self-hosted, arm64]
