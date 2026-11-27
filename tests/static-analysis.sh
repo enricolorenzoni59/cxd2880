@@ -69,7 +69,44 @@ check()
 	printf '%s: clean\n' "$name"
 }
 
+# The host suite compiles these against the same shims, so the analyzer sees
+# the same code. The list mirrors SOURCES in tests/run_coverage.py.
+analyze()
+{
+	local log rc=0 found src obj
+	log="$(mktemp)"
+	obj="$(mktemp -d)"
+	for src in kmod/cxd2880_common.c kmod/cxd2880_devio_spi.c \
+		   kmod/cxd2880_integ.c kmod/cxd2880_io.c \
+		   kmod/cxd2880_spi_device.c kmod/cxd2880_tnrdmd_mon.c \
+		   kmod/cxd2880_tnrdmd_dvbt_mon.c \
+		   kmod/cxd2880_tnrdmd_dvbt2_mon.c; do
+		gcc -std=c11 -O1 -g -Wall -Wextra -fanalyzer \
+			-I "$root/tests/include" -I "$root/kmod" \
+			-c "$root/$src" -o "$obj/$(basename "$src").o" \
+			>>"$log" 2>&1 || rc=1
+	done
+	rm -rf "$obj"
+
+	found="$(grep -E 'warning:|error:' "$log" || true)"
+	if [ -r "$allow" ] && [ -n "$found" ]; then
+		found="$(printf '%s\n' "$found" | grep -v -E -f "$allow" || true)"
+	fi
+	if [ -n "$found" ]; then
+		printf 'gcc -fanalyzer:\n%s\n' "$found" >&2
+		return 1
+	fi
+	if [ "$rc" -ne 0 ]; then
+		printf 'gcc -fanalyzer: the compile failed:\n' >&2
+		tail -n 20 "$log" >&2
+		return 1
+	fi
+
+	printf 'gcc -fanalyzer: clean\n'
+}
+
 status=0
 check sparse sparse || status=1
 check smatch "$smatch -p=kernel" || status=1
+analyze || status=1
 exit "$status"
