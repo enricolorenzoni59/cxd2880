@@ -10,14 +10,14 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
-	epoch="$SOURCE_DATE_EPOCH"
-elif git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-	epoch="$(git -C "$root" show -s --format=%ct HEAD)"
-else
-	printf 'not a git checkout: set SOURCE_DATE_EPOCH\n' >&2
-	exit 2
+# Both builds only need the same epoch, so the commit timestamp is a
+# convenience, not a requirement: a container may not trust the bind-mounted
+# checkout and git refuses to answer, which used to fail the check.
+epoch="${SOURCE_DATE_EPOCH:-}"
+if [ -z "$epoch" ]; then
+	epoch="$(git -C "$root" show -s --format=%ct HEAD 2>/dev/null || true)"
 fi
+epoch="${epoch:-1}"
 
 for run in 1 2; do
 	mkdir -p "$work/$run"
