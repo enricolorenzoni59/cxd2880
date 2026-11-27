@@ -33,6 +33,9 @@ DVB-T2 reception itself.
 - **BER period guard**: the period arithmetic validates the decoded TPS and L1
   values against its tables and falls back to a conservative poll when they do
   not fit or when a rate comes out zero.
+- **DVBv5 statistics**: `get_frontend()` refreshes the cumulative error counters,
+  so a client that only polls `FE_GET_PROPERTY` gets numbers instead of
+  `NOT_AVAILABLE`, with the same rate limits as `FE_READ_STATUS`.
 
 ## Diagnostics
 
@@ -53,7 +56,6 @@ mailbox and threshold files are experimental and say so there.
 
 ## Not here (any more)
 
-The previous `v1.4.1-azc.N` series also carried a DVBv5 statistics refresh for
-clients that only poll `FE_GET_PROPERTY`, SFN echo-delay experiments, AGC and
-survey readings, and device-tree overlays under `overlays/`. None of that is
-on `main`; see [status](status.md) for what is and is not supported today.
+The previous `v1.4.1-azc.N` series also carried SFN echo-delay experiments, AGC
+and survey readings. None of that is on `main`; see [status](status.md) for what
+is and is not supported today.

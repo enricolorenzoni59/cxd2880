@@ -1868,12 +1868,22 @@ static int cxd2880_get_frontend_t2(struct dvb_frontend *fe,
 static int cxd2880_get_frontend(struct dvb_frontend *fe,
 				struct dtv_frontend_properties *props)
 {
+	enum fe_status status;
 	int ret;
 
 	if (!fe || !props) {
 		pr_err("invalid arg.");
 		return -EINVAL;
 	}
+
+	/*
+	 * The cumulative pre/post/block counters are refreshed in
+	 * read_status(). DVBv5 clients that only issue FE_GET_PROPERTY
+	 * (dvbv5-zap, NeumoDVB) never call FE_READ_STATUS, so their
+	 * DTV_STAT_*_ERROR counters would stay NOT_AVAILABLE; the per-window
+	 * reads below stay rate limited by the *_ber_interval fields.
+	 */
+	cxd2880_read_status(fe, &status);
 
 	pr_debug("system=%d\n", fe->dtv_property_cache.delivery_system);
 	switch (fe->dtv_property_cache.delivery_system) {

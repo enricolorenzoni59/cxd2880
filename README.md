@@ -46,7 +46,7 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Diagnostics | `iqcap` captures I/Q samples from the undocumented monitor | [PR #60][pr-60] | `main` |
 | Diagnostics | `cpucmd` drives the internal CPU mailbox and returns its 32-byte result | [PR #61][pr-61] | `main` |
 | Diagnostics | `ts` reports the TS thread counters and `tsraw` captures the bytes before the demux | [PR #62][pr-62] | `main` |
-| Stats | DVBv5 error counters refreshed for clients that only poll `FE_GET_PROPERTY` | — | `azc`; port pending |
+| Stats | DVBv5 error counters refreshed from `get_frontend()` for clients that only poll `FE_GET_PROPERTY` | [PR #88][pr-88] | `main` |
 | Fixes | BER period calculations guarded against reserved metadata and zero rates | [PR #63][pr-63] | `main` |
 | Fixes | Carrier offset keeps its sign for negative raw values | [PR #84][pr-84] | `main` |
 | Fixes | The TS reader retries SPI errors and cannot outlive its thread | [PR #85][pr-85] | `main` |
