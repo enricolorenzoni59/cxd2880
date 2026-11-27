@@ -61,10 +61,15 @@ adding a test that only restates the code.
 
 ```sh
 make KDIR=/lib/modules/<version>/build W=1
-make KDIR=/lib/modules/<version>/build C=1 CHECK=sparse kmod
+tests/static-analysis.sh           # sparse, smatch (pinned) and gcc -fanalyzer
 perl checkpatch.pl --no-tree --strict <diff>
 shellcheck packaging/build-deb.sh packaging/debian/postinst packaging/debian/prerm
 ```
+
+`tests/static-analysis.sh` needs a 6.6+ kernel tree (`KDIR`), `sparse`, `git`
+and the smatch build dependencies (`libssl-dev`, `libsqlite3-dev`); it builds
+smatch at a pinned commit and prints one line per checker. Findings that are
+not real go to `tests/static-analysis.allow`, one regex per line.
 
 `W=1` and `sparse` must be silent, and `checkpatch` must report no errors. The
 only accepted warnings are the ones checkpatch emits for new files.
