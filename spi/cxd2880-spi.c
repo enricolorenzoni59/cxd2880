@@ -9,14 +9,18 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": %s: " fmt, __func__
 
+#include <linux/debugfs.h>
 #include <linux/spi/spi.h>
 #include <linux/regulator/consumer.h>
 #include <linux/ktime.h>
+#include <linux/seq_file.h>
+#include <linux/vmalloc.h>
 
 #include <media/dvb_demux.h>
 #include <media/dmxdev.h>
 #include <media/dvb_frontend.h>
 #include "cxd2880.h"
+#include "cxd2880_dbg_tsraw.h"
 
 #define CXD2880_MAX_FILTER_SIZE 32
 #define BURST_WRITE_MAX 128
@@ -55,7 +59,24 @@ struct cxd2880_dvb_spi {
 	struct regulator *vcc_supply;
 	u8 *ts_buf;
 	struct cxd2880_pid_filter_config filter_config;
+	struct {		/* written by the TS thread only */
+		u64 pkts;
+		u32 clear_err;
+		u32 info_err;
+		u32 read_err;
+		u32 overflow;
+		u32 underflow;
+		u32 max_backlog;
+		u32 starts;
+	} ts_stats;
+	struct dentry *dbg_dir;
+	struct mutex raw_lock;		/* guards raw_buf and raw_len */
+	u8 *raw_buf;
+	u32 raw_len;
+	u32 raw_want;
 };
+
+static struct dentry *cxd2880_spi_dbg_root;
 
 DVB_DEFINE_MOD_OPT_ADAPTER_NR(adapter_nr);
 
@@ -263,6 +284,48 @@ static int cxd2880_update_pid_filter(struct cxd2880_dvb_spi *dvb_spi,
 	return ret;
 }
 
+/*
+ * Copy the part of this block the capture still needs. The thread writes
+ * ts_buf, so only the copy runs under raw_lock.
+ */
+static void cxd2880_spi_dbg_tsraw_capture(struct cxd2880_dvb_spi *dvb_spi,
+					  u32 pkts)
+{
+	u32 take;
+
+	if (!READ_ONCE(dvb_spi->raw_want))
+		return;
+
+	mutex_lock(&dvb_spi->raw_lock);
+	if (dvb_spi->raw_buf) {
+		take = cxd2880_dbg_tsraw_take(dvb_spi->raw_want,
+					      dvb_spi->raw_len, pkts * 188);
+		if (take)
+			memcpy(dvb_spi->raw_buf + dvb_spi->raw_len,
+			       dvb_spi->ts_buf, take);
+		dvb_spi->raw_len += take;
+	}
+	mutex_unlock(&dvb_spi->raw_lock);
+}
+
+/* Read a block of TS packets, capture it and pass it to the demux. */
+static u32 cxd2880_spi_read_block(struct cxd2880_dvb_spi *dvb_spi, u32 pkts)
+{
+	int ret;
+
+	ret = cxd2880_spi_read_ts(dvb_spi->spi, dvb_spi->ts_buf, pkts);
+	if (ret) {
+		dvb_spi->ts_stats.read_err++;
+		pr_err_ratelimited("spi_read_ts error %d\n", ret);
+		return 0;
+	}
+
+	cxd2880_spi_dbg_tsraw_capture(dvb_spi, pkts);
+	dvb_dmx_swfilter(&dvb_spi->demux, dvb_spi->ts_buf, pkts * 188);
+
+	return pkts;
+}
+
 static int cxd2880_ts_read(void *arg)
 {
 	struct cxd2880_dvb_spi *dvb_spi = NULL;
@@ -283,33 +346,33 @@ static int cxd2880_ts_read(void *arg)
 		return ret;
 	}
 
+	dvb_spi->ts_stats.starts++;
 	start = ktime_get();
 	while (!kthread_should_stop()) {
 		ret = cxd2880_spi_read_ts_buffer_info(dvb_spi->spi,
 						      &info);
 		if (ret) {
+			dvb_spi->ts_stats.info_err++;
 			pr_err("spi_read_ts_buffer_info error\n");
 			return ret;
 		}
+		if (info.overflow)
+			dvb_spi->ts_stats.overflow++;
+		if (info.underflow)
+			dvb_spi->ts_stats.underflow++;
+		if (info.pkt_num > dvb_spi->ts_stats.max_backlog)
+			dvb_spi->ts_stats.max_backlog = info.pkt_num;
 
 		if (info.pkt_num > MAX_TRANS_PKT) {
-			for (i = 0; i < info.pkt_num / MAX_TRANS_PKT; i++) {
-				cxd2880_spi_read_ts(dvb_spi->spi,
-						    dvb_spi->ts_buf,
-						    MAX_TRANS_PKT);
-				dvb_dmx_swfilter(&dvb_spi->demux,
-						 dvb_spi->ts_buf,
-						 MAX_TRANS_PKT * 188);
-			}
+			for (i = 0; i < info.pkt_num / MAX_TRANS_PKT; i++)
+				dvb_spi->ts_stats.pkts +=
+					cxd2880_spi_read_block(dvb_spi,
+							       MAX_TRANS_PKT);
 			start = ktime_get();
 		} else if ((info.pkt_num > 0) &&
 			   (ktime_to_ms(ktime_sub(ktime_get(), start)) >= 500)) {
-			cxd2880_spi_read_ts(dvb_spi->spi,
-					    dvb_spi->ts_buf,
-					    info.pkt_num);
-			dvb_dmx_swfilter(&dvb_spi->demux,
-					 dvb_spi->ts_buf,
-					 info.pkt_num * 188);
+			dvb_spi->ts_stats.pkts +=
+				cxd2880_spi_read_block(dvb_spi, info.pkt_num);
 			start = ktime_get();
 		} else {
 			usleep_range(10000, 11000);
@@ -504,6 +567,81 @@ static const struct of_device_id cxd2880_spi_of_match[] = {
 
 MODULE_DEVICE_TABLE(of, cxd2880_spi_of_match);
 
+/* Counters of the TS thread; read-only, for the "is the feed alive" question. */
+static int cxd2880_spi_dbg_ts_show(struct seq_file *m, void *v)
+{
+	struct cxd2880_dvb_spi *dvb_spi = m->private;
+
+	seq_printf(m, "feed_count=%d\nstarts=%u\npkts=%llu\n"
+		   "clear_err=%u\ninfo_err=%u\nread_err=%u\noverflow=%u\n"
+		   "underflow=%u\nmax_backlog=%u\n",
+		   READ_ONCE(dvb_spi->feed_count), dvb_spi->ts_stats.starts,
+		   dvb_spi->ts_stats.pkts, dvb_spi->ts_stats.clear_err,
+		   dvb_spi->ts_stats.info_err, dvb_spi->ts_stats.read_err,
+		   dvb_spi->ts_stats.overflow, dvb_spi->ts_stats.underflow,
+		   dvb_spi->ts_stats.max_backlog);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(cxd2880_spi_dbg_ts);
+
+/*
+ * tsraw: write N (1..CXD2880_DBG_TSRAW_MAX) to capture the next N bytes read
+ * from the chip, before the demux drops anything without a 0x47 sync byte;
+ * read returns what has been captured so far. It needs an active feed, and its
+ * purpose is to see what the demux would otherwise hide.
+ */
+static ssize_t cxd2880_spi_dbg_tsraw_write(struct file *file,
+					   const char __user *ubuf,
+					   size_t count, loff_t *ppos)
+{
+	struct cxd2880_dvb_spi *dvb_spi = file->private_data;
+	char kbuf[32];
+	u32 want;
+
+	if (count >= sizeof(kbuf))
+		return -EINVAL;
+	if (copy_from_user(kbuf, ubuf, count))
+		return -EFAULT;
+	kbuf[count] = '\0';
+	if (cxd2880_dbg_tsraw_parse(kbuf, &want))
+		return -EINVAL;
+
+	if (mutex_lock_interruptible(&dvb_spi->raw_lock))
+		return -EINTR;
+	if (!dvb_spi->raw_buf)
+		dvb_spi->raw_buf = vmalloc(CXD2880_DBG_TSRAW_MAX);
+	dvb_spi->raw_len = 0;
+	WRITE_ONCE(dvb_spi->raw_want, dvb_spi->raw_buf ? want : 0);
+	mutex_unlock(&dvb_spi->raw_lock);
+
+	return dvb_spi->raw_buf ? count : -ENOMEM;
+}
+
+static ssize_t cxd2880_spi_dbg_tsraw_read(struct file *file, char __user *ubuf,
+					  size_t count, loff_t *ppos)
+{
+	struct cxd2880_dvb_spi *dvb_spi = file->private_data;
+	ssize_t r;
+
+	if (mutex_lock_interruptible(&dvb_spi->raw_lock))
+		return -EINTR;
+	r = dvb_spi->raw_buf ?
+	    simple_read_from_buffer(ubuf, count, ppos, dvb_spi->raw_buf,
+				    dvb_spi->raw_len) : 0;
+	mutex_unlock(&dvb_spi->raw_lock);
+
+	return r;
+}
+
+static const struct file_operations cxd2880_spi_dbg_tsraw_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = cxd2880_spi_dbg_tsraw_read,
+	.write = cxd2880_spi_dbg_tsraw_write,
+	.llseek = default_llseek,
+};
+
 static int
 cxd2880_spi_probe(struct spi_device *spi)
 {
@@ -535,6 +673,7 @@ cxd2880_spi_probe(struct spi_device *spi)
 
 	dvb_spi->spi = spi;
 	mutex_init(&dvb_spi->spi_mutex);
+	mutex_init(&dvb_spi->raw_lock);
 	spi_set_drvdata(spi, dvb_spi);
 	config.spi = spi;
 	config.spi_mutex = &dvb_spi->spi_mutex;
@@ -600,6 +739,17 @@ cxd2880_spi_probe(struct spi_device *spi)
 		goto fail_fe_conn;
 	}
 
+	if (!cxd2880_spi_dbg_root)
+		cxd2880_spi_dbg_root = debugfs_create_dir("cxd2880_spi", NULL);
+	if (!IS_ERR_OR_NULL(cxd2880_spi_dbg_root)) {
+		dvb_spi->dbg_dir = debugfs_create_dir(dev_name(&spi->dev),
+						      cxd2880_spi_dbg_root);
+		debugfs_create_file("ts", 0400, dvb_spi->dbg_dir, dvb_spi,
+				    &cxd2880_spi_dbg_ts_fops);
+		debugfs_create_file("tsraw", 0600, dvb_spi->dbg_dir, dvb_spi,
+				    &cxd2880_spi_dbg_tsraw_fops);
+	}
+
 	pr_info("Sony CXD2880 has successfully attached.\n");
 
 	return 0;
@@ -630,6 +780,7 @@ cxd2880_spi_remove(struct spi_device *spi)
 {
 	struct cxd2880_dvb_spi *dvb_spi = spi_get_drvdata(spi);
 
+	debugfs_remove_recursive(dvb_spi->dbg_dir);
 	dvb_spi->demux.dmx.remove_frontend(&dvb_spi->demux.dmx,
 					   &dvb_spi->dmx_fe);
 	dvb_dmxdev_release(&dvb_spi->dmxdev);
@@ -641,6 +792,7 @@ cxd2880_spi_remove(struct spi_device *spi)
 	if (dvb_spi->vcc_supply)
 		regulator_disable(dvb_spi->vcc_supply);
 
+	vfree(dvb_spi->raw_buf);
 	kfree(dvb_spi);
 	pr_info("cxd2880_spi remove ok.\n");
 }
@@ -660,7 +812,26 @@ static struct spi_driver cxd2880_spi_driver = {
 	.probe    = cxd2880_spi_probe,
 	.remove   = cxd2880_spi_remove,
 };
-module_spi_driver(cxd2880_spi_driver);
+
+static int __init cxd2880_spi_init(void)
+{
+	int ret;
+
+	cxd2880_spi_dbg_root = debugfs_create_dir("cxd2880_spi", NULL);
+	ret = spi_register_driver(&cxd2880_spi_driver);
+	if (ret)
+		debugfs_remove_recursive(cxd2880_spi_dbg_root);
+
+	return ret;
+}
+module_init(cxd2880_spi_init);
+
+static void __exit cxd2880_spi_exit(void)
+{
+	spi_unregister_driver(&cxd2880_spi_driver);
+	debugfs_remove_recursive(cxd2880_spi_dbg_root);
+}
+module_exit(cxd2880_spi_exit);
 
 MODULE_DESCRIPTION("Sony CXD2880 DVB-T2/T tuner + demod driver SPI adapter");
 MODULE_AUTHOR("Sony Semiconductor Solutions Corporation");
