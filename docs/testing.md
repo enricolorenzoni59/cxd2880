@@ -1,0 +1,72 @@
+# Testing
+
+Three layers, none of which needs a TV HAT to run. The board is only required
+for the parts that talk to the chip.
+
+## Host tests
+
+```sh
+python3 tests/run_coverage.py                 # the whole suite and the table
+python3 tests/run_coverage.py --cc clang --sanitize   # ASan + UBSan
+python3 tests/run_coverage.py --cc clang --tsan       # ThreadSanitizer
+python3 tests/run_coverage.py --report coverage.md    # write the table
+```
+
+Each test links the production objects it drives, against the shims in
+`tests/include/`. What is covered:
+
+| Test | Drives |
+|---|---|
+| `test_register_io.c` | `cxd2880_io.c`, `cxd2880_devio_spi.c`, `cxd2880_common.c` over a fake SPI bus |
+| `test_spi_device.c` | `cxd2880_spi_device.c`: clock selection, transfers, error paths |
+| `test_integ.c` | `cxd2880_integ.c` with a scripted IO |
+| `test_tnrdmd_mon.c`, `test_dvbt_mon.c`, `test_dvbt2_mon.c` | the monitor functions, including the decoders' arithmetic |
+| `test_attach.c`, `test_chip_id.c`, `test_regs.c`, `test_lna.c`, `test_status.c`, `test_iqcap.c`, `test_cpucmd.c`, `test_tsraw.c`, `test_ber_period.c` | the inline helpers and the debugfs command formats |
+
+The gate is **80 % lines per production source** and **100 %** for the inline
+helpers in `kmod/*.h`: they carry the parsing and formatting, and a mistake
+there is silent on hardware. Failures in the gate name the file and the
+missing lines.
+
+What the host suite cannot reach: `kmod/cxd2880_top.c` (it needs a
+`dvb_frontend`) and `spi/cxd2880-spi.c` (it needs a SPI device and a demux).
+Both are exercised by the build, `sparse`/`smatch`/`-fanalyzer` and by the
+board test below.
+
+## Kernel tests
+
+`tests/test_monitor.c` is also a KUnit suite: the same assertions run in a
+QEMU kernel with KASAN and KCSAN, which is where a shift or an overflow in the
+decoders would be reported as a sanitizer hit instead of a wrong number.
+
+```sh
+# the CI job does this; locally it needs a kernel tree and QEMU
+python3 tools/testing/kunit/kunit.py run --kunitconfig=tests/kernel/monitor.kunitconfig
+```
+
+`tests/kernel/monitor.kunitconfig` and `monitor-kcsan.kunitconfig` are the two
+configurations the CI runs.
+
+## Static checks
+
+```sh
+tests/static-analysis.sh          # sparse, smatch (pinned) and gcc -fanalyzer
+make KDIR=... W=1
+perl checkpatch.pl --no-tree --strict <diff>
+shellcheck packaging/build-deb.sh packaging/debian/postinst packaging/debian/prerm
+```
+
+## On a board
+
+A behavioural change needs a real tune before the pull request:
+
+```sh
+modinfo -F cxd2880_kmod_git cxd2880
+dvb-fe-tool -m -d 0                       # lock, SNR, signal, BER
+cat /sys/kernel/debug/cxd2880/spi0.0/status
+cat /sys/kernel/debug/cxd2880_spi/spi0.0/ts
+```
+
+Record the board, `uname -r`, the module stamp and the output before and
+after; that is what the pull request template asks for, and what
+[status](status.md) records per release.
