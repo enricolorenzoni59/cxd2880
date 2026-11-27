@@ -1,0 +1,57 @@
+name: Upstream driver watch
+
+# Has the in-tree CXD2880 driver moved? A kernel API change that lands upstream
+# reaches this fork as a build failure at rebase time; this job turns it into an
+# issue the week it happens. Notification only: the rebase is done by hand and
+# tracked in docs/upstream.md.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'   # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - name: Look for commits touching drivers/media/dvb-frontends/cxd2880
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WINDOW_DAYS: 8
+        run: |
+          set -euo pipefail
+
+          since="$(date -u -d "${WINDOW_DAYS} days ago" +%Y-%m-%dT%H:%M:%SZ)"
+          commits="$(curl -fsS -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/torvalds/linux/commits?path=drivers/media/dvb-frontends/cxd2880&since=${since}&per_page=100")"
+          count="$(printf '%s' "$commits" | jq 'length')"
+          if [ "$count" -eq 0 ]; then
+            echo "no upstream commit touched the driver since ${since}"
+            exit 0
+          fi
+
+          label=upstream-watch
+          existing="$(gh issue list --repo "$REPO" --label "$label" --state open \
+            --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            echo "already tracked in #${existing}; close it when the rebase lands"
+            exit 0
+          fi
+
+          list="$(printf '%s' "$commits" | jq -r '.[] |
+            "- [`\(.sha[0:12])`](https://github.com/torvalds/linux/commit/\(.sha)) \(.commit.author.date[0:10]) \(.commit.message | split("\n")[0])"')"
+          body="$(printf 'The in-tree driver changed upstream since %s:\n\n%s\n\nWhat to do:\n\n1. compare the commits with this tree and rebase or port what applies;\n2. update `docs/upstream.md` and, if a local patch is now upstream, drop it;\n3. close this issue with the pull request that lands the result.\n\nThis issue is opened by `.github/workflows/upstream.yml` and is not reopened while it stays open.\n' "$since" "$list")"
+
+          plural="s"
+          [ "$count" -eq 1 ] && plural=""
+
+          gh label create "$label" --repo "$REPO" --force \
+            --description "The in-tree CXD2880 driver changed upstream" >/dev/null
+          gh issue create --repo "$REPO" --label "$label" \
+            --title "Upstream driver changed (${count} commit${plural} in the last ${WINDOW_DAYS} days)" \
+            --body "$body"
