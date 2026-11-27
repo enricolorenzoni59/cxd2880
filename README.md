@@ -47,7 +47,7 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Diagnostics | `cpucmd` drives the internal CPU mailbox and returns its 32-byte result | [PR #61][pr-61] | `main` |
 | Diagnostics | `ts` reports the TS thread counters and `tsraw` captures the bytes before the demux | [PR #62][pr-62] | `main` |
 | Stats | DVBv5 error counters refreshed for clients that only poll `FE_GET_PROPERTY` | — | `azc`; port pending |
-| Fixes | Carrier offset for negative raw values, BER period guard, TS reader resilience | — | `azc`; port pending |
+| Fixes | BER period calculations guarded against reserved metadata and zero rates | [PR #63][pr-63] | `main` |
 | Overlays | Device-tree overlays for a TV HAT on SPI0 or SPI1 | — | `azc`; port pending |
 
 Rows marked `azc` exist only in the previous fork history and are being ported
@@ -129,3 +129,4 @@ driver; the fork's changes are released under the same license. See
 [pr-60]: https://github.com/enricolorenzoni59/cxd2880/pull/60
 [pr-61]: https://github.com/enricolorenzoni59/cxd2880/pull/61
 [pr-62]: https://github.com/enricolorenzoni59/cxd2880/pull/62
+[pr-63]: https://github.com/enricolorenzoni59/cxd2880/pull/63
