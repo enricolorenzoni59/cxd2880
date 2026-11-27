@@ -11,6 +11,7 @@ SPI lock as the frontend.
 | `status_fast` | `0444` | Same snapshot without the blocks that need a lock or many registers: no TPS/quality on DVB-T, no signal strength on DVB-T2. Cheaper to poll. |
 | `chip_id` | `0444` | `raw=0xXX valid=V`: the chip ID register, reread from SYS bank `0x00`, register `0xfd`. |
 | `regs` | `0600` | Raw register reads and writes. Write `<sys\|dmd> <bank> <addr> <len>`, then read the dump from the same open file; `len` is 1–256 and `addr + len` must stay inside the bank. Prefix `w` and supply up to 16 bytes in place of the length to write registers. |
+| `iqcap` | `0600` | Write a sample count (1–262144) to capture that many I/Q samples; read the records back. Each record is eight bytes, little endian: `u32` nanoseconds since the first sample, `s16` I, `s16` Q. |
 | `lna_thrs` | `0600` | Experimental override of the terrestrial LNA switch thresholds. Write `<off_on> <on_off>` to apply one pair to all 24 air-table entries, or `default` to restore the SDK pair; read returns the pair in use, or `default`. |
 
 ## Registers
@@ -149,3 +150,23 @@ counter pairs.
 many registers — the TPS block, the quality block and the DVB-T2 signal
 strength — and keeps everything else. Both files share one emit path, so
 they share the same 200 ms slot per device.
+
+## I/Q capture
+
+`iqcap` samples the undocumented I/Q monitor in DMD bank `0x1b`,
+registers `0x45-0x48` (two 12-bit two's complement values, I then Q, fresh on
+every read). Write the number of samples, then read them back:
+
+```sh
+sudo sh -c '
+  exec 3<>/sys/kernel/debug/cxd2880/spi0.0/iqcap
+  echo 4096 >&3
+  cat <&3 > /tmp/iq.bin
+'
+```
+
+Each record is eight bytes, little endian: `u32` nanoseconds since the first
+sample, then `s16` I and `s16` Q. It is a capture, not a stream: a read
+returns what the last write captured. The SPI mutex is released every 256
+samples, so the transport stream keeps flowing during a capture; a large
+capture still costs seconds of SPI time.
