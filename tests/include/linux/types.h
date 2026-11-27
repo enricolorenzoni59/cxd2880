@@ -9,4 +9,9 @@ typedef uint32_t u32;
 typedef int8_t s8;
 typedef uint64_t u64;
 typedef int64_t s64;
+typedef signed short s16;
 typedef int32_t s32;
+
+/* Little-endian field types: the host is little endian as well. */
+typedef u16 __le16;
+typedef u32 __le32;

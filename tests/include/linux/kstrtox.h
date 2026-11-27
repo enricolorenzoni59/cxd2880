@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * kstrtou8() and kstrtou16() for the host tests, with the kernel rules:
+ * kstrtou8(), kstrtou16() and kstrtouint() for the host tests, with the
+ * kernel rules:
  * base 0 detects a "0x" prefix, a leading zero means octal, one leading '+'
  * is accepted, '-' is rejected, the whole string must be consumed and the
  * value must fit.
@@ -69,6 +70,21 @@ static inline int kstrtou8(const char *s, unsigned int base, u8 *res)
 	if (val > UCHAR_MAX)
 		return -ERANGE;
 	*res = (u8)val;
+	return 0;
+}
+
+static inline int kstrtouint(const char *s, unsigned int base,
+			     unsigned int *res)
+{
+	unsigned long long val;
+	int ret;
+
+	ret = cxd2880_test_kstrtoull(s, base, &val);
+	if (ret)
+		return ret;
+	if (val > UINT_MAX)
+		return -ERANGE;
+	*res = (unsigned int)val;
 	return 0;
 }
 
