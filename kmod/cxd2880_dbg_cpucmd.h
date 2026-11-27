@@ -27,6 +27,37 @@ struct cxd2880_dbg_cpucmd_cmd {
 	unsigned int wait_us;
 };
 
+/* The mailbox bytes of the last command, with its result. */
+struct cxd2880_dbg_cpucmd_state {
+	u8 res[CXD2880_DBG_CPUCMD_RESULT_SIZE];
+	int ret;
+};
+
+/*
+ * cxd2880_dbg_cpucmd_publish - publish the result of a command
+ * @state: cached result, read back by the file
+ * @ret: result of the mailbox read
+ * @res: the bytes read; ignored when @ret is set
+ * @ppos: file position of the open descriptor
+ *
+ * A descriptor that already read the previous reply sits at its end, so the
+ * new one is invisible until the offset is rewound: every published result
+ * restarts at the beginning.
+ *
+ * Return: @ret.
+ */
+static inline int cxd2880_dbg_cpucmd_publish(struct cxd2880_dbg_cpucmd_state *state,
+					     int ret, const u8 *res,
+					     loff_t *ppos)
+{
+	state->ret = ret;
+	if (!ret && res)
+		memcpy(state->res, res, sizeof(state->res));
+	*ppos = 0;
+
+	return ret;
+}
+
 /*
  * cxd2880_dbg_cpucmd_parse - parse one write() to the cpucmd file
  * @cmd: NUL-terminated command; whitespace is overwritten while parsing
