@@ -16,6 +16,18 @@ packages remain available because they are the hardware-tested ones until the
 first `rebuild` release. The `rebuild` series starts from `main` and supersedes
 them.
 
+## When a release is cut
+
+A `v1.4.1-rebuild.N` is cut when a driver change has been merged **and**
+verified on a board, with the row added to [status](status.md). Documentation,
+packaging and CI changes do not need a release of their own: they ride along
+with the next one. If no driver change has landed for three months, the series
+is left alone rather than tagged empty.
+
+The `N` increases by one per release; the Debian version inside the package
+adds the commit count and the short SHA, so two packages from the same tag can
+only differ if the tag moved, which the workflow refuses.
+
 ## What a tag produces
 
 A tag matching `^v1\.4\.1-rebuild\.[0-9]+$` whose commit is an ancestor of
