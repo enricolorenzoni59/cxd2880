@@ -16,3 +16,5 @@ typedef int32_t s32;
 typedef long long loff_t;
 typedef u16 __le16;
 typedef u32 __le32;
+#define cpu_to_le16(x) ((__le16)(x))
+#define cpu_to_le32(x) ((__le32)(x))
