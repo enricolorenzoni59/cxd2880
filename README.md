@@ -48,6 +48,7 @@ is built and verified is documented in [docs/releases.md](docs/releases.md).
 | Diagnostics | `ts` reports the TS thread counters and `tsraw` captures the bytes before the demux | [PR #62][pr-62] | `main` |
 | Stats | DVBv5 error counters refreshed for clients that only poll `FE_GET_PROPERTY` | — | `azc`; port pending |
 | Fixes | BER period calculations guarded against reserved metadata and zero rates | [PR #63][pr-63] | `main` |
+| Fixes | Carrier offset keeps its sign for negative raw values | [PR #84][pr-84] | `main` |
 | Overlays | `tv-hat-spi1` for a second HAT on SPI1, and an explicit `tv-hat-spi0`; both compiled in CI | [PR #79][pr-79] | `main` |
 
 Rows marked `azc` exist only in the previous fork history and are being ported
@@ -150,3 +151,4 @@ driver; the fork's changes are released under the same license. See
 [pr-61]: https://github.com/enricolorenzoni59/cxd2880/pull/61
 [pr-62]: https://github.com/enricolorenzoni59/cxd2880/pull/62
 [pr-63]: https://github.com/enricolorenzoni59/cxd2880/pull/63
+[pr-84]: https://github.com/enricolorenzoni59/cxd2880/pull/84
