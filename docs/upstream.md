@@ -29,7 +29,7 @@ The thread is the source of truth for a submission: where a row says
 |---|---|---|---|
 | Correct the carrier offset for negative raw values, DVB-T and DVB-T2 | [Carrier offset][patch-offset] | submitted, no decision | `main`, with the cast and a host test |
 | Independent frontend state per attached HAT | [Attach state][patch-attach] | submitted, no decision | `main`, in `cxd2880_attach` |
-| Keep the TS reader alive through SPI errors and serialise its transfers with frontend I/O | [Thread lifetime][patch-ts] | submitted, no decision | partly on `main`: the reader still returns on an SPI read error |
+| Keep the TS reader alive through SPI errors and serialise its transfers with frontend I/O | [Thread lifetime][patch-ts] | submitted, no decision | `main`, with the retry loop and the mutex around each SPI command |
 | Reduce the routine tuning log messages | [Logging][patch-log] | submitted, no decision | not on `main` |
 
 ## Fork-only on purpose

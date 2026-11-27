@@ -308,12 +308,19 @@ static void cxd2880_spi_dbg_tsraw_capture(struct cxd2880_dvb_spi *dvb_spi,
 	mutex_unlock(&dvb_spi->raw_lock);
 }
 
-/* Read a block of TS packets, capture it and pass it to the demux. */
+/*
+ * Read a block of TS packets, capture it and pass it to the demux. The SPI
+ * transfer holds spi_mutex so it cannot interleave with the frontend's
+ * bank-select + register sequence; the demux call runs with the lock
+ * released.
+ */
 static u32 cxd2880_spi_read_block(struct cxd2880_dvb_spi *dvb_spi, u32 pkts)
 {
 	int ret;
 
+	mutex_lock(&dvb_spi->spi_mutex);
 	ret = cxd2880_spi_read_ts(dvb_spi->spi, dvb_spi->ts_buf, pkts);
+	mutex_unlock(&dvb_spi->spi_mutex);
 	if (ret) {
 		dvb_spi->ts_stats.read_err++;
 		pr_err_ratelimited("spi_read_ts error %d\n", ret);
@@ -326,35 +333,45 @@ static u32 cxd2880_spi_read_block(struct cxd2880_dvb_spi *dvb_spi, u32 pkts)
 	return pkts;
 }
 
+/*
+ * Runs until kthread_stop(). Returning on an SPI error would end the task
+ * before cxd2880_stop_feed() calls kthread_stop() on it, and the exited task
+ * can be reaped first: count the error, wait and try again instead. Each SPI
+ * command holds spi_mutex so it cannot interleave with the frontend.
+ */
 static int cxd2880_ts_read(void *arg)
 {
-	struct cxd2880_dvb_spi *dvb_spi = NULL;
+	struct cxd2880_dvb_spi *dvb_spi = arg;
 	struct cxd2880_ts_buf_info info;
 	ktime_t start;
 	u32 i;
+	bool cleared = false;
 	int ret;
 
-	dvb_spi = arg;
-	if (!dvb_spi) {
-		pr_err("invalid arg\n");
-		return -EINVAL;
-	}
-
-	ret = cxd2880_spi_clear_ts_buffer(dvb_spi->spi);
-	if (ret) {
-		pr_err("set_clear_ts_buffer failed\n");
-		return ret;
-	}
-
-	dvb_spi->ts_stats.starts++;
-	start = ktime_get();
 	while (!kthread_should_stop()) {
-		ret = cxd2880_spi_read_ts_buffer_info(dvb_spi->spi,
-						      &info);
+		if (!cleared) {
+			mutex_lock(&dvb_spi->spi_mutex);
+			ret = cxd2880_spi_clear_ts_buffer(dvb_spi->spi);
+			mutex_unlock(&dvb_spi->spi_mutex);
+			if (ret) {
+				dvb_spi->ts_stats.clear_err++;
+				pr_err_ratelimited("set_clear_ts_buffer failed\n");
+				usleep_range(10000, 11000);
+				continue;
+			}
+			cleared = true;
+			dvb_spi->ts_stats.starts++;
+			start = ktime_get();
+		}
+
+		mutex_lock(&dvb_spi->spi_mutex);
+		ret = cxd2880_spi_read_ts_buffer_info(dvb_spi->spi, &info);
+		mutex_unlock(&dvb_spi->spi_mutex);
 		if (ret) {
 			dvb_spi->ts_stats.info_err++;
-			pr_err("spi_read_ts_buffer_info error\n");
-			return ret;
+			pr_err_ratelimited("spi_read_ts_buffer_info error\n");
+			usleep_range(10000, 11000);
+			continue;
 		}
 		if (info.overflow)
 			dvb_spi->ts_stats.overflow++;
