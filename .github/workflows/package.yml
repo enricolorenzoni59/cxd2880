@@ -7,6 +7,9 @@ on:
     tags: ['v1.4.1-rebuild.*']
   workflow_dispatch:
 
+# Read-only by default. Only the publish job, which runs on a release tag,
+# asks for more: contents to upload the release, id-token for cosign keyless
+# signing.
 permissions:
   contents: read
 
@@ -18,7 +21,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -31,6 +34,30 @@ jobs:
 
       - name: Test driver logic and enforce line coverage
         run: python3 tests/run_coverage.py --report coverage-comment.md
+
+      - name: Summarise the coverage
+        if: always()
+        run: |
+          if [ -s coverage-comment.md ]; then
+            {
+              printf '### Driver unit-test coverage\n\n'
+              cat coverage-comment.md
+              printf '\nEach production source must exceed 80%% line coverage.\n'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Best effort: the account's artifact storage is shared and can be
+      # exhausted by other repositories. The table is already in the job
+      # summary and on the pull request, so a full quota must not fail the run.
+      - name: Upload the coverage report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-report
+          path: coverage-comment.md
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Post the coverage comment
         if: >-
@@ -76,7 +103,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential ca-certificates dkms git kmod lintian linux-headers-arm64 openssl shellcheck
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -160,7 +187,7 @@ jobs:
 
       - name: Pass validated package to the release job
         if: github.event_name == 'push' && github.ref_type == 'tag'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-deb
           path: ${{ steps.deb.outputs.path }}
@@ -199,7 +226,7 @@ jobs:
           apt-get install -y --no-install-recommends linux-headers-rpi-v8
           dkms --version
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -275,17 +302,19 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [package, dkms-bundled, coverage]
     runs-on: [self-hosted, linux, x64]
+    # Release-only: the package is already built and validated by the ARM64
+    # jobs above, and this job only publishes it.
     permissions:
       contents: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-deb
           path: dist
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       - name: Write checksums and sign the package
         run: |
