@@ -47,6 +47,25 @@ python3 tools/testing/kunit/kunit.py run --kunitconfig=tests/kernel/monitor.kuni
 `tests/kernel/monitor.kunitconfig` and `monitor-kcsan.kunitconfig` are the two
 configurations the CI runs.
 
+## Kernel matrix
+
+The CI builds against three kernel flavours every week (`.github/workflows/kernel-matrix.yml`):
+
+| Entry | How |
+|---|---|
+| Linux 6.6 LTS | kernel.org tarball, `defconfig` + `modules_prepare`, then both modules |
+| Linux 6.12 | same, current stable |
+| Raspberry Pi 5 | `linux-headers-rpi-2712` from the Raspberry Pi archive |
+
+Each entry checks the vermagic and the `cxd2880_kmod_git` stamp. Run one
+locally with the same script the workflow uses:
+
+```sh
+tests/kernel-matrix.sh 6.6.163 \
+  https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.163.tar.xz \
+  08ca57ee614714958ffc6aa6451e34fb96fc398001e7e16ff7fc6dbfccb94688
+```
+
 ## Static checks
 
 ```sh

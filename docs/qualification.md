@@ -15,8 +15,8 @@ Reference point for a healthy board: the last `azc` run was a Raspberry Pi 4B,
 
 ## Build and install
 
-- [ ] Both modules build on the kernels the release claims to support (6.6 LTS,
-  6.12 and 6.18 is the target of #35).
+- [ ] The `kernel-matrix` workflow is green for the candidate commit: Linux 6.6
+  LTS, Linux 6.12 and the Raspberry Pi 5 headers.
 - [ ] DKMS install on a clean Raspberry Pi OS, with no in-tree `cxd2880`
   loaded.
 - [ ] DKMS install over a kernel whose bundled `cxd2880` is a module — the same
