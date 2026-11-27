@@ -43,13 +43,20 @@ restore_needed() {
 
 version_conflict() {
 	# DKMS 3.2 reports the path for unversioned modules. DKMS 3.0
-	# describes the duplicate version on two successive lines.
-	if grep -Eq '^Module /[^ ]*/updates/dkms/cxd2880(-spi)?\.ko(\.(gz|xz|zst))? already installed \(unversioned module\), override by specifying --force$' "$1"; then
+	# describes the duplicate version on two successive lines. DKMS prefixes
+	# the first line with "Error! " on some paths, so accept both spellings.
+	if grep -Eq '^(Error! )?Module /[^ ]*/updates/dkms/cxd2880(-spi)?\.ko(\.(gz|xz|zst))? already installed \(unversioned module\), override by specifying --force$' "$1"; then
 		return 0
 	fi
-	conflicts="$(awk '/^exactly matches what is already found in kernel .*\.$/ && name { print name }
-		{ name = "" }
-		/^Module version .* for cxd2880(-spi)?\.ko(\.(gz|xz|zst))?$/ { name = $NF }' "$1")"
+	# "is not newer" is what an install of an older package prints: the
+	# rollback case, where the modules in the kernel belong to a version
+	# that DKMS considers newer than the one being unpacked.
+	conflicts="$(awk '
+		/^(Error! )?Module version .* for cxd2880(-spi)?\.ko(\.(gz|xz|zst))?$/ { name = $NF; next }
+		{ previous_line = name; name = "" }
+		/^exactly matches what is already found in kernel .*\.$/ && previous_line { print previous_line }
+		/^is not newer than what is already found in kernel / && previous_line { print previous_line }
+	' "$1")"
 	# The copy being replaced is ours either way: our own module under
 	# updates/dkms, or the bundled one under kernel/drivers/media on a kernel
 	# that already ships the driver as a module.
