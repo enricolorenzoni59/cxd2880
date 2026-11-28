@@ -102,7 +102,16 @@ jobs:
           set -euo pipefail
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential ca-certificates dkms git kmod lintian linux-headers-arm64 openssl shellcheck
+            build-essential ca-certificates dkms git kmod lintian openssl shellcheck
+          # linux-headers-arm64 depends on the matching kernel image, whose
+          # post-install writes /vmlinuz and /initrd.img and aborts inside a
+          # container ("Failed to create or replace /initrd.img.old"). The
+          # headers are all this job needs: download them and unpack, without
+          # configuring anything.
+          cd /tmp
+          apt-get install -y --no-install-recommends --download-only linux-headers-arm64
+          dpkg --unpack /var/cache/apt/archives/linux-headers-*.deb
+          rm -f /var/cache/apt/archives/*.deb
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -135,6 +144,10 @@ jobs:
           arch_headers="$(dpkg-query -W -f='${Depends}' linux-headers-arm64)"
           kernel_version="${arch_headers%% *}"
           kernel_version="${kernel_version#linux-headers-}"
+          # Normally the headers package's own post-install creates this link;
+          # it was unpacked, not configured, so point it at the tree by hand.
+          ln -sfn "/usr/src/linux-headers-$kernel_version-arm64" \
+            "/lib/modules/$kernel_version/build"
           test -e "/lib/modules/$kernel_version/build/Makefile"
           make -j"$(nproc)" KDIR="/lib/modules/$kernel_version/build"
           test -s kmod/cxd2880.ko
