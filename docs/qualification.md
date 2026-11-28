@@ -14,6 +14,13 @@ Rev 1.5, Debian 13, `6.18.50+rpt-rpi-v8`, package `1.4.1+rebuild.80.g447f505`,
 DVB-T and DVB-T2 locked, ten-minute capture at 34.8 Mbit/s with no continuity
 error.
 
+Scan the multiplexes the board actually receives. A board installed in Italy
+and probed with a London tuning file sits at a -90 dBm noise floor and reports
+`frontend doesn't lock`, which looks exactly like a disconnected antenna; it
+cost a round of "check the cable" on 2026-11-28. When the board already runs
+tvheadend, read the muxes it has locked (`input/dvb/networks/*/muxes/*` under
+its configuration directory) and tune those.
+
 ## Build and install
 
 - [ ] The `kernel-matrix` workflow is green for the candidate commit: Linux 6.6
