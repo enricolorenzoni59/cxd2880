@@ -33,4 +33,19 @@ static inline bool cxd2880_feed_needs_hw_slot(u16 pid, u32 all_pid_feed_count)
 	return pid != 0x2000 && all_pid_feed_count == 0;
 }
 
+/*
+ * cxd2880_keep_all_pid - must the chip keep forwarding the whole stream?
+ * @all_pid_feed_count: feeds requesting the whole stream
+ * @sw_feed_count: feeds accepted beyond the PID table, filtered in software
+ *
+ * A feed with no slot only works while the chip forwards everything. Dropping
+ * back to the PID table because the last whole-stream feed closed would cut
+ * those feeds off while they are still open, so they hold the mode too.
+ */
+static inline bool cxd2880_keep_all_pid(u32 all_pid_feed_count,
+					u32 sw_feed_count)
+{
+	return all_pid_feed_count > 0 || sw_feed_count > 0;
+}
+
 #endif

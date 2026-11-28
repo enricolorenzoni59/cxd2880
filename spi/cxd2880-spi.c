@@ -56,6 +56,7 @@ struct cxd2880_dvb_spi {
 	struct mutex spi_mutex; /* For SPI access exclusive control */
 	int feed_count;
 	int all_pid_feed_count;
+	int sw_feed_count;	/* feeds held without a PID table slot */
 	struct regulator *vcc_supply;
 	u8 *ts_buf;
 	struct cxd2880_pid_filter_config filter_config;
@@ -461,15 +462,23 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 				return -EINVAL;
 			}
 			pr_debug("no hardware slot for PID %d\n", feed->pid);
+			dvb_spi->sw_feed_count++;
 		} else {
-			dvb_spi->filter_config = cfgtmp;
+			/*
+			 * Program the chip before recording the slot: if the
+			 * transfer fails the feed is not started and must not
+			 * keep a reservation behind.
+			 */
 			if (needs_slot) {
-				ret = cxd2880_update_pid_filter(dvb_spi,
-								&cfgtmp,
-								false);
+				ret = cxd2880_update_pid_filter(
+					dvb_spi, &cfgtmp,
+					cxd2880_keep_all_pid(
+						(u32)dvb_spi->all_pid_feed_count,
+						(u32)dvb_spi->sw_feed_count));
 				if (ret)
 					return ret;
 			}
+			dvb_spi->filter_config = cfgtmp;
 		}
 	}
 
@@ -482,6 +491,7 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 			memset(&dvb_spi->filter_config, 0,
 			       sizeof(dvb_spi->filter_config));
 			dvb_spi->all_pid_feed_count = 0;
+			dvb_spi->sw_feed_count = 0;
 			return -ENOMEM;
 		}
 		dvb_spi->cxd2880_ts_read_thread = kthread_run(cxd2880_ts_read,
@@ -494,6 +504,7 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 			memset(&dvb_spi->filter_config, 0,
 			       sizeof(dvb_spi->filter_config));
 			dvb_spi->all_pid_feed_count = 0;
+			dvb_spi->sw_feed_count = 0;
 			return PTR_ERR(dvb_spi->cxd2880_ts_read_thread);
 		}
 	}
@@ -556,14 +567,18 @@ static int cxd2880_stop_feed(struct dvb_demux_feed *feed)
 		}
 		dvb_spi->filter_config = cfgtmp;
 
-		if (i == CXD2880_HW_PID_SLOTS)
+		if (i == CXD2880_HW_PID_SLOTS) {
 			/* Software filter: the chip never held this PID. */
 			pr_debug("PID %d has no hardware slot\n", feed->pid);
+			if (dvb_spi->sw_feed_count > 0)
+				dvb_spi->sw_feed_count--;
+		}
 	}
 
-	ret = cxd2880_update_pid_filter(dvb_spi,
-					&dvb_spi->filter_config,
-					dvb_spi->all_pid_feed_count > 0);
+	ret = cxd2880_update_pid_filter(
+		dvb_spi, &dvb_spi->filter_config,
+		cxd2880_keep_all_pid((u32)dvb_spi->all_pid_feed_count,
+				     (u32)dvb_spi->sw_feed_count));
 	dvb_spi->feed_count--;
 
 	if (dvb_spi->feed_count == 0) {
