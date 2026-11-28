@@ -50,6 +50,7 @@ HEADER_TESTS = (
     (Path("kmod/cxd2880_dbg_cpucmd.h"), Path("tests/test_cpucmd.c")),
     (Path("kmod/cxd2880_dbg_tsraw.h"), Path("tests/test_tsraw.c")),
     (Path("kmod/cxd2880_ber_period.h"), Path("tests/test_ber_period.c")),
+    (Path("spi/cxd2880_spi_filters.h"), Path("tests/test_spi_filters.c")),
 )
 HEADER_COVERAGE = 100
 
@@ -65,6 +66,7 @@ def run_tests(cc, build_dir, sanitizer):
         "-Werror",
         "-I", ROOT / "tests/include",
         "-I", ROOT / "kmod",
+        "-I", ROOT / "spi",
     ]
     sanitizer_flags = []
     if sanitizer:
