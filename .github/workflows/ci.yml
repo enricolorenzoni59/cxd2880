@@ -15,7 +15,7 @@ permissions:
 jobs:
   host-sanitizers:
     name: Driver host tests (ASan + UBSan)
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -41,7 +41,7 @@ jobs:
 
   host-tsan:
     name: Driver host tests (TSan)
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -68,7 +68,7 @@ jobs:
         run: python3 tests/run_coverage.py --cc clang --tsan
 
   build-tests:
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       - name: Install shellcheck
         run: |
@@ -83,6 +83,9 @@ jobs:
 
       - name: Run the build tests
         run: make check
+
+      - name: Check the workflow runner guards
+        run: python3 tests/test_workflows.py
 
       - name: Check the shell scripts
         run: |
@@ -99,12 +102,11 @@ jobs:
           fi
           make -C overlays
 
-
   static-analysis:
     name: Static analysis (sparse + smatch)
-    # Native arm64: the x64 runners pin their container platform to arm64 for
-    # the packaging jobs, so a container job there would run under qemu.
-    runs-on: [self-hosted, arm64]
+    # A real arm64 runner: the container holds Debian's arm64 kernel headers,
+    # which the x64 hosts can only reach through qemu.
+    runs-on: ubuntu-24.04-arm
     container: debian:trixie
     defaults:
       run:
@@ -124,15 +126,9 @@ jobs:
       - name: Run sparse and smatch
         run: tests/static-analysis.sh
 
-      - name: Hand the workspace back to the runner user
-        if: always()
-        run: |
-          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
-          chown -R "$owner" "$GITHUB_WORKSPACE"
-
   modules:
-    # Native arm64: the container used to run under qemu on the x86 runners.
-    runs-on: [self-hosted, arm64]
+    # A real arm64 runner: the headers are the arm64 ones, not emulated.
+    runs-on: ubuntu-24.04-arm
     container: ubuntu:24.04
     defaults:
       run:
@@ -189,10 +185,3 @@ jobs:
             exit 1
           fi
 
-      # A container job runs as root and leaves root-owned build output: the
-      # next checkout cannot clean it, so hand the tree back to the runner.
-      - name: Hand the workspace back to the runner user
-        if: always()
-        run: |
-          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
-          chown -R "$owner" "$GITHUB_WORKSPACE"

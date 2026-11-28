@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   watch:
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     steps:
       - name: Look for commits touching drivers/media/dvb-frontends/cxd2880
         env:

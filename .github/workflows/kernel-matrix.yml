@@ -17,7 +17,7 @@ permissions:
 jobs:
   kernel-org:
     name: Linux ${{ matrix.version }}
-    runs-on: [self-hosted, arm64]
+    runs-on: ubuntu-24.04-arm
     container: debian:trixie
     timeout-minutes: 45
     defaults:
@@ -57,15 +57,9 @@ jobs:
       - name: Prepare the tree and build both modules
         run: tests/kernel-matrix.sh "${{ matrix.version }}" "${{ matrix.url }}" "${{ matrix.sha256 }}"
 
-      - name: Hand the workspace back to the runner user
-        if: always()
-        run: |
-          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
-          chown -R "$owner" "$GITHUB_WORKSPACE"
-
   rpi:
     name: Raspberry Pi 5 headers (2712)
-    runs-on: [self-hosted, arm64]
+    runs-on: ubuntu-24.04-arm
     container: debian:bookworm
     timeout-minutes: 35
     defaults:
@@ -105,8 +99,3 @@ jobs:
           done
           echo "linux $release (rpi-2712): both modules build and carry the stamp"
 
-      - name: Hand the workspace back to the runner user
-        if: always()
-        run: |
-          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
-          chown -R "$owner" "$GITHUB_WORKSPACE"

@@ -34,10 +34,10 @@ Out of scope: a locally modified kernel or driver, bugs in the in-tree Linux
 driver, and anything that requires root on a machine whose root already trusts
 the attacker.
 
-The CI runs on self-hosted runners with passwordless sudo, because the jobs
-install packages and build modules. Untrusted pull requests from forks are not
-run there without review: if you are an external contributor, say so in the
-pull request and wait for the maintainer to enable the checks.
+The CI runs on GitHub-hosted runners (`ubuntu-latest` and `ubuntu-24.04-arm`),
+so no workflow reaches a machine the maintainer owns. The hardware
+qualification is run by hand on real boards and recorded in `docs/status.md`;
+it is not reachable from a pull request.
 
 ## What to expect
 

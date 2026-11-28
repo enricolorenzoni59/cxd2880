@@ -16,7 +16,7 @@ permissions:
 jobs:
   coverage:
     name: Driver unit coverage (>80%)
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
@@ -89,8 +89,9 @@ jobs:
 
   package:
     name: Package and DKMS (ARM64)
-    # Native arm64: the container used to run under qemu on the x86 runners.
-    runs-on: [self-hosted, arm64]
+    # A real arm64 runner: the package is built for, and installed against,
+    # arm64 kernel headers.
+    runs-on: ubuntu-24.04-arm
     container: debian:trixie
     defaults:
       run:
@@ -210,18 +211,11 @@ jobs:
           overwrite: true
           retention-days: 7
 
-      # A container job runs as root and leaves root-owned build output: the
-      # next checkout cannot clean it, so hand the tree back to the runner.
-      - name: Hand the workspace back to the runner user
-        if: always()
-        run: |
-          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
-          chown -R "$owner" "$GITHUB_WORKSPACE"
-
   dkms-bundled:
     name: DKMS 3.0 over bundled modules (ARM64)
-    # Native arm64: the container used to run under qemu on the x86 runners.
-    runs-on: [self-hosted, arm64]
+    # A real arm64 runner: the DKMS build crosses the Raspberry Pi headers,
+    # which need an arm64 userland.
+    runs-on: ubuntu-24.04-arm
     container: debian:bookworm
     defaults:
       run:
@@ -305,18 +299,10 @@ jobs:
           done
           dpkg -r cxd2880-kmod-dkms
 
-      # A container job runs as root and leaves root-owned build output: the
-      # next checkout cannot clean it, so hand the tree back to the runner.
-      - name: Hand the workspace back to the runner user
-        if: always()
-        run: |
-          owner="$(stat -c '%u:%g' "$GITHUB_WORKSPACE")"
-          chown -R "$owner" "$GITHUB_WORKSPACE"
-
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [package, dkms-bundled, coverage]
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ubuntu-latest
     # Release-only: the package is already built and validated by the ARM64
     # jobs above, and this job only publishes it.
     permissions:
