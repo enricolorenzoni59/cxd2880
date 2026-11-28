@@ -2192,18 +2192,111 @@ static void cxd2880_dbg_status_dvbt_quality(struct seq_file *m,
  * DVB-T2: synchronisation, the shared offsets and counters, and the error
  * counters through the T2 sampling helpers.
  */
+/* Echo monitors: a two-byte big-endian word in a DMD bank, selected through
+ * register 0x00. See cxd2880_dbg_status.h for the encoding of the delay.
+ */
+struct cxd2880_dbg_echo_regs {
+	u8 delay_bank;
+	u8 delay_addr;
+	u8 level_bank;
+	u8 level_addr;
+	u16 sentinel;
+};
+
+static const struct cxd2880_dbg_echo_regs cxd2880_dbg_echo_dvbt = {
+	.delay_bank = 0x12,
+	.delay_addr = 0x63,
+	.level_bank = 0x15,
+	.level_addr = 0xd0,
+	.sentinel = 0x1fff,
+};
+
+static const struct cxd2880_dbg_echo_regs cxd2880_dbg_echo_dvbt2 = {
+	.delay_bank = 0x2b,
+	.delay_addr = 0xd8,
+	.level_bank = 0x2a,
+	.level_addr = 0xd1,
+	.sentinel = 0x3fff,
+};
+
+static int cxd2880_dbg_echo_read_word(struct cxd2880_tnrdmd *tnrdmd,
+				      u8 bank, u8 addr, u16 *word)
+{
+	u8 rdata[2];
+	int ret;
+
+	ret = tnrdmd->io->write_reg(tnrdmd->io, CXD2880_IO_TGT_DMD, 0x00, bank);
+	if (ret)
+		return ret;
+
+	ret = tnrdmd->io->read_regs(tnrdmd->io, CXD2880_IO_TGT_DMD, addr,
+				    rdata, sizeof(rdata));
+	if (ret)
+		return ret;
+
+	*word = ((u16)rdata[0] << 8) | rdata[1];
+
+	return 0;
+}
+
+/*
+ * Print the echo fields. A failed read is "na" for that word only: the level is
+ * still worth printing when the delay is unavailable, and the delay is "na"
+ * when the word says there is no echo even though it was read.
+ */
+static void cxd2880_dbg_status_echo(struct seq_file *m,
+				    struct cxd2880_tnrdmd *tnrdmd, bool read,
+				    const struct cxd2880_dbg_echo_regs *regs)
+{
+	u16 delay = 0, level = 0;
+	char line[64];
+	int delay_ret, level_ret;
+
+	if (!read) {
+		seq_puts(m, "echo_present=na\necho_delay_samples=na\n"
+			    "echo_level_raw=na\n");
+		return;
+	}
+
+	delay_ret = cxd2880_dbg_echo_read_word(tnrdmd, regs->delay_bank,
+					       regs->delay_addr, &delay);
+	level_ret = cxd2880_dbg_echo_read_word(tnrdmd, regs->level_bank,
+					       regs->level_addr, &level);
+
+	cxd2880_dbg_kv_format(line, sizeof(line), "echo_present", delay_ret,
+			      cxd2880_dbg_echo_present(delay, regs->sentinel));
+	seq_puts(m, line);
+
+	if (delay_ret)
+		cxd2880_dbg_kv_format(line, sizeof(line), "echo_delay_samples",
+				      delay_ret, 0);
+	else if (cxd2880_dbg_echo_present(delay, regs->sentinel))
+		cxd2880_dbg_kv_format(line, sizeof(line), "echo_delay_samples", 0,
+				      cxd2880_dbg_echo_delay(delay));
+	else
+		cxd2880_dbg_kv_format(line, sizeof(line), "echo_delay_samples",
+				      -ENODATA, 0);
+	seq_puts(m, line);
+
+	cxd2880_dbg_kv_format(line, sizeof(line), "echo_level_raw", level_ret,
+			      level);
+	seq_puts(m, line);
+}
+
 static void cxd2880_dbg_status_dvbt2(struct seq_file *m,
 				     struct cxd2880_tnrdmd *t, bool fast)
 {
 	struct cxd2880_dbg_status_common common;
 	struct cxd2880_dbg_field fields[4];
+	enum cxd2880_dbg_echo_action echo;
 	u8 sync = 0, ts_lock = 0, unlock = 0, ssi = 0;
 	u32 err = 0, cnt = 0;
 	char line[64], buf[160];
-	int ret, val = 0;
+	int ret, val = 0, sync_ret;
 
-	ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(t, &sync, &ts_lock, &unlock);
-	ret = cxd2880_dbg_status_ret(ret);
+	sync_ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(t, &sync, &ts_lock,
+						      &unlock);
+	ret = cxd2880_dbg_status_ret(sync_ret);
 	cxd2880_dbg_kv_format(line, sizeof(line), "sync_state", ret, sync);
 	seq_puts(m, line);
 	cxd2880_dbg_kv_format(line, sizeof(line), "ts_lock", ret, ts_lock);
@@ -2231,6 +2324,11 @@ static void cxd2880_dbg_status_dvbt2(struct seq_file *m,
 				      ARRAY_SIZE(fields)) > 0)
 		seq_puts(m, buf);
 
+	echo = cxd2880_dbg_echo_action(fast, sync_ret == 0 && ts_lock);
+	if (echo != CXD2880_DBG_ECHO_OMIT)
+		cxd2880_dbg_status_echo(m, t, echo == CXD2880_DBG_ECHO_READ,
+					&cxd2880_dbg_echo_dvbt2);
+
 	ret = cxd2880_pre_bit_err_t2(t, &err, &cnt);
 	cxd2880_dbg_status_ratio(m, "pre_bit", ret, err, cnt);
 	ret = cxd2880_post_bit_err_t2(t, &err, &cnt);
@@ -2252,12 +2350,14 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	u8 sync = 0, ts_lock = 0, unlock = 0;
 	struct cxd2880_dbg_status_common common;
 	struct cxd2880_dbg_field fields[4];
+	enum cxd2880_dbg_echo_action echo;
 	u32 err = 0, cnt = 0;
 	char line[64], buf[160];
-	int ret, val = 0;
+	int ret, val = 0, sync_ret;
 
-	ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(t, &sync, &ts_lock, &unlock);
-	ret = cxd2880_dbg_status_ret(ret);
+	sync_ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(t, &sync, &ts_lock,
+						     &unlock);
+	ret = cxd2880_dbg_status_ret(sync_ret);
 	cxd2880_dbg_kv_format(line, sizeof(line), "sync_state", ret, sync);
 	seq_puts(m, line);
 	cxd2880_dbg_kv_format(line, sizeof(line), "ts_lock", ret, ts_lock);
@@ -2290,6 +2390,11 @@ static void cxd2880_dbg_status_dvbt(struct seq_file *m,
 	if (cxd2880_dbg_fields_format(buf, sizeof(buf), fields,
 				      ARRAY_SIZE(fields)) > 0)
 		seq_puts(m, buf);
+
+	echo = cxd2880_dbg_echo_action(fast, sync_ret == 0 && ts_lock);
+	if (echo != CXD2880_DBG_ECHO_OMIT)
+		cxd2880_dbg_status_echo(m, t, echo == CXD2880_DBG_ECHO_READ,
+					&cxd2880_dbg_echo_dvbt);
 
 	ret = cxd2880_pre_bit_err_t(t, &err, &cnt);
 	cxd2880_dbg_status_ratio(m, "pre_bit", ret, err, cnt);
