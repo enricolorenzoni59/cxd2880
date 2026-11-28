@@ -134,6 +134,38 @@ int main(void)
 	assert(!cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_SSI, true));
 	assert(cxd2880_dbg_status_wanted(CXD2880_DBG_STATUS_SSI, false));
 
+	/*
+	 * Echo diagnostics: a 14 bit two's complement delay in elementary
+	 * periods (7/64 us at 8 MHz), masked before the sentinel test because
+	 * the upper bits are not part of the sample.
+	 */
+	assert(cxd2880_dbg_echo_present(0x01c9, 0x1fff));
+	assert(cxd2880_dbg_echo_delay(0x01c9) == 457);
+	assert(cxd2880_dbg_echo_present(0x3e37, 0x1fff));
+	assert(cxd2880_dbg_echo_delay(0x3e37) == -457);
+	assert(cxd2880_dbg_echo_present(0x0000, 0x1fff));
+	assert(cxd2880_dbg_echo_delay(0x0000) == 0);
+	assert(cxd2880_dbg_echo_delay(0xc1c9) == 457);
+	assert(cxd2880_dbg_echo_delay(0x2000) == -8192);
+
+	/* No echo: 0x1fff for DVB-T, 0x3fff for DVB-T2. 0x3fff is a valid
+	 * -1 sample for DVB-T and 0x1fff is one for DVB-T2. */
+	assert(!cxd2880_dbg_echo_present(0x1fff, 0x1fff));
+	assert(!cxd2880_dbg_echo_present(0xdfff, 0x1fff));
+	assert(cxd2880_dbg_echo_present(0x3fff, 0x1fff));
+	assert(cxd2880_dbg_echo_delay(0x3fff) == -1);
+	assert(!cxd2880_dbg_echo_present(0x3fff, 0x3fff));
+	assert(cxd2880_dbg_echo_present(0x2bff, 0x3fff));
+	assert(cxd2880_dbg_echo_delay(0x2bff) == -5121);
+
+	/* Which snapshot may touch the echo registers: a fast snapshot omits
+	 * the keys, an unlocked full snapshot prints them as na without
+	 * reading, a locked full snapshot reads. */
+	assert(cxd2880_dbg_echo_action(true, true) == CXD2880_DBG_ECHO_OMIT);
+	assert(cxd2880_dbg_echo_action(true, false) == CXD2880_DBG_ECHO_OMIT);
+	assert(cxd2880_dbg_echo_action(false, false) == CXD2880_DBG_ECHO_NA);
+	assert(cxd2880_dbg_echo_action(false, true) == CXD2880_DBG_ECHO_READ);
+
 	puts("status formatting tests passed.");
 	return 0;
 }

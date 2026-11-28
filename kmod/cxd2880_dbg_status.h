@@ -266,4 +266,42 @@ static inline int cxd2880_dbg_status_ret(int ret)
 	return ret == -EAGAIN ? 0 : ret;
 }
 
+/*
+ * Echo diagnostics from the demodulator monitors. The delay is a 14 bit two's
+ * complement value in elementary periods (7/64 us at 8 MHz) from the reference
+ * path to the strongest detected echo, so a negative delay is valid; the top
+ * two bits of the register word are not part of it. Each delivery system has
+ * its own "no echo" sentinel, and the raw level is the word as read: it grows
+ * with the echo amplitude and also depends on the delay, so it has no unit.
+ */
+#define CXD2880_DBG_ECHO_MASK 0x3fffu
+
+static inline bool cxd2880_dbg_echo_present(u16 word, u16 sentinel)
+{
+	return (word & CXD2880_DBG_ECHO_MASK) != sentinel;
+}
+
+static inline long cxd2880_dbg_echo_delay(u16 word)
+{
+	u16 val = word & CXD2880_DBG_ECHO_MASK;
+
+	return (val & 0x2000u) ? (long)val - 0x4000L : (long)val;
+}
+
+/* What a status snapshot does with the echo registers. */
+enum cxd2880_dbg_echo_action {
+	CXD2880_DBG_ECHO_OMIT = 0,	/* fast snapshot: no keys, no reads */
+	CXD2880_DBG_ECHO_NA,		/* full snapshot, no lock: na, no reads */
+	CXD2880_DBG_ECHO_READ,		/* full snapshot, locked: read the words */
+};
+
+static inline enum cxd2880_dbg_echo_action
+cxd2880_dbg_echo_action(bool fast, bool locked)
+{
+	if (fast)
+		return CXD2880_DBG_ECHO_OMIT;
+
+	return locked ? CXD2880_DBG_ECHO_READ : CXD2880_DBG_ECHO_NA;
+}
+
 #endif /* CXD2880_DBG_STATUS_H */
