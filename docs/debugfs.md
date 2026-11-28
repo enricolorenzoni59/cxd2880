@@ -147,6 +147,33 @@ On DVB-T2 the snapshot reports the same shape through the T2 monitor calls:
 `sampling_offset`, `snr_mdb`, `ssi_pct`, `packet_errors` and the three error
 counter pairs.
 
+Both systems also report the strongest detected echo, which is what tells a
+bad aerial from two transmitters arriving late on a single-frequency network:
+
+| Key | Meaning |
+|---|---|
+| `echo_present` | `1` when the delay word encodes an echo, `0` for the no-echo sentinel |
+| `echo_delay_samples` | Signed delay in elementary periods — 7/64 µs at 8 MHz — or `na` when there is no echo |
+| `echo_level_raw` | Raw receiver level: it grows with the echo amplitude and also depends on the delay |
+
+The delay is relative to the reference path, so a negative value is valid and
+means the echo arrives before it. The words come from DMD `0x12:0x63` and
+`0x15:0xd0` on DVB-T, `0x2b:0xd8` and `0x2a:0xd1` on DVB-T2, masked to 14 bits
+and sign-extended; the sentinel is `0x1fff` and `0x3fff` respectively. Without
+lock those registers return noise, so a full snapshot prints `na` for all three
+until the demodulator reports `ts_lock`, and `status_fast` omits them. The raw
+level is kept on a successful read even when there is no echo: filter on
+`echo_present` if you only want the level of a real reflection.
+
+A measured example, DVB-T on a multiplex with a reflection:
+
+```console
+$ sudo cat /sys/kernel/debug/cxd2880/spi0.0/status | grep echo
+echo_present=1
+echo_delay_samples=609
+echo_level_raw=60
+```
+
 `status_fast` leaves out exactly the blocks that take the tuner lock or read
 many registers — the TPS block, the quality block and the DVB-T2 signal
 strength — and keeps everything else. Both files share one emit path, so

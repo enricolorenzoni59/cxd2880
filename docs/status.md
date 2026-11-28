@@ -11,7 +11,7 @@ code contains, not what was measured.
 | DVB-T reception | works | Sony's tuner and demodulator, unchanged |
 | DVB-T2 reception | works | one PLP at a time, the one the frontend tunes |
 | Multi-PLP streams | not verified | the API selects the active PLP; no test on `main` covers a multi-PLP mux |
-| SFN-specific data | not implemented | echo delay and transmitter identity were experiments in the old fork, not ported |
+| SFN echo diagnostics | works | `status` reports the strongest echo delay and its raw level for DVB-T and DVB-T2; the transmitter identity is not exposed |
 | DVBv5 statistics refresh | works | `get_frontend()` refreshes the counters, so clients that only poll `FE_GET_PROPERTY` see live values |
 | Per-attach state, several HATs | works | one driver instance per SPI device |
 | SPI clock from the device tree | works | `spi-max-frequency`, clamped to what the controller allows |
