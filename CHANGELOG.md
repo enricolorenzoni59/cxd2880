@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [v1.4.1-rebuild.1] - 2026-11-28
+
 ### Added
 
 - Out-of-tree build of both modules for kernels from 6.6, with a `modinfo`
@@ -25,6 +27,9 @@ All notable changes to this project are documented here. The format follows
 - CI building with `W=1` and `sparse`, packaging and installing over the
   kernel's bundled modules, `lintian`, `shellcheck`, and the coverage table
   posted on pull requests.
+- The DVBv5 counters are refreshed from `get_frontend()`, so a client that only
+  polls `FE_GET_PROPERTY` sees live values instead of the ones cached when the
+  frontend was tuned.
 
 ### Changed
 
@@ -47,5 +52,8 @@ All notable changes to this project are documented here. The format follows
   thread, which could leave an already reaped task behind a later
   `kthread_stop()` and stopped the stream for good; each SPI command now holds
   the lock shared with the frontend.
+- The demux offers 256 filters, not the 32 slots of the chip's PID table, so a
+  scan of a multiplex with many services no longer fails with `EMFILE` and
+  leaves the PMTs past the 32nd unread.
 
 [keepachangelog]: https://keepachangelog.com/en/1.1.0/
