@@ -102,8 +102,8 @@ jobs:
           set -euo pipefail
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential ca-certificates dkms dwarves git kmod libelf-dev lintian \
-            openssl shellcheck
+            build-essential ca-certificates curl dkms dwarves git jq kmod \
+            libelf-dev lintian openssl shellcheck
           # linux-headers-arm64 depends on the matching kernel image, whose
           # post-install writes /vmlinuz and /initrd.img and aborts inside a
           # container ("Failed to create or replace /initrd.img.old"). The
@@ -120,12 +120,35 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The container runs as root while the workspace belongs to the runner
+      # user, and git refuses to read a repository it does not own. Without
+      # this, packaging/build-deb.sh silently fell back to 1.4.1+rebuild.0
+      # instead of the commit count.
+      - name: Trust the workspace
+        run: git config --system --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Validate release tag
         if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v1\.4\.1-rebuild\.[0-9]+$ ]]
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          # A tag checkout carries no main ref, so ask the compare API: the
+          # tag commit has to be main itself or an ancestor of it.
+          status="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" |
+            jq -r .status)"
+          case "$status" in
+            identical|behind)
+              echo "tag $GITHUB_REF_NAME is on main ($status)"
+              ;;
+            *)
+              echo "tag $GITHUB_REF_NAME is not on main (compare says $status)" >&2
+              exit 1
+              ;;
+          esac
 
       # The kernel running this container has no headers installed here, so the
       # postinst must take its missing-headers path: exit 0 with instructions,
