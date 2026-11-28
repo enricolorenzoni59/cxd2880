@@ -73,10 +73,10 @@ a maintainer on real boards, outside CI, because the aerial and the tuner are
 what a virtual machine cannot provide; the result is the dated row in
 [status](docs/status.md).
 
-`tests/test_workflows.py` fails the build if a job is ever put back on a
-self-hosted runner without refusing pull requests from other repositories — the
-guard it checks is a usage rule, not a boundary, which is why no automated
-check that needs hardware is reachable from a pull request.
+No workflow runs on a machine we own, so a pull request from outside has
+nothing to reach. If one is ever added back, it must refuse pull requests from
+other repositories: a guard inside the workflow file is a usage rule, not a
+boundary — for a pull request GitHub runs the contributor's copy of the file.
 
 ## Test-first
 

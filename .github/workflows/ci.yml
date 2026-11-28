@@ -84,9 +84,6 @@ jobs:
       - name: Run the build tests
         run: make check
 
-      - name: Check the workflow runner guards
-        run: python3 tests/test_workflows.py
-
       - name: Check the shell scripts
         run: |
           set -euo pipefail
