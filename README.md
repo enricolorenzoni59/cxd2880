@@ -155,5 +155,7 @@ driver; the fork's changes are released under the same license. See
 [pr-61]: https://github.com/enricolorenzoni59/cxd2880/pull/61
 [pr-62]: https://github.com/enricolorenzoni59/cxd2880/pull/62
 [pr-63]: https://github.com/enricolorenzoni59/cxd2880/pull/63
+[pr-79]: https://github.com/enricolorenzoni59/cxd2880/pull/79
 [pr-84]: https://github.com/enricolorenzoni59/cxd2880/pull/84
 [pr-85]: https://github.com/enricolorenzoni59/cxd2880/pull/85
+[pr-88]: https://github.com/enricolorenzoni59/cxd2880/pull/88
