@@ -16,6 +16,10 @@ jobs:
   host-sanitizers:
     name: Driver host tests (ASan + UBSan)
     runs-on: [self-hosted, linux, x64]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -42,6 +46,10 @@ jobs:
   host-tsan:
     name: Driver host tests (TSan)
     runs-on: [self-hosted, linux, x64]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -69,6 +77,10 @@ jobs:
 
   build-tests:
     runs-on: [self-hosted, linux, x64]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - name: Install shellcheck
         run: |
@@ -83,6 +95,9 @@ jobs:
 
       - name: Run the build tests
         run: make check
+
+      - name: Check the workflow fork guards
+        run: python3 tests/test_workflows.py
 
       - name: Check the shell scripts
         run: |
@@ -105,6 +120,10 @@ jobs:
     # Native arm64: the x64 runners pin their container platform to arm64 for
     # the packaging jobs, so a container job there would run under qemu.
     runs-on: [self-hosted, arm64]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     container: debian:trixie
     defaults:
       run:
@@ -133,6 +152,10 @@ jobs:
   modules:
     # Native arm64: the container used to run under qemu on the x86 runners.
     runs-on: [self-hosted, arm64]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     container: ubuntu:24.04
     defaults:
       run:

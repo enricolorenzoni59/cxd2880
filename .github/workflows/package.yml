@@ -17,6 +17,10 @@ jobs:
   coverage:
     name: Driver unit coverage (>80%)
     runs-on: [self-hosted, linux, x64]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       pull-requests: write
@@ -91,6 +95,10 @@ jobs:
     name: Package and DKMS (ARM64)
     # Native arm64: the container used to run under qemu on the x86 runners.
     runs-on: [self-hosted, arm64]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     container: debian:trixie
     defaults:
       run:
@@ -222,6 +230,10 @@ jobs:
     name: DKMS 3.0 over bundled modules (ARM64)
     # Native arm64: the container used to run under qemu on the x86 runners.
     runs-on: [self-hosted, arm64]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     container: debian:bookworm
     defaults:
       run:

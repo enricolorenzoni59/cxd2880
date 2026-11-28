@@ -33,6 +33,10 @@ jobs:
     # QEMU only installs on the VM runner: on the Proxmox host its virtiofsd
     # breaks qemu-system-common, so the package manager refuses.
     runs-on: [self-hosted, heymman]
+    # Self-hosted: only this repository's pull requests run here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
