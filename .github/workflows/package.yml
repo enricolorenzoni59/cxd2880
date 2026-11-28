@@ -211,9 +211,21 @@ jobs:
           UNAME
           chmod +x "$shim_dir/uname"
           PATH="$shim_dir:$PATH" dpkg -i "$DEB"
-          for module in cxd2880 cxd2880_spi; do
-            test "$(modinfo -k "$KERNEL_VERSION" -F version "$module")" = "$version"
-            test "$(modinfo -k "$KERNEL_VERSION" -F cxd2880_kmod_git "$module")" = "$version"
+          # With headers only there is no image package to build the module
+          # index, so depmod has to be told about it before modinfo can find
+          # the module by name.
+          depmod -a "$KERNEL_VERSION"
+          for module in cxd2880 cxd2880-spi; do
+            path="/lib/modules/$KERNEL_VERSION/updates/dkms/$module.ko"
+            test -f "$path"
+            test "$(modinfo -F version "$path")" = "$version"
+            test "$(modinfo -F cxd2880_kmod_git "$path")" = "$version"
+            if ! grep -q "updates/dkms/$module.ko" \
+              "/lib/modules/$KERNEL_VERSION/modules.dep"; then
+              echo "depmod did not index $module; the directory holds:" >&2
+              find "/lib/modules/$KERNEL_VERSION" -maxdepth 2 | head -20 >&2
+              exit 1
+            fi
           done
           dpkg -r cxd2880-kmod-dkms
           test -z "$(dkms status -m cxd2880-kmod -v "$version")"
