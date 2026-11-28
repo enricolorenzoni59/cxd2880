@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [v1.4.1-rebuild.2] - 2026-11-28
+
+### Added
+
+- The debugfs `status` snapshot reports the strongest detected echo for DVB-T
+  and DVB-T2: `echo_present`, `echo_delay_samples` (signed, in elementary
+  periods of 7/64 us at 8 MHz) and `echo_level_raw`. The registers are read only
+  with a TS lock, the three keys are left out of `status_fast`, and they read
+  `na` while the demodulator is not locked.
+
 ## [v1.4.1-rebuild.1] - 2026-11-28
 
 ### Added

@@ -82,6 +82,7 @@ max_backlog=114
 |---|---|---|---|---|---|
 | 2026-11-24 | `49546c4` (previous history) | Raspberry Pi 4B + TV HAT | Raspberry Pi OS, `6.18.50+rpt-rpi-v8` | `1.4.1+azc.34.g49546c4` (withdrawn) | DKMS installed, frontend locked at 529.833 MHz |
 | 2026-11-27 | `447f505` | Raspberry Pi 4B Rev 1.5 + TV HAT | Debian 13, `6.18.50+rpt-rpi-v8` | `1.4.1+rebuild.80.g447f505` | DVB-T (490 MHz) and DVB-T2 (545.833 MHz) locked; ten-minute capture 34.8 Mbit/s, 0 continuity errors, 0 PCR gaps; upgrade from `1.4.1+azc.35`, rollback to `1.4.1+rebuild.0` and `dpkg -r` all clean |
+| 2026-11-28 | `54d4b73` | Raspberry Pi 4B Rev 1.2 + TV HAT (rpi244) | Debian 13, `6.12.62+rpt-rpi-v8` | `1.4.1+rebuild.104.ge0a1df3` | Echo fields in `status`: DVB-T 674 MHz gives 609 then 611 samples (66.6 µs), DVB-T2 626 MHz gives -1656 (-181.1 µs), `na` without lock, absent from `status_fast`, stream uninterrupted |
 
 The 2026-11-27 run covered the build and install path, both delivery systems,
 a ten-minute capture and the debugfs files, with `status` and `status_fast`
