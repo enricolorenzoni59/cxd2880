@@ -7,8 +7,8 @@ overview and the current project status.
 ## Install on Raspberry Pi OS
 
 No package is published at the moment. The previous `v1.4.1-azc.N` series has
-been withdrawn; the first `v1.4.1-rebuild.N` release from `main` will be the
-supported one. Until then, use [Build without DKMS](#build-without-dkms).
+been withdrawn and its tags removed; the first `v1.4.1-rebuild.N` release from
+`main` will be the supported one. Until then, use [Build without DKMS](#build-without-dkms).
 
 Once a release is published: use a Raspberry Pi kernel with module loading and
 DVB and SPI support, with CXD2880 built as a module or disabled in its bundled
