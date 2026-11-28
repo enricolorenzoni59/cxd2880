@@ -64,9 +64,21 @@ jobs:
           cp "$GITHUB_WORKSPACE/tests/test_monitor.c" "$GITHUB_WORKSPACE/tests/kernel/Makefile" "$suite/"
           printf '\nobj-y += cxd2880/\n' >> lib/kunit/Makefile
 
-          python3 tools/testing/kunit/kunit.py run --arch=x86_64 --jobs="$(nproc)" \
+          if ! python3 tools/testing/kunit/kunit.py run --arch=x86_64 --jobs="$(nproc)" \
             --kunitconfig="$GITHUB_WORKSPACE/tests/kernel/$KUNIT_CONFIG.kunitconfig" \
-            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" cxd2880-monitor
+            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" cxd2880-monitor; then
+            # kunit.py keeps QEMU's stderr to itself; without it "no KTAP
+            # output" says nothing about why the kernel never booted.
+            echo "--- test.log"
+            cat .kunit-cxd2880/test.log 2>/dev/null || true
+            echo "--- qemu, stderr visible"
+            timeout 120 qemu-system-x86_64 -nodefaults -m 1024 \
+              -kernel .kunit-cxd2880/arch/x86/boot/bzImage \
+              -append 'kunit.filter_glob=cxd2880-monitor kunit.enable=1 console=ttyS0 kunit_shutdown=reboot' \
+              -no-reboot -nographic -serial stdio -bios qboot.rom -smp 2 2>&1 | tail -40 || true
+            echo "--- qemu $(qemu-system-x86_64 --version | head -1)"
+            exit 1
+          fi
           log=.kunit-cxd2880/test.log
           test -s "$log"
           if [ "$KUNIT_CONFIG" = monitor-kcsan ]; then
