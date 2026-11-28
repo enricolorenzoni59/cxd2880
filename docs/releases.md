@@ -8,13 +8,17 @@ tag produces, and how to verify a download.
 
 | Tag | Built from | Status |
 |---|---|---|
-| `v1.4.1-azc.N` | previous fork history (branch `enrico`) | legacy, still published |
 | `v1.4.1-rebuild.N` | `main` | current series |
 
-The `azc` series predates the clean rebuild and will not receive new tags. Its
-packages remain available because they are the hardware-tested ones until the
-first `rebuild` release. The `rebuild` series starts from `main` and supersedes
-them.
+This repository has one series. The `v1.4.1-azc.N` tags of the previous fork
+history were withdrawn before the first release here — their packages predated
+fixes that were never verified on a board in this tree — and both those tags
+and the `enrico` branch that built them have been deleted. Nothing from that
+series is installable from this repository.
+
+A machine that still has a `1.4.1+azc.*` package installed upgrades normally:
+the `1.4.1+rebuild.*` versions sort above it and replace the modules the same
+way.
 
 ## When a release is cut
 
@@ -102,8 +106,8 @@ Never move or delete a tag: the asset name and the checksum refer to it. Mark a
 superseded release in its notes instead, for example:
 
 ```sh
-gh release edit v1.4.1-azc.6 --notes \
-  '**Legacy series.** Built from the previous fork history (`enrico`). New installations should use a `v1.4.1-rebuild.N` package.'
+gh release edit <tag> --notes \
+  '**Superseded.** New installations should use a newer `v1.4.1-rebuild.N` package.'
 ```
 
 ## Before tagging

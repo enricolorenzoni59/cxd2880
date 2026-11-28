@@ -13,8 +13,8 @@ and a packaged, reproducible build.
 ## Status
 
 `main` is a clean rebuild on top of Linux `e5cdd34b5f74`. The previous
-`v1.4.1-azc.N` series has been withdrawn: its packages predate fixes that are
-still in review.
+`v1.4.1-azc.N` series has been withdrawn and its tags removed: its packages
+predated fixes that were never verified on a board in this tree.
 
 The build, the DKMS package, the CI checks, the host and kernel test suites,
 the per-attach state, the device-tree SPI clock, the debugfs diagnostics and
