@@ -21,8 +21,8 @@
 #include <media/dvb_frontend.h>
 #include "cxd2880.h"
 #include "cxd2880_dbg_tsraw.h"
+#include "cxd2880_spi_filters.h"
 
-#define CXD2880_MAX_FILTER_SIZE 32
 #define BURST_WRITE_MAX 128
 #define MAX_TRANS_PKT 300
 
@@ -42,7 +42,7 @@ struct cxd2880_pid_config {
 
 struct cxd2880_pid_filter_config {
 	u8 is_negative;
-	struct cxd2880_pid_config pid_config[CXD2880_MAX_FILTER_SIZE];
+	struct cxd2880_pid_config pid_config[CXD2880_HW_PID_SLOTS];
 };
 
 struct cxd2880_dvb_spi {
@@ -236,7 +236,7 @@ static int cxd2880_set_pid_filter(struct spi_device *spi,
 	} else {
 		data[0] = cfg->is_negative ? 0x01 : 0x00;
 
-		for (i = 0; i < CXD2880_MAX_FILTER_SIZE; i++) {
+		for (i = 0; i < CXD2880_HW_PID_SLOTS; i++) {
 			pid = cfg->pid_config[i].pid;
 			if (cfg->pid_config[i].is_enable) {
 				data[1 + (i * 2)] = (pid >> 8) | 0x20;
@@ -418,12 +418,6 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 	}
 	dvb_spi = demux->priv;
 
-	if (dvb_spi->feed_count == CXD2880_MAX_FILTER_SIZE) {
-		pr_err("Exceeded maximum PID count (32).");
-		pr_err("Selected PID cannot be enabled.\n");
-		return -EINVAL;
-	}
-
 	if (feed->pid == 0x2000) {
 		if (dvb_spi->all_pid_feed_count == 0) {
 			ret = cxd2880_update_pid_filter(dvb_spi,
@@ -439,11 +433,19 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 		pr_debug("all PID feed (count = %d)\n",
 			 dvb_spi->all_pid_feed_count);
 	} else {
+		/*
+		 * Feeds beyond the chip's PID table only work while the
+		 * adapter is in all-PID mode, where the demux filters them in
+		 * software: keep the table for the first 32 and let the rest
+		 * through instead of failing the scan.
+		 */
+		bool needs_slot = cxd2880_feed_needs_hw_slot(
+			feed->pid, dvb_spi->all_pid_feed_count);
 		struct cxd2880_pid_filter_config cfgtmp;
 
 		cfgtmp = dvb_spi->filter_config;
 
-		for (i = 0; i < CXD2880_MAX_FILTER_SIZE; i++) {
+		for (i = 0; i < CXD2880_HW_PID_SLOTS; i++) {
 			if (cfgtmp.pid_config[i].is_enable == 0) {
 				cfgtmp.pid_config[i].is_enable = 1;
 				cfgtmp.pid_config[i].pid = feed->pid;
@@ -452,18 +454,23 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 				break;
 			}
 		}
-		if (i == CXD2880_MAX_FILTER_SIZE) {
-			pr_err("PID filter is full.\n");
-			return -EINVAL;
+		if (i == CXD2880_HW_PID_SLOTS) {
+			if (needs_slot) {
+				pr_err("PID filter is full (%d slots).\n",
+				       CXD2880_HW_PID_SLOTS);
+				return -EINVAL;
+			}
+			pr_debug("no hardware slot for PID %d\n", feed->pid);
+		} else {
+			dvb_spi->filter_config = cfgtmp;
+			if (needs_slot) {
+				ret = cxd2880_update_pid_filter(dvb_spi,
+								&cfgtmp,
+								false);
+				if (ret)
+					return ret;
+			}
 		}
-		if (!dvb_spi->all_pid_feed_count)
-			ret = cxd2880_update_pid_filter(dvb_spi,
-							&cfgtmp,
-							false);
-		if (ret)
-			return ret;
-
-		dvb_spi->filter_config = cfgtmp;
 	}
 
 	if (dvb_spi->feed_count == 0) {
@@ -537,7 +544,7 @@ static int cxd2880_stop_feed(struct dvb_demux_feed *feed)
 
 		cfgtmp = dvb_spi->filter_config;
 
-		for (i = 0; i < CXD2880_MAX_FILTER_SIZE; i++) {
+		for (i = 0; i < CXD2880_HW_PID_SLOTS; i++) {
 			if (feed->pid == cfgtmp.pid_config[i].pid &&
 			    cfgtmp.pid_config[i].is_enable != 0) {
 				cfgtmp.pid_config[i].is_enable = 0;
@@ -549,10 +556,9 @@ static int cxd2880_stop_feed(struct dvb_demux_feed *feed)
 		}
 		dvb_spi->filter_config = cfgtmp;
 
-		if (i == CXD2880_MAX_FILTER_SIZE) {
-			pr_err("PID %d not found\n", feed->pid);
-			return -EINVAL;
-		}
+		if (i == CXD2880_HW_PID_SLOTS)
+			/* Software filter: the chip never held this PID. */
+			pr_debug("PID %d has no hardware slot\n", feed->pid);
 	}
 
 	ret = cxd2880_update_pid_filter(dvb_spi,
@@ -720,8 +726,8 @@ cxd2880_spi_probe(struct spi_device *spi)
 
 	dvb_spi->demux.dmx.capabilities = DMX_TS_FILTERING;
 	dvb_spi->demux.priv = dvb_spi;
-	dvb_spi->demux.filternum = CXD2880_MAX_FILTER_SIZE;
-	dvb_spi->demux.feednum = CXD2880_MAX_FILTER_SIZE;
+	dvb_spi->demux.filternum = CXD2880_DEMUX_FILTERS;
+	dvb_spi->demux.feednum = CXD2880_DEMUX_FILTERS;
 	dvb_spi->demux.start_feed = cxd2880_start_feed;
 	dvb_spi->demux.stop_feed = cxd2880_stop_feed;
 
@@ -731,7 +737,7 @@ cxd2880_spi_probe(struct spi_device *spi)
 		goto fail_dmx;
 	}
 
-	dvb_spi->dmxdev.filternum = CXD2880_MAX_FILTER_SIZE;
+	dvb_spi->dmxdev.filternum = CXD2880_DEMUX_FILTERS;
 	dvb_spi->dmxdev.demux = &dvb_spi->demux.dmx;
 	dvb_spi->dmxdev.capabilities = 0;
 	ret = dvb_dmxdev_init(&dvb_spi->dmxdev,
