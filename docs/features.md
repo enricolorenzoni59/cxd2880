@@ -56,6 +56,8 @@ mailbox and threshold files are experimental and say so there.
 
 ## Not here (any more)
 
-The previous `v1.4.1-azc.N` series also carried SFN echo-delay experiments, AGC
-and survey readings. None of that is on `main`; see [status](status.md) for what
-is and is not supported today.
+The previous `v1.4.1-azc.N` series also carried AGC and survey readings and a
+set of SFN experiments. The stable part of those — the strongest echo delay and
+its raw level — is back in `status` and documented in [debugfs](debugfs.md).
+The transmitter identity and the rest of the survey fields are not on `main`;
+see [status](status.md) for what is and is not supported today.
