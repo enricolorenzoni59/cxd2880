@@ -59,6 +59,31 @@ What the host suite cannot reach: the glue in `kmod/cxd2880_top.c` (it needs a
 `dvb_frontend`) and the TS thread in `spi/cxd2880-spi.c` (it needs a SPI
 device and a demux). A change there needs the hardware check below.
 
+## Where the checks run
+
+The workflows run on maintainer-owned machines — two x86 hosts and three
+Raspberry Pis — because the driver needs real hardware and QEMU for KUnit.
+Those machines have passwordless sudo and the boards hold other services.
+
+Pull requests from forks do not start those jobs. Every self-hosted job carries
+
+```yaml
+if: >-
+  github.event_name != 'pull_request' ||
+  github.event.pull_request.head.repo.full_name == github.repository
+```
+
+and `tests/test_workflows.py` fails the build if a new one is added without it.
+
+That condition is a **usage rule, not a security boundary**. For a pull request
+GitHub runs the workflow file *from the pull request*, so a contributor can edit
+`.github/workflows/` and remove it. The boundary that does hold is the
+repository setting *Require approval for all outside collaborators*: workflows
+from someone else's repository do not start until a maintainer approves the
+run. Approval therefore means "this code will execute on the maintainer's
+machines", and the practical way to test a contribution is to push its branch
+into this repository once it has been read.
+
 ## Test-first
 
 Every change lands as two commits: the test that fails first, then the

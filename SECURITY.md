@@ -21,6 +21,15 @@ Please include the kernel version (`uname -r`), the module build
 (`modinfo -F cxd2880_kmod_git`), the board, and the steps or the debugfs
 command that triggers the problem.
 
+## The CI runners
+
+The checks build and test on maintainer-owned machines rather than GitHub-hosted
+runners: the driver needs a real SPI bus, a tuner and a Raspberry Pi kernel. A
+workflow from a fork runs there only after a maintainer approves it, and a pull
+request can edit the workflow file it runs, so the `if:` guards in
+`.github/workflows/` are a usage rule and not a boundary. Report anything that
+looks like it can reach a runner without that approval.
+
 ## Scope
 
 - the two kernel modules (`kmod/`, `spi/`) and the debugfs file protocol they
