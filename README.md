@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/enricolorenzoni59/cxd2880/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/enricolorenzoni59/cxd2880/actions/workflows/ci.yml)
 [![package](https://github.com/enricolorenzoni59/cxd2880/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/enricolorenzoni59/cxd2880/actions/workflows/package.yml)
-[![license](https://img.shields.io/github/license/enricolorenzoni59/cxd2880)](LICENSE)
+[![license](https://img.shields.io/github/license/enricolorenzoni59/cxd2880?style=flat)](LICENSE)
 
 Out-of-tree, DKMS-packaged build of the Sony CXD2880 DVB-T/T2 driver for the
 Raspberry Pi TV HAT. It adds reception diagnostics, fixes for multi-HAT setups
