@@ -28,7 +28,7 @@ bug template asks for.
 
 ## Build
 
-The [install guide](install.md) covers the out-of-tree build and the DKMS
+The [install guide](docs/install.md) covers the out-of-tree build and the DKMS
 package. In short:
 
 ```sh
@@ -58,6 +58,25 @@ and formatting logic, and a regression there is silent on hardware.
 What the host suite cannot reach: the glue in `kmod/cxd2880_top.c` (it needs a
 `dvb_frontend`) and the TS thread in `spi/cxd2880-spi.c` (it needs a SPI
 device and a demux). A change there needs the hardware check below.
+
+## Where the checks run
+
+The workflows use GitHub-hosted runners: `ubuntu-latest` for the x64 jobs and
+`ubuntu-24.04-arm` for the jobs that need arm64 kernel headers (packaging,
+DKMS over the Raspberry Pi kernel, the module build and the static analysis).
+Standard runners are free and unlimited on public repositories, and a fresh
+machine per job is why none of this depends on a warm cache or on hardware
+being free at a particular moment.
+
+Hardware is the exception. The [qualification](docs/qualification.md) is run by
+a maintainer on real boards, outside CI, because the aerial and the tuner are
+what a virtual machine cannot provide; the result is the dated row in
+[status](docs/status.md).
+
+`tests/test_workflows.py` fails the build if a job is ever put back on a
+self-hosted runner without refusing pull requests from other repositories — the
+guard it checks is a usage rule, not a boundary, which is why no automated
+check that needs hardware is reachable from a pull request.
 
 ## Test-first
 
