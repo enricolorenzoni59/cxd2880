@@ -106,11 +106,12 @@ jobs:
           # linux-headers-arm64 depends on the matching kernel image, whose
           # post-install writes /vmlinuz and /initrd.img and aborts inside a
           # container ("Failed to create or replace /initrd.img.old"). The
-          # headers are all this job needs: download them and unpack, without
-          # configuring anything.
+          # headers and their kbuild scripts are all this job needs: download
+          # the closure and unpack those two, without configuring anything.
           cd /tmp
           apt-get install -y --no-install-recommends --download-only linux-headers-arm64
-          dpkg --unpack /var/cache/apt/archives/linux-headers-*.deb
+          dpkg --unpack /var/cache/apt/archives/linux-headers-*.deb \
+            /var/cache/apt/archives/linux-kbuild-*.deb
           rm -f /var/cache/apt/archives/*.deb
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -144,16 +145,14 @@ jobs:
           arch_headers="$(dpkg-query -W -f='${Depends}' linux-headers-arm64)"
           kernel_version="${arch_headers%% *}"
           kernel_version="${kernel_version#linux-headers-}"
-          # Normally the headers package's own post-install creates this link;
-          # it was unpacked, not configured, so point it at the tree by hand.
-          tree="/usr/src/linux-headers-$kernel_version"
-          if [ ! -d "$tree" ]; then
-            echo "no headers tree at $tree; /usr/src has:" >&2
+          # The headers package ships /lib/modules/<version>/build as a
+          # symlink and scripts/ as a symlink into linux-kbuild.
+          test -e "/lib/modules/$kernel_version/build/Makefile" || {
+            echo "no kernel tree for $kernel_version; /usr/src has:" >&2
             ls -1 /usr/src >&2
             exit 1
-          fi
-          ln -sfn "$tree" "/lib/modules/$kernel_version/build"
-          test -e "/lib/modules/$kernel_version/build/Makefile"
+          }
+          test -e "/usr/src/linux-headers-$kernel_version/scripts/Kbuild.include"
           make -j"$(nproc)" KDIR="/lib/modules/$kernel_version/build"
           test -s kmod/cxd2880.ko
           test -s spi/cxd2880-spi.ko
