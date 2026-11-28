@@ -19,6 +19,13 @@ int main(void)
 	assert(cxd2880_feed_needs_hw_slot(0x0100, 0));
 	assert(!cxd2880_feed_needs_hw_slot(0x0100, 1));
 
+	/* Feeds that never got a slot keep the chip forwarding everything:
+	 * switching back to the table would silently cut them off. */
+	assert(!cxd2880_keep_all_pid(0, 0));
+	assert(cxd2880_keep_all_pid(1, 0));
+	assert(cxd2880_keep_all_pid(0, 1));
+	assert(cxd2880_keep_all_pid(2, 3));
+
 	puts("demux filter accounting tests passed.");
 	return 0;
 }
