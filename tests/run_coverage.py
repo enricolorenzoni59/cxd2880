@@ -50,6 +50,7 @@ HEADER_TESTS = (
     (Path("kmod/cxd2880_dbg_cpucmd.h"), Path("tests/test_cpucmd.c")),
     (Path("kmod/cxd2880_dbg_tsraw.h"), Path("tests/test_tsraw.c")),
     (Path("kmod/cxd2880_ber_period.h"), Path("tests/test_ber_period.c")),
+    (Path("kmod/cxd2880_fe_status.h"), Path("tests/test_fe_status.c")),
     (Path("spi/cxd2880_spi_filters.h"), Path("tests/test_spi_filters.c")),
     (Path("spi/cxd2880_spi_adapter.h"), Path("tests/test_spi_adapter.c")),
 )
