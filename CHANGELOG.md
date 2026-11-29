@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The per-tune `sys:`/`tune result` lines and the per-lock notes of the BER
+  period setup are debug messages on the SPI device: they no longer fill the
+  kernel ring buffer while Tvheadend scans, and dynamic debug brings them back
+  (`echo 'module cxd2880 +p' > /sys/kernel/debug/dynamic_debug/control`). A
+  failed tune is still an error, with the delivery system, frequency and
+  bandwidth.
+
 ## [v1.4.1-rebuild.2] - 2026-11-28
 
 ### Added
