@@ -15,6 +15,13 @@ All notable changes to this project are documented here. The format follows
   failed tune is still an error, with the delivery system, frequency and
   bandwidth.
 
+### Fixed
+
+- A status read that falls between Tvheadend's `DTV_DELIVERY_SYSTEM` and the
+  `DTV_TUNE` that follows reports no lock instead of failing with `-EINVAL`
+  and logging `cxd2880_read_status: failed. sys = N`. A sync state read that
+  fails for any other reason is still an error, now with its return code.
+
 ## [v1.4.1-rebuild.2] - 2026-11-28
 
 ### Added
