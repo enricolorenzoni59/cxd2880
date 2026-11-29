@@ -6,14 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `tune_log` parameter of `cxd2880` (default off, writable at runtime through
+  `/sys/module/cxd2880/parameters/tune_log`): prints the per-tune, per-lock
+  and status-race messages at info level. Raspberry Pi OS builds its kernel
+  without `CONFIG_DYNAMIC_DEBUG`, so this is the only way to see them there.
+
 ### Changed
 
 - The per-tune `sys:`/`tune result` lines and the per-lock notes of the BER
-  period setup are debug messages on the SPI device: they no longer fill the
-  kernel ring buffer while Tvheadend scans, and dynamic debug brings them back
-  (`echo 'module cxd2880 +p' > /sys/kernel/debug/dynamic_debug/control`). A
-  failed tune is still an error, with the delivery system, frequency and
-  bandwidth.
+  period setup are debug messages on the SPI device unless `tune_log` is set:
+  they no longer fill the kernel ring buffer while Tvheadend scans. A failed
+  tune is still an error, with the delivery system, frequency and bandwidth.
 
 ### Fixed
 
