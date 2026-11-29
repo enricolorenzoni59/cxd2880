@@ -29,6 +29,7 @@
 #include "cxd2880_dbg_lna.h"
 #include "cxd2880_dbg_regs.h"
 #include "cxd2880_dbg_status.h"
+#include "cxd2880_fe_status.h"
 #include "cxd2880_tnrdmd_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_tnrdmd_dvbt_mon.h"
@@ -1394,6 +1395,14 @@ static int cxd2880_read_status(struct dvb_frontend *fe,
 
 	if (priv->tnrdmd.state == CXD2880_TNRDMD_STATE_ACTIVE) {
 		mutex_lock(priv->spi_mutex);
+		if (cxd2880_fe_tune_pending(c->delivery_system,
+					    priv->tnrdmd.sys)) {
+			dev_dbg(&priv->spi->dev,
+				"sys:%d waits for its tune, tuned to %d\n",
+				c->delivery_system, priv->tnrdmd.sys);
+			mutex_unlock(priv->spi_mutex);
+			goto stats;
+		}
 		if (c->delivery_system == SYS_DVBT) {
 			ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(&priv->tnrdmd,
 								&sync,
@@ -1412,18 +1421,13 @@ static int cxd2880_read_status(struct dvb_frontend *fe,
 
 		mutex_unlock(priv->spi_mutex);
 		if (ret) {
-			pr_err("failed. sys = %d\n", priv->tnrdmd.sys);
+			dev_err(&priv->spi->dev,
+				"sync state read failed %d, sys = %d\n",
+				ret, priv->tnrdmd.sys);
 			return  ret;
 		}
 
-		if (sync == 6) {
-			*status = FE_HAS_SIGNAL |
-				  FE_HAS_CARRIER;
-		}
-		if (lock)
-			*status |= FE_HAS_VITERBI |
-				   FE_HAS_SYNC |
-				   FE_HAS_LOCK;
+		*status = cxd2880_fe_status(sync, lock);
 	}
 
 	pr_debug("status %d\n", *status);
@@ -1448,6 +1452,7 @@ static int cxd2880_read_status(struct dvb_frontend *fe,
 		mutex_unlock(priv->spi_mutex);
 	}
 
+stats:
 	cxd2880_get_stats(fe, *status);
 	return  0;
 }
