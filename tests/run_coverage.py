@@ -51,6 +51,7 @@ HEADER_TESTS = (
     (Path("kmod/cxd2880_dbg_tsraw.h"), Path("tests/test_tsraw.c")),
     (Path("kmod/cxd2880_ber_period.h"), Path("tests/test_ber_period.c")),
     (Path("spi/cxd2880_spi_filters.h"), Path("tests/test_spi_filters.c")),
+    (Path("spi/cxd2880_spi_adapter.h"), Path("tests/test_spi_adapter.c")),
 )
 HEADER_COVERAGE = 100
 
