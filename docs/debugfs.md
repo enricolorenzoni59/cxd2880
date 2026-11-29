@@ -179,6 +179,23 @@ many registers — the TPS block, the quality block and the DVB-T2 signal
 strength — and keeps everything else. Both files share one emit path, so
 they share the same 200 ms slot per device.
 
+While a tune is running both files answer at once, without the monitors:
+
+```console
+$ sudo cat /sys/kernel/debug/cxd2880/spi0.0/status_fast
+state=2
+sys=2
+freq_khz=546000
+bw_mhz=8
+tuning=1
+```
+
+The first four keys describe the tune in progress; `tuning=1` appears only
+in this case. A tune keeps the SPI lock for about a second, and the read
+would otherwise wait for it. Such a read does not claim the 200 ms slot
+either: it sends nothing over SPI, so there is no rate to limit and two reads
+during the same tune both answer.
+
 ## I/Q capture
 
 `iqcap` samples the undocumented I/Q monitor in DMD bank `0x1b`,

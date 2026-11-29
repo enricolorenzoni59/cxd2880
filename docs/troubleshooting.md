@@ -107,6 +107,19 @@ error. On a kernel with `CONFIG_DYNAMIC_DEBUG` the same messages are also
 `dev_dbg` callsites; Raspberry Pi OS builds without it, so there `tune_log`
 is the only switch. Leave it off on a scanning host.
 
+## Tvheadend freezes for a second when a CXD2880 tunes
+
+A tune holds the SPI lock for about a second while the AGC settles. Before
+the fix every status read queued behind it, and Tvheadend reads the
+frontend status under its global lock, so the whole server paused on each
+tune: with the idle scan, about once every 15 s.
+
+The driver now answers status reads during a tune without waiting (no lock,
+statistics not available, `tuning=1` in debugfs). To check, time
+`FE_READ_STATUS` across a few tunes; no call should take much more than a
+few milliseconds. `modinfo -F cxd2880_kmod_git cxd2880` tells which build is
+loaded.
+
 ## Lock but no picture
 
 `dvb-fe-tool -m` reports a lock, the transport stream is empty.

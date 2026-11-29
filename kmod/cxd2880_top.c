@@ -13,6 +13,7 @@
 #include <linux/ktime.h>
 #include <linux/math64.h>
 #include <linux/property.h>
+#include <linux/seqlock.h>
 #include <linux/seq_file.h>
 #include <linux/spi/spi.h>
 #include <linux/vmalloc.h>
@@ -31,6 +32,7 @@
 #include "cxd2880_dbg_status.h"
 #include "cxd2880_fe_status.h"
 #include "cxd2880_log.h"
+#include "cxd2880_tune_state.h"
 #include "cxd2880_tnrdmd_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_tnrdmd_dvbt_mon.h"
@@ -71,7 +73,36 @@ struct cxd2880_priv {
 	struct mutex iqcap_lock;	/* serialises a capture and its read */
 	struct cxd2880_dbg_cpucmd_state cpucmd;
 	struct mutex cpucmd_lock;	/* serialises a command and its read */
+	seqlock_t tune_lock;	/* set_frontend writes tune, readers copy it */
+	struct cxd2880_tune_snap tune;
 };
+
+/* Copy the tune snapshot; true while a tune holds spi_mutex. */
+static bool cxd2880_tune_peek(struct cxd2880_priv *priv,
+			      struct cxd2880_tune_snap *snap)
+{
+	unsigned int seq;
+
+	do {
+		seq = read_seqbegin(&priv->tune_lock);
+		*snap = priv->tune;
+	} while (read_seqretry(&priv->tune_lock, seq));
+
+	return cxd2880_tune_busy(snap);
+}
+
+/*
+ * A status read that finds a tune running answers without spi_mutex: the
+ * tune keeps it for about a second. The check is made before the read
+ * queues on the mutex; a read that checked just before set_frontend set the
+ * flag can still wait once, everything after it does not.
+ */
+static bool cxd2880_tuning(struct cxd2880_priv *priv)
+{
+	struct cxd2880_tune_snap snap;
+
+	return cxd2880_tune_peek(priv, &snap);
+}
 
 static void cxd2880_debugfs_create(struct cxd2880_priv *priv);
 static void cxd2880_debugfs_remove(struct cxd2880_priv *priv);
@@ -610,6 +641,12 @@ static int cxd2880_read_signal_strength(struct dvb_frontend *fe,
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
 
+	/* No signal yet. An error would make Tvheadend drop the ioctl. */
+	if (cxd2880_tuning(priv)) {
+		*strength = 0;
+		return 0;
+	}
+
 	mutex_lock(priv->spi_mutex);
 	if (c->delivery_system == SYS_DVBT ||
 	    c->delivery_system == SYS_DVBT2) {
@@ -652,6 +689,11 @@ static int cxd2880_read_snr(struct dvb_frontend *fe, u16 *snr)
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
 
+	if (cxd2880_tuning(priv)) {
+		*snr = 0;
+		return 0;
+	}
+
 	mutex_lock(priv->spi_mutex);
 	if (c->delivery_system == SYS_DVBT) {
 		ret = cxd2880_tnrdmd_dvbt_mon_snr(&priv->tnrdmd,
@@ -689,6 +731,11 @@ static int cxd2880_read_ucblocks(struct dvb_frontend *fe, u32 *ucblocks)
 
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
+
+	if (cxd2880_tuning(priv)) {
+		*ucblocks = 0;
+		return 0;
+	}
 
 	mutex_lock(priv->spi_mutex);
 	if (c->delivery_system == SYS_DVBT) {
@@ -1119,6 +1166,7 @@ static int cxd2880_set_frontend(struct dvb_frontend *fe)
 	struct dtv_frontend_properties *c;
 	struct cxd2880_priv *priv;
 	enum cxd2880_dtv_bandwidth bw = CXD2880_DTV_BW_1_7_MHZ;
+	enum cxd2880_dtv_sys sys;
 
 	if (!fe) {
 		pr_err("invalid arg\n");
@@ -1172,15 +1220,34 @@ static int cxd2880_set_frontend(struct dvb_frontend *fe)
 	cxd2880_op_log(tune_log, &priv->spi->dev,
 		"sys:%d freq:%u bw:%d\n",
 		c->delivery_system, c->frequency, bw);
-	mutex_lock(priv->spi_mutex);
 	if (c->delivery_system == SYS_DVBT) {
+		sys = CXD2880_DTV_SYS_DVBT;
+	} else if (c->delivery_system == SYS_DVBT2) {
+		sys = CXD2880_DTV_SYS_DVBT2;
+	} else {
+		pr_err("invalid system\n");
+		return -EINVAL;
+	}
+
+	/*
+	 * Status readers stop queueing on spi_mutex from here: the tune keeps
+	 * it for the AGC settling time. set_frontend runs only in the frontend
+	 * thread, so it is the only writer of priv->tune.
+	 */
+	write_seqlock(&priv->tune_lock);
+	cxd2880_tune_begin(&priv->tune, priv->tnrdmd.state, sys,
+			   c->frequency / 1000, bw);
+	write_sequnlock(&priv->tune_lock);
+
+	mutex_lock(priv->spi_mutex);
+	if (sys == CXD2880_DTV_SYS_DVBT) {
 		priv->tnrdmd.sys = CXD2880_DTV_SYS_DVBT;
 		priv->dvbt_tune_param.center_freq_khz = c->frequency / 1000;
 		priv->dvbt_tune_param.bandwidth = bw;
 		priv->dvbt_tune_param.profile = CXD2880_DVBT_PROFILE_HP;
 		ret = cxd2880_dvbt_tune(&priv->tnrdmd,
 					&priv->dvbt_tune_param);
-	} else if (c->delivery_system == SYS_DVBT2) {
+	} else {
 		priv->tnrdmd.sys = CXD2880_DTV_SYS_DVBT2;
 		priv->dvbt2_tune_param.center_freq_khz = c->frequency / 1000;
 		priv->dvbt2_tune_param.bandwidth = bw;
@@ -1188,12 +1255,12 @@ static int cxd2880_set_frontend(struct dvb_frontend *fe)
 		priv->dvbt2_tune_param.profile = CXD2880_DVBT2_PROFILE_BASE;
 		ret = cxd2880_dvbt2_tune(&priv->tnrdmd,
 					 &priv->dvbt2_tune_param);
-	} else {
-		pr_err("invalid system\n");
-		mutex_unlock(priv->spi_mutex);
-		return -EINVAL;
 	}
 	mutex_unlock(priv->spi_mutex);
+
+	write_seqlock(&priv->tune_lock);
+	cxd2880_tune_end(&priv->tune);
+	write_sequnlock(&priv->tune_lock);
 
 	if (ret)
 		dev_err(&priv->spi->dev,
@@ -1406,6 +1473,13 @@ static int cxd2880_read_status(struct dvb_frontend *fe,
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
 	*status = 0;
+
+	/*
+	 * No lock while tuning. set_frontend has already reset the error
+	 * counters to FE_SCALE_NOT_AVAILABLE, so get_stats has nothing to do.
+	 */
+	if (cxd2880_tuning(priv))
+		return 0;
 
 	if (priv->tnrdmd.state == CXD2880_TNRDMD_STATE_ACTIVE) {
 		mutex_lock(priv->spi_mutex);
@@ -1901,6 +1975,19 @@ static int cxd2880_get_frontend(struct dvb_frontend *fe,
 	if (!fe || !props) {
 		pr_err("invalid arg.");
 		return -EINVAL;
+	}
+
+	/*
+	 * While tuning there is nothing to read: keep the requested
+	 * parameters, and say the signal measures are not available. Leaving
+	 * len at 0 would make Tvheadend fall back to the legacy ioctls.
+	 */
+	if (cxd2880_tuning(fe->demodulator_priv)) {
+		props->strength.len = 1;
+		props->strength.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
+		props->cnr.len = 1;
+		props->cnr.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
+		return 0;
 	}
 
 	/*
@@ -2435,6 +2522,7 @@ static int cxd2880_dbg_status_emit(struct seq_file *m, void *v, bool fast)
 {
 	struct cxd2880_priv *priv = m->private;
 	struct cxd2880_tnrdmd *t = &priv->tnrdmd;
+	struct cxd2880_tune_snap tune;
 	char line[64];
 	u16 cpu = 0;
 	int ret, val = 0;
@@ -2443,9 +2531,19 @@ static int cxd2880_dbg_status_emit(struct seq_file *m, void *v, bool fast)
 	/*
 	 * Rate limit: the slot is claimed under spi_mutex so concurrent
 	 * readers cannot both see an expired deadline, and the sleep happens
-	 * with the lock released.
+	 * with the lock released. A tune keeps the mutex for about a second:
+	 * then the snapshot says what is being tuned and "tuning=1", without
+	 * waiting for it and without the monitors.
 	 */
 	for (;;) {
+		if (cxd2880_tune_peek(priv, &tune)) {
+			ret = cxd2880_dbg_tuning_format(line, sizeof(line),
+							&tune);
+			if (ret < 0)
+				return ret;
+			seq_puts(m, line);
+			return 0;
+		}
 		if (mutex_lock_interruptible(priv->spi_mutex))
 			return -EINTR;
 		wait_ms = cxd2880_dbg_status_claim(ktime_to_ms(ktime_get()),
@@ -2812,6 +2910,7 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 	priv->spi_device.spi = cfg->spi;
 	mutex_init(&priv->iqcap_lock);
 	mutex_init(&priv->cpucmd_lock);
+	seqlock_init(&priv->tune_lock);
 
 	memcpy(&fe->ops, &cxd2880_dvbt_t2_ops,
 	       sizeof(struct dvb_frontend_ops));
