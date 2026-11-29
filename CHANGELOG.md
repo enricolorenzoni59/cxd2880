@@ -26,6 +26,14 @@ All notable changes to this project are documented here. The format follows
   `DTV_TUNE` that follows reports no lock instead of failing with `-EINVAL`
   and logging `cxd2880_read_status: failed. sys = N`. A sync state read that
   fails for any other reason is still an error, now with its return code.
+- Status reads no longer wait for a tune. A tune holds the SPI lock for about
+  a second (the AGC settling time), and `FE_READ_STATUS`, the DVBv5
+  statistics, the legacy signal/SNR/UCB reads and the debugfs `status` and
+  `status_fast` files queued behind it; Tvheadend, which reads the status
+  under its global lock, froze for that second on every tune while it
+  scanned. During a tune they now answer at once: no lock, statistics
+  `FE_SCALE_NOT_AVAILABLE`, legacy values 0, and a debugfs snapshot with the
+  parameters being tuned and `tuning=1`. Outside a tune nothing changes.
 
 ## [v1.4.1-rebuild.2] - 2026-11-28
 
