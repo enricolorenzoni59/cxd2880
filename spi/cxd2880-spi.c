@@ -11,6 +11,7 @@
 
 #include <linux/debugfs.h>
 #include <linux/spi/spi.h>
+#include <linux/property.h>
 #include <linux/regulator/consumer.h>
 #include <linux/ktime.h>
 #include <linux/seq_file.h>
@@ -21,6 +22,7 @@
 #include <media/dvb_frontend.h>
 #include "cxd2880.h"
 #include "cxd2880_dbg_tsraw.h"
+#include "cxd2880_spi_adapter.h"
 #include "cxd2880_spi_filters.h"
 
 #define BURST_WRITE_MAX 128
@@ -683,6 +685,10 @@ static const struct file_operations cxd2880_spi_dbg_tsraw_fops = {
 static int
 cxd2880_spi_probe(struct spi_device *spi)
 {
+	short adapter_number[2] = { -1, -1 };
+	short *adapter_request;
+	u32 property_nr = 0;
+	int property_ret;
 	int ret;
 	struct cxd2880_dvb_spi *dvb_spi = NULL;
 	struct cxd2880_config config;
@@ -716,11 +722,30 @@ cxd2880_spi_probe(struct spi_device *spi)
 	config.spi = spi;
 	config.spi_mutex = &dvb_spi->spi_mutex;
 
+	/*
+	 * The DVB core hands out the lowest free adapter number in probe order,
+	 * so two HATs can swap /dev/dvb/adapter0 between reloads. Ask for a
+	 * specific number instead: the overlay names it, and without one the
+	 * SPI bus number keeps spi0 -> adapter0 and spi1 -> adapter1. An
+	 * adapter_nr= on the module command line still wins.
+	 */
+	adapter_request = adapter_nr;
+	if (adapter_nr[0] == -1) {
+		property_ret = device_property_read_u32(&spi->dev,
+							"sony,dvb-adapter-nr",
+							&property_nr);
+		adapter_number[0] = cxd2880_adapter_nr(spi->controller->bus_num,
+						       property_ret,
+						       property_nr);
+		adapter_request = adapter_number;
+	}
+	pr_info("adapter number requested: %d\n", adapter_request[0]);
+
 	ret = dvb_register_adapter(&dvb_spi->adapter,
 				   "CXD2880",
 				   THIS_MODULE,
 				   &spi->dev,
-				   adapter_nr);
+				   adapter_request);
 	if (ret < 0) {
 		pr_err("dvb_register_adapter() failed\n");
 		goto fail_adapter;
