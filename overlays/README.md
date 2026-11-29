@@ -33,6 +33,21 @@ takes BCM GPIO numbers. Each HAT gets its own driver state, so the adapters are
 numbered independently.
 [Overlay parameters][params]
 
+## Which adapter is which
+
+Both overlays set `sony,dvb-adapter-nr`: `tv-hat-spi0` asks for
+`/dev/dvb/adapter0`, `tv-hat-spi1` for `adapter1`. Without that property the
+driver asks for the SPI bus number, which gives the same mapping, but the
+property makes it explicit and lets an overlay choose a different number:
+
+```dts
+sony,dvb-adapter-nr = <2>;
+```
+
+The number only takes effect if it is free; when it is taken the DVB core falls
+back to the lowest free one. `adapter_nr=` on the module command line still
+overrides both, and with it the old "lowest free" behaviour comes back.
+
 ## Explicit SPI0 overlay
 
 `tv-hat-spi0` adds a tuner on SPI0 CE0 for the case where the device tree leaves
