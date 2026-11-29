@@ -62,6 +62,22 @@ refusing to install: vermagic ... does not match ...
 `KDIR` on both, and build before installing. For a tree that does not record
 `include/config/kernel.release`, pass `KVER` to both.
 
+## `/dev/dvb/adapterN` points at the other HAT
+
+Two HATs used to swap numbers across a reload: the DVB core assigned the lowest
+free number in probe order. Since 1.4.1+rebuild.3 the driver asks for a
+specific one — `spi0.0` is `adapter0`, `spi1.0` is `adapter1`, from the
+`sony,dvb-adapter-nr` property in the overlays or the SPI bus number when the
+property is absent.
+
+After upgrading from an older package the swap can therefore happen **once**,
+in either direction; check which aerial tvheadend (or any script) now sees on
+each adapter and leave it alone from then on. `dmesg | grep 'adapter number
+requested'` says what the driver asked for, and `readlink -f
+/sys/class/dvb/dvb0.frontend0/device` which SPI device it got.
+
+If you want the old behaviour back, `modprobe cxd2880_spi adapter_nr=-1`.
+
 ## Lock but no picture
 
 `dvb-fe-tool -m` reports a lock, the transport stream is empty.
