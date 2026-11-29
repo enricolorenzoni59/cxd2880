@@ -32,6 +32,8 @@ TESTS = (
     (Path("tests/test_register_io.c"), (COMMON, DEVIO_SPI, IO, TNRDMD_MON),
      (Path("tests/test_monitor.c"),)),
     (Path("tests/test_integ.c"), (INTEG,), ()),
+    # cxd2880_log.h is a macro: nothing to measure, the test checks its expansion.
+    (Path("tests/test_log.c"), (), ()),
     (Path("tests/test_spi_device.c"), (SPI_DEVICE,), ()),
     (Path("tests/test_tnrdmd_mon.c"), (TNRDMD_MON, COMMON), ()),
     (Path("tests/test_dvbt_mon.c"), (DVBT_MON, COMMON, TNRDMD_MON), ()),
