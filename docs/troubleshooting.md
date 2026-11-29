@@ -78,6 +78,35 @@ requested'` says what the driver asked for, and `readlink -f
 
 If you want the old behaviour back, `modprobe cxd2880_spi adapter_nr=-1`.
 
+## Seeing every tune in `dmesg`
+
+The driver does not log successful tunes by default: Tvheadend tunes
+continuously while it scans, and one line per tune used to push everything
+else out of the ring buffer. A failed tune is always logged
+(`cxd2880 spi0.0: tune failed ...`).
+
+To see each tune, lock and status race, set `tune_log`:
+
+```sh
+echo 1 | sudo tee /sys/module/cxd2880/parameters/tune_log   # now
+echo 0 | sudo tee /sys/module/cxd2880/parameters/tune_log   # back to quiet
+sudo modprobe cxd2880 tune_log=1                            # from load
+```
+
+The lines then come at info level, tagged with the SPI device:
+
+```
+cxd2880 spi0.0: sys:16 freq:546000000 bw:8
+cxd2880 spi0.0: tune result 0
+cxd2880 spi0.0: sys:3 waits for its tune, tuned to 2
+```
+
+The last one is a status read that fell between Tvheadend's
+`DTV_DELIVERY_SYSTEM` and its `DTV_TUNE`: it reports no lock and is not an
+error. On a kernel with `CONFIG_DYNAMIC_DEBUG` the same messages are also
+`dev_dbg` callsites; Raspberry Pi OS builds without it, so there `tune_log`
+is the only switch. Leave it off on a scanning host.
+
 ## Lock but no picture
 
 `dvb-fe-tool -m` reports a lock, the transport stream is empty.

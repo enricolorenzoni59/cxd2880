@@ -87,6 +87,19 @@ cat /sys/kernel/debug/cxd2880/spi0.0/status
 cat /sys/kernel/debug/cxd2880_spi/spi0.0/ts
 ```
 
+To try a build without installing it, stop whatever holds the frontends
+(Tvheadend, dvb-monitor), then:
+
+```sh
+sudo modprobe -r cxd2880_spi cxd2880   # also unloads dvb_core when unused
+sudo modprobe dvb_core                 # insmod does not resolve dependencies
+sudo insmod kmod/cxd2880.ko
+sudo insmod spi/cxd2880-spi.ko
+```
+
+and `sudo rmmod cxd2880_spi cxd2880 && sudo modprobe cxd2880_spi` to go back
+to the installed modules.
+
 Record the board, `uname -r`, the module stamp and the output before and
 after; that is what the pull request template asks for, and what
 [status](status.md) records per release.
