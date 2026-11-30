@@ -18,6 +18,10 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: image-digests
+  cancel-in-progress: false
+
 jobs:
   digests:
     runs-on: ubuntu-latest
@@ -42,6 +46,12 @@ jobs:
             pinned=${entry#*@}
             repo=${ref%%:*}
             tag=${ref#*:}
+            case "$repo" in
+            */*)
+              echo "skipping $ref: only Docker Hub official images are checked"
+              continue
+              ;;
+            esac
             if ! current=$(curl -fsSL \
               "https://hub.docker.com/v2/repositories/library/${repo}/tags/${tag}" |
               jq -r .digest); then
@@ -69,12 +79,16 @@ jobs:
             echo "image is left unpinned; it does not check the digest."
           } > /tmp/body
 
+          # The search narrows on the server: --limit applies first, so
+          # filtering a plain list locally would miss the issue once the
+          # tracker has more than a page of open issues and open a duplicate.
           title='CI container images moved'
-          number=$(gh issue list --state open --json number,title |
+          number=$(gh issue list --state open --search "in:title:\"$title\"" \
+            --limit 100 --json number,title |
             jq -r --arg t "$title" '.[] | select(.title == $t) | .number' |
             head -1)
           if [ -n "$number" ]; then
             gh issue comment "$number" --body-file /tmp/body
           else
-            gh issue create --title "$title" --label ci --body-file /tmp/body
+            gh issue create --title "$title" --label dependencies --body-file /tmp/body
           fi
