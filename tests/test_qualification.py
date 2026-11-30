@@ -160,7 +160,12 @@ class FixtureTests(unittest.TestCase):
         status_file = self.root / "status_fast"
         status_file.write_text("ts_lock=1\nsys=2\n")
         result = qualify.capture(
-            [sys.executable, "-c", "import os; os.write(1, b'x' * 188)"],
+            lambda output: [
+                sys.executable, "-c",
+                "import os, sys; print('zap diagnostic'); "
+                "os.write(int(sys.argv[1].rsplit('/', 1)[1]), b'x' * 188)",
+                output,
+            ],
             600, stats_file, status_file, lambda: None,
         )
         self.assertEqual(result["transport"]["sync_errors"], 1)
@@ -183,16 +188,21 @@ import time
 stats = Path(sys.argv[1])
 stats.write_text(stats.read_text().replace("pkts=0", "pkts=10000"))
 data = Path(sys.argv[2]).read_bytes()
+print("fake zap diagnostic", flush=True)
+out = int(Path(sys.argv[3]).name)
+if sys.platform.startswith("linux"):
+    out = os.open(sys.argv[3], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
 for offset in range(0, len(data), 188 * 16):
-    os.write(1, data[offset:offset + 188 * 16])
+    os.write(out, data[offset:offset + 188 * 16])
     time.sleep(0.02)
 """
         result = qualify.capture(
-            [sys.executable, "-c", zap, str(stats_file), str(stream)],
+            lambda output: [sys.executable, "-c", zap, str(stats_file), str(stream), output],
             1, stats_file, status_file, lambda: None,
         )
         self.assertTrue(result["completed"])
         self.assertEqual(result["transport"]["continuity_errors"], 0)
+        self.assertEqual(result["transport"]["sync_errors"], 0)
         self.assertGreater(result["transport"]["pcr_samples"], 1)
         self.assertTrue(result["passed"], result["failures"])
         self.assertEqual(result["ts_delta"]["pkts"], 10000)
