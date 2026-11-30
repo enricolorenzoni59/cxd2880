@@ -100,12 +100,19 @@ struct cxd2880_sysfs_snap {
 };
 
 /*
- * Test the shared status refresh interval using monotonic milliseconds.
- * The caller must hold the slot lock across the check and its own claim.
+ * cxd2880_sysfs_should_refresh - may this read refresh the snapshot?
+ * @now_ms: monotonic time in milliseconds
+ * @last_ms: slot taken by the last refresh; moved when this call wins
+ *
+ * The update has to reach the caller: with the slot copied by value the
+ * limit never engages and every read refreshes. The caller must hold the
+ * lock that also serialises @last_ms, as the debugfs files do.
+ *
+ * Return: true when the snapshot is due and the slot has been taken.
  */
-static inline bool cxd2880_sysfs_should_refresh(s64 now_ms, s64 last_ms)
+static inline bool cxd2880_sysfs_should_refresh(s64 now_ms, s64 *last_ms)
 {
-	return cxd2880_dbg_status_claim(now_ms, &last_ms,
+	return cxd2880_dbg_status_claim(now_ms, last_ms,
 				       CXD2880_DBG_MIN_INTERVAL_MS) == 0;
 }
 
