@@ -12,7 +12,7 @@
  * change. One value per file, newline terminated:
  *
  *   status_version       format version of this group (1)
- *   snapshot_seq         refresh counter, see below
+ *   snapshot_seq         moves on every refresh and every tune transition
  *   tuning               1 while a tune holds the SPI lock
  *   state                demodulator state
  *   delivery_system      DVB API value: 3 DVB-T, 16 DVB-T2
@@ -34,7 +34,9 @@
  * A refresh is: cxd2880_sysfs_begin(), one cxd2880_sysfs_set() per field,
  * and the writer's lock around all of it. Readers copy the whole struct, so
  * snapshot_seq tells a consumer whether the values it read belong to one
- * refresh or straddle two.
+ * refresh or straddle two. A tune moves it too: starting and ending one
+ * changes what the files show, so a reader that brackets its reads with
+ * snapshot_seq cannot accept "ts_lock=1" together with "tuning=1".
  */
 
 #ifndef CXD2880_SYSFS_H
@@ -91,7 +93,7 @@ enum cxd2880_sysfs_field {
 	 BIT(CXD2880_SYSFS_PACKET_ERRORS))
 
 struct cxd2880_sysfs_snap {
-	u32 seq;		/* refreshes so far, printed as snapshot_seq */
+	u32 seq;		/* published changes, printed as snapshot_seq */
 	bool tuning;		/* a tune is running: see cxd2880_sysfs_set_tuning */
 	u32 present;		/* CXD2880_SYSFS_MEASURED bits that hold a value */
 	s64 value[CXD2880_SYSFS_COUNT];
@@ -137,6 +139,12 @@ static inline void cxd2880_sysfs_set(struct cxd2880_sysfs_snap *snap,
 static inline void cxd2880_sysfs_set_tuning(struct cxd2880_sysfs_snap *snap,
 					    bool tuning)
 {
+	/*
+	 * Starting and ending a tune change what the files show, so this is a
+	 * published change like a refresh: a reader bracketing its reads with
+	 * snapshot_seq has to notice it.
+	 */
+	snap->seq++;
 	snap->tuning = tuning;
 	if (!tuning)
 		return;

@@ -153,6 +153,7 @@ static void test_begin_clears(void)
 static void test_tuning(void)
 {
 	struct cxd2880_sysfs_snap snap = { 0 };
+	u32 seq;
 
 	cxd2880_sysfs_begin(&snap);
 	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_STATE, 0, 2);
@@ -163,9 +164,13 @@ static void test_tuning(void)
 
 	/*
 	 * A tune invalidates the measurements: the previous mux was locked,
-	 * this one is not tuned yet.
+	 * this one is not tuned yet. It is a published change: a reader that
+	 * brackets its reads with snapshot_seq sees the sequence move, or it
+	 * could accept the old ts_lock together with tuning=1.
 	 */
+	seq = snap.seq;
 	cxd2880_sysfs_set_tuning(&snap, true);
+	assert(snap.seq != seq);
 	assert(!strcmp(render(&snap, CXD2880_SYSFS_TUNING), "1\n"));
 	assert(!strcmp(render(&snap, CXD2880_SYSFS_TS_LOCK), "0\n"));
 	assert(!strcmp(render(&snap, CXD2880_SYSFS_SYNC_STATE), "0\n"));
@@ -174,7 +179,9 @@ static void test_tuning(void)
 	/* What the tuner is doing (state, frequency) is still the last one. */
 	assert(!strcmp(render(&snap, CXD2880_SYSFS_STATE), "2\n"));
 
+	seq = snap.seq;
 	cxd2880_sysfs_set_tuning(&snap, false);
+	assert(snap.seq != seq);
 	assert(!strcmp(render(&snap, CXD2880_SYSFS_TUNING), "0\n"));
 	assert(!strcmp(render(&snap, CXD2880_SYSFS_TS_LOCK), "0\n"));
 }
