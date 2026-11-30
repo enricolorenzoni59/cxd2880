@@ -1,15 +1,14 @@
 name: Kernel matrix
 
-# Builds both modules against the kernels this fork claims to support. Weekly,
-# not per pull request: preparing a kernel tree dominates the runtime, and a
-# driver does not break on a Tuesday afternoon. The release checklist
-# (docs/qualification.md) requires this workflow green for the candidate
-# commit, so a kernel change cannot reach a tag unnoticed.
+# Builds both modules in the kernel configurations this fork supports.
+# The package workflow calls this matrix for the candidate SHA before release
+# assets can be published. Scheduled and manual runs are also available.
 
 on:
   schedule:
     - cron: '41 5 * * 3'   # Wednesdays, 05:41 UTC
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -23,9 +22,8 @@ jobs:
     defaults:
       run:
         shell: bash
-    # The newest non-LTS is allowed to fail: it is where an API change shows up
-    # first, and a red run would block an unrelated pull request request. The
-    # LTS entries and the Pi headers stay required.
+    # The experimental kernel surfaces API changes early. The LTS entries
+    # and the Pi headers must pass before the package workflow can publish.
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
