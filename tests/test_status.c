@@ -7,6 +7,53 @@
 
 #include "cxd2880_dbg_status.h"
 
+static void test_sfn_fields(void)
+{
+	char out[160];
+	const struct cxd2880_dvbt2_l1pre l1 = {
+		.cell_id = 65535, .network_id = 0x1234, .sys_id = 0xabcd,
+		.tx_id_availability = 0,
+	};
+	const char *ids = "l1pre_cell_id=65535\nl1pre_network_id=4660\n"
+			  "l1pre_sys_id=43981\nl1pre_tx_id_availability=0\n";
+	const char *unavailable = "l1pre_cell_id=na\nl1pre_network_id=na\n"
+				  "l1pre_sys_id=na\nl1pre_tx_id_availability=na\n";
+	struct cxd2880_dbg_echo_sample echo = {
+		.delay = 0xc1c9, .level = 37, .spread = 460,
+	};
+
+	assert(cxd2880_dbg_l1pre_ids_format(out, sizeof(out), 0, &l1) ==
+	       (int)strlen(ids));
+	assert(!strcmp(out, ids));
+	assert(cxd2880_dbg_l1pre_ids_format(out, sizeof(out), -EAGAIN, &l1) ==
+	       (int)strlen(unavailable));
+	assert(!strcmp(out, unavailable));
+	assert(cxd2880_dbg_l1pre_ids_format(out, 16, 0, &l1) == -EINVAL);
+
+	assert(cxd2880_dbg_echo_format(out, sizeof(out), &echo, 0x1fff, true) > 0);
+	assert(!strcmp(out, "echo_present=1\necho_delay_samples=457\n"
+			    "echo_level_raw=37\necho_delay_raw=49609\n"
+			    "echo_spread_samples=460\n"));
+
+	echo.delay = 0x3fff;
+	assert(cxd2880_dbg_echo_format(out, sizeof(out), &echo, 0x3fff, false) > 0);
+	assert(!strcmp(out, "echo_present=0\necho_delay_samples=na\n"
+			    "echo_level_raw=37\necho_delay_raw=16383\n"));
+
+	echo.delay_ret = -EIO;
+	assert(cxd2880_dbg_echo_format(out, sizeof(out), &echo, 0x1fff, true) > 0);
+	assert(!strcmp(out, "echo_present=na\necho_delay_samples=na\n"
+			    "echo_level_raw=37\necho_delay_raw=na\n"
+			    "echo_spread_samples=460\n"));
+
+	echo.level_ret = -ENODATA;
+	echo.spread_ret = -ENODATA;
+	assert(cxd2880_dbg_echo_format(out, sizeof(out), &echo, 0x1fff, true) > 0);
+	assert(!strcmp(out, "echo_present=na\necho_delay_samples=na\n"
+			    "echo_level_raw=na\necho_delay_raw=na\n"
+			    "echo_spread_samples=na\n"));
+}
+
 int main(void)
 {
 	char out[64];
@@ -165,6 +212,8 @@ int main(void)
 	assert(cxd2880_dbg_echo_action(true, false) == CXD2880_DBG_ECHO_OMIT);
 	assert(cxd2880_dbg_echo_action(false, false) == CXD2880_DBG_ECHO_NA);
 	assert(cxd2880_dbg_echo_action(false, true) == CXD2880_DBG_ECHO_READ);
+
+	test_sfn_fields();
 
 	puts("status formatting tests passed.");
 	return 0;
