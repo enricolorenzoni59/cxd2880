@@ -5,10 +5,13 @@
 import os
 from pathlib import Path
 import sys
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import qualify_tv_hat as qualify
 
@@ -119,6 +122,27 @@ class FixtureTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "cxd2880_spi"):
                 qualify.candidate_identity(candidate, modules)
 
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "requires dpkg-deb")
+    def test_candidate_reads_a_real_deb(self):
+        version = "1.4.1+rebuild.117.g7179ddc"
+        control = self.root / "package/DEBIAN/control"
+        control.parent.mkdir(parents=True)
+        control.write_text(
+            f"Package: cxd2880-kmod-dkms\nVersion: {version}\n"
+            "Architecture: all\nMaintainer: Fixture <fixture@example.com>\n"
+            "Description: TV HAT qualification test fixture\n"
+        )
+        candidate = self.root / "candidate.deb"
+        subprocess.run(
+            ["dpkg-deb", "--build", str(control.parents[1]), str(candidate)],
+            check=True, capture_output=True,
+        )
+        modules = self.root / "module"
+        for name in ("cxd2880", "cxd2880_spi"):
+            (modules / name).mkdir(parents=True)
+            (modules / name / "version").write_text(version + "\n")
+        self.assertEqual(qualify.candidate_identity(candidate, modules)["version"], version)
+
     def test_capture_exits_when_zap_stops_early(self):
         stats_file = self.root / "ts"
         stats_file.write_text("\n".join(f"{key}=0" for key in qualify.TS_COUNTERS))
@@ -131,6 +155,38 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(result["transport"]["sync_errors"], 1)
         self.assertFalse(result["completed"])
         self.assertIn("exited", result["error"])
+
+    def test_capture_records_completed_stream_and_counter_advance(self):
+        stats_file = self.root / "ts"
+        stats_file.write_text("\n".join(f"{key}=0" for key in qualify.TS_COUNTERS))
+        status_file = self.root / "status_fast"
+        status_file.write_text("ts_lock=1\nsys=2\n")
+        stream = self.root / "input.ts"
+        stream.write_bytes(b"".join(packet(100, i % 16, pcr=9000 * i)
+                                    for i in range(4096)))
+        zap = """
+import os
+from pathlib import Path
+import sys
+import time
+stats = Path(sys.argv[1])
+stats.write_text(stats.read_text().replace("pkts=0", "pkts=10000"))
+data = Path(sys.argv[2]).read_bytes()
+for offset in range(0, len(data), 188 * 16):
+    os.write(1, data[offset:offset + 188 * 16])
+    time.sleep(0.02)
+"""
+        result = qualify.capture(
+            [sys.executable, "-c", zap, str(stats_file), str(stream)],
+            1, stats_file, status_file, lambda: None,
+        )
+        self.assertTrue(result["completed"])
+        self.assertEqual(result["transport"]["continuity_errors"], 0)
+        self.assertGreater(result["transport"]["pcr_samples"], 1)
+        self.assertTrue(result["passed"], result["failures"])
+        self.assertEqual(result["ts_delta"]["pkts"], 10000)
+        self.assertGreaterEqual(result["lock_samples"], 2)
+        self.assertEqual(result["status_fast"]["sys"], "2")
 
     def test_kernel_log_selects_warning_and_tracks_loss(self):
         records = iter([

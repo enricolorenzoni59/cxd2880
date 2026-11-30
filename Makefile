@@ -85,6 +85,7 @@ check:
 	sh tests/test_postinst.sh
 	sh tests/test_log_levels.sh
 	sh tests/test_workflows.sh
+	python3 tests/test_qualification.py
 
 # Build the source-only .deb twice and compare: needs dpkg-deb.
 check-deb:
