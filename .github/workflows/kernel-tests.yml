@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'kmod/**'
+      - 'spi/**'
       - 'tests/test_monitor.c'
       - 'tests/kernel/**'
       - '.github/workflows/kernel-tests.yml'
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - 'kmod/**'
+      - 'spi/**'
       - 'tests/test_monitor.c'
       - 'tests/kernel/**'
       - '.github/workflows/kernel-tests.yml'
@@ -46,7 +48,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential flex libelf-dev libssl-dev qemu-system-x86
 
-      - name: Run the monitor tests in an instrumented kernel
+      - name: Run the monitor and TS tests in an instrumented kernel
         env:
           KUNIT_CONFIG: ${{ matrix.config }}
         run: |
@@ -64,11 +66,14 @@ jobs:
           cp "$GITHUB_WORKSPACE"/kmod/cxd2880_{common,tnrdmd_mon}.c "$suite/"
           cp "$GITHUB_WORKSPACE"/kmod/cxd2880_{common,dtv,dvbt,dvbt2,io,tnrdmd,tnrdmd_mon}.h "$suite/"
           cp "$GITHUB_WORKSPACE/tests/test_monitor.c" "$GITHUB_WORKSPACE/tests/kernel/Makefile" "$suite/"
+          cp "$GITHUB_WORKSPACE"/spi/cxd2880-spi.c "$GITHUB_WORKSPACE"/spi/cxd2880_spi_{adapter,filters}.h "$suite/"
+          cp "$GITHUB_WORKSPACE"/kmod/cxd2880{,_dbg_tsraw,_dbg_cmd}.h "$suite/"
+          cp "$GITHUB_WORKSPACE/tests/kernel/test_ts_spi.c" "$suite/"
           printf '\nobj-y += cxd2880/\n' >> lib/kunit/Makefile
 
           if ! python3 tools/testing/kunit/kunit.py run --arch=x86_64 --jobs="$(nproc)" \
             --kunitconfig="$GITHUB_WORKSPACE/tests/kernel/$KUNIT_CONFIG.kunitconfig" \
-            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" cxd2880-monitor; then
+            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" 'cxd2880-*'; then
             # kunit.py keeps QEMU's stderr to itself; without it "no KTAP
             # output" says nothing about why the kernel never booted.
             echo "--- test.log"
@@ -76,13 +81,14 @@ jobs:
             echo "--- qemu, stderr visible"
             timeout 120 qemu-system-x86_64 -nodefaults -m 1024 \
               -kernel .kunit-cxd2880/arch/x86/boot/bzImage \
-              -append 'kunit.filter_glob=cxd2880-monitor kunit.enable=1 console=ttyS0 kunit_shutdown=reboot' \
+              -append 'kunit.filter_glob=cxd2880-* kunit.enable=1 console=ttyS0 kunit_shutdown=reboot' \
               -no-reboot -nographic -serial stdio -bios qboot.rom -smp 2 2>&1 | tail -40 || true
             echo "--- qemu $(qemu-system-x86_64 --version | head -1)"
             exit 1
           fi
           log=.kunit-cxd2880/test.log
-          test -s "$log"
+          grep -E '^.*ok [0-9]+ cxd2880-monitor$' "$log"
+          grep -E '^.*ok [0-9]+ cxd2880-ts-spi$' "$log"
           if [ "$KUNIT_CONFIG" = monitor-kcsan ]; then
             grep -F 'kcsan: enabled early' "$log"
           fi
