@@ -13,6 +13,8 @@ code contains, not what was measured.
 | Multi-PLP streams | not verified | the API selects the active PLP; no test on `main` covers a multi-PLP mux |
 | SFN echo diagnostics | works | `status` reports the strongest echo delay and its raw level for DVB-T and DVB-T2; the transmitter identity is not exposed |
 | DVBv5 statistics refresh | works | `get_frontend()` refreshes the counters, so clients that only poll `FE_GET_PROPERTY` see live values |
+| Status reads during a tune | works | they answer at once instead of waiting for the ~1 s AGC settling: no lock, statistics `FE_SCALE_NOT_AVAILABLE`, `tuning=1` in debugfs |
+| `tune_log` module parameter | works | per-tune, per-lock and status-race messages at info level on demand, off by default |
 | Per-attach state, several HATs | works | one driver instance per SPI device |
 | SPI clock from the device tree | works | `spi-max-frequency`, clamped to what the controller allows |
 | Out-of-tree build, kernel 6.6+ | works | needs `linux/int_log.h` |
@@ -83,14 +85,16 @@ max_backlog=114
 | 2026-11-24 | `49546c4` (previous history) | Raspberry Pi 4B + TV HAT | Raspberry Pi OS, `6.18.50+rpt-rpi-v8` | `1.4.1+azc.34.g49546c4` (withdrawn) | DKMS installed, frontend locked at 529.833 MHz |
 | 2026-11-27 | `447f505` | Raspberry Pi 4B Rev 1.5 + TV HAT | Debian 13, `6.18.50+rpt-rpi-v8` | `1.4.1+rebuild.80.g447f505` | DVB-T (490 MHz) and DVB-T2 (545.833 MHz) locked; ten-minute capture 34.8 Mbit/s, 0 continuity errors, 0 PCR gaps; upgrade from `1.4.1+azc.35`, rollback to `1.4.1+rebuild.0` and `dpkg -r` all clean |
 | 2026-11-28 | `54d4b73` | Raspberry Pi 4B Rev 1.2 + TV HAT (rpi244) | Debian 13, `6.12.62+rpt-rpi-v8` | `1.4.1+rebuild.104.ge0a1df3` | Echo fields in `status`: DVB-T 674 MHz gives 609 then 611 samples (66.6 µs), DVB-T2 626 MHz gives -1656 (-181.1 µs), `na` without lock, absent from `status_fast`, stream uninterrupted |
+| 2026-11-29 | `b300e07` | Raspberry Pi 4B + TV HAT (rpi4-azc) and two boards with two HATs (rpi251, rpi244) | Debian 13, `6.12.62+rpt-rpi-v8`; Raspberry Pi OS, `6.18.50+rpt-rpi-v8` | `1.4.1+rebuild.107.gb300e07` | Adapter numbers: the SPI bus fallback over three reloads on rpi4-azc, the overlay property applied at runtime there (adapter 7, then back to 0), and three reloads on each dual-HAT board with `adapter0 = spi0.0` and `adapter1 = spi1.0` every time |
+| 2026-11-30 | `9ad2a50` | Raspberry Pi 4B Rev 1.5 + two TV HATs (rpi251) | Raspberry Pi OS, `6.12.62+rpt-rpi-v8` | branch build of #107, version not recorded | No more ~1 s stalls in Tvheadend while scanning, each one 1 s after a tune; `status_fast` reports `tuning=1` during a tune and the normal fields right after |
 
 The 2026-11-27 run covered the build and install path, both delivery systems,
 a ten-minute capture and the debugfs files, with `status` and `status_fast`
-agreeing with `dvb-fe-tool`. Still open before the first tag, as listed in
-[qualification](qualification.md) and tracked in issue #40: the 24-hour soak,
-the second HAT on SPI1 and a multi-PLP multiplex.
+agreeing with `dvb-fe-tool`. Still open, as listed in
+[qualification](qualification.md) and tracked in issue #40: the 24-hour soak
+and a multi-PLP multiplex (none receivable here).
 
 `main` is otherwise validated in CI: the build, the package, the DKMS install
-over the bundled modules, the host tests and KUnit. The first
-`v1.4.1-rebuild.N` release has to record its own row here before it is tagged,
-as described in [releases](releases.md).
+over the bundled modules, the host tests and KUnit. Each release records the
+build that was verified on a board, as described in
+[releases](releases.md).

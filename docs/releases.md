@@ -78,6 +78,15 @@ Outside a git checkout there is no commit timestamp: `build-deb.sh` falls back
 to the current time and the version to `1.4.1+rebuild.0`, so a build from an
 unpacked tarball is not bit-identical.
 
+A `git worktree` is not a checkout for this purpose either: its `.git` is a
+file pointing into the main repository's `.git/worktrees/<name>`, and that
+path does not exist inside a container or a copy of the tree, so the version
+falls back the same way. It is easy to miss because everything else about the
+package is correct: it installs, DKMS builds and the driver works, only the
+stamp and the version are wrong. When building a package by hand, clone from
+a `git bundle` (or a plain clone), and check the `.deb` name before
+installing it.
+
 ## Verify a download
 
 ```sh

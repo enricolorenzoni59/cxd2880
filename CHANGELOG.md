@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [v1.4.1-rebuild.4] - 2026-11-30
+
 ### Added
 
 - `tune_log` parameter of `cxd2880` (default off, writable at runtime through
@@ -34,6 +36,17 @@ All notable changes to this project are documented here. The format follows
   scanned. During a tune they now answer at once: no lock, statistics
   `FE_SCALE_NOT_AVAILABLE`, legacy values 0, and a debugfs snapshot with the
   parameters being tuned and `tuning=1`. Outside a tune nothing changes.
+
+## [v1.4.1-rebuild.3] - 2026-11-29
+
+### Fixed
+
+- `/dev/dvb/adapterN` follows the HAT instead of probe order: each SPI device
+  asks the DVB core for a specific number, from `sony,dvb-adapter-nr` in the
+  `tv-hat-spiN` overlays and from the SPI bus number otherwise, so two HATs no
+  longer swap adapters after a reload. `adapter_nr=` on the module command
+  line still wins and brings back the old order;
+  `dmesg | grep 'adapter number requested'` says what was asked for.
 
 ## [v1.4.1-rebuild.2] - 2026-11-28
 
