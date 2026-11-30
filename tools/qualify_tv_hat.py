@@ -3,6 +3,7 @@
 """Qualify the installed CXD2880 DKMS candidate on a reserved TV HAT."""
 
 import argparse
+from contextlib import contextmanager
 import errno
 import hashlib
 import json
@@ -206,7 +207,27 @@ def stop_capture(process):
             process.wait()
 
 
-def capture(command, seconds, ts_file, status_file, sample_kernel):
+@contextmanager
+def capture_stream(command_for_output):
+    # libdvbv5 can write diagnostics to stdout even when zap is silent.
+    # Give its recording file a separate inherited pipe.
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb", buffering=0) as stream:
+        try:
+            process = subprocess.Popen(
+                command_for_output(f"/dev/fd/{write_fd}"),
+                pass_fds=(write_fd,), stdout=2,
+            )
+        finally:
+            os.close(write_fd)
+        with process:
+            try:
+                yield process, stream
+            finally:
+                stop_capture(process)
+
+
+def capture(command_for_output, seconds, ts_file, status_file, sample_kernel):
     analyzer = TransportStats()
     before = read_fields(ts_file)
     status = {}
@@ -216,41 +237,38 @@ def capture(command, seconds, ts_file, status_file, sample_kernel):
     tune_deadline = time.monotonic() + 30
     error = None
     complete = False
-    with subprocess.Popen(command, stdout=subprocess.PIPE) as zap:
-        try:
-            while True:
-                now = time.monotonic()
-                if started is not None and (now >= next_sample or now >= deadline):
-                    status = read_fields(status_file)
-                    lock_samples += 1
-                    unlocked_samples += status.get("ts_lock") != "1"
-                    next_sample = now + 5
-                sample_kernel()
-                if last_data is not None and now - last_data >= 5:
-                    error = "no TS data arrived for five seconds during capture"
-                    break
-                if started is not None and now >= deadline:
-                    complete = True
-                    break
-                remaining = (deadline if started is not None else tune_deadline) - now
-                if remaining <= 0:
-                    error = "no TS data arrived within the tune timeout"
-                    break
-                if not select.select([zap.stdout], [], [], min(1, remaining))[0]:
-                    continue
-                chunk = os.read(zap.stdout.fileno(), TS_SIZE * 512)
-                if not chunk:
-                    error = f"dvbv5-zap exited early (status {zap.wait(timeout=5)})"
-                    break
-                last_data = time.monotonic()
-                if started is None:
-                    started = last_data
-                    deadline = started + seconds
-                analyzer.feed(chunk)
-            elapsed = time.monotonic() - started if started is not None else 0
-            after = read_fields(ts_file)
-        finally:
-            stop_capture(zap)
+    with capture_stream(command_for_output) as (zap, stream):
+        while True:
+            now = time.monotonic()
+            if started is not None and (now >= next_sample or now >= deadline):
+                status = read_fields(status_file)
+                lock_samples += 1
+                unlocked_samples += status.get("ts_lock") != "1"
+                next_sample = now + 5
+            sample_kernel()
+            if last_data is not None and now - last_data >= 5:
+                error = "no TS data arrived for five seconds during capture"
+                break
+            if started is not None and now >= deadline:
+                complete = True
+                break
+            remaining = (deadline if started is not None else tune_deadline) - now
+            if remaining <= 0:
+                error = "no TS data arrived within the tune timeout"
+                break
+            if not select.select([stream], [], [], min(1, remaining))[0]:
+                continue
+            chunk = os.read(stream.fileno(), TS_SIZE * 512)
+            if not chunk:
+                error = f"dvbv5-zap exited early (status {zap.wait(timeout=5)})"
+                break
+            last_data = time.monotonic()
+            if started is None:
+                started = last_data
+                deadline = started + seconds
+            analyzer.feed(chunk)
+        elapsed = time.monotonic() - started if started is not None else 0
+        after = read_fields(ts_file)
 
     transport = analyzer.result(elapsed)
     ts_delta = ts_counter_delta(before, after)
@@ -304,12 +322,13 @@ def run(args):
     try:
         os.lseek(fd, 0, os.SEEK_END)
         captures = []
+        zap = ["dvbv5-zap", "-a", str(adapter), "-f", str(frontend),
+               "-d", "0", "-c", str(args.channels), "-s", "-s", "-P", "-r"]
         for channel in args.channel:
-            command = ["dvbv5-zap", "-a", str(adapter), "-f", str(frontend),
-                       "-d", "0", "-c", str(args.channels), "-s", "-s",
-                       "-P", "-r", "-o", "-", "--", channel]
-            result = capture(command, args.seconds, ts_file, status_file,
-                             lambda: kernel_warnings.sample(fd))
+            result = capture(
+                lambda output: [*zap, "-o", output, "--", channel],
+                args.seconds, ts_file, status_file, lambda: kernel_warnings.sample(fd),
+            )
             captures.append({"channel": channel, **result})
         kernel_warnings.sample(fd)
     finally:
@@ -341,7 +360,7 @@ def parse_args():
     parser.add_argument("--channels", required=True, type=Path,
                         help="local dvbv5-zap channel configuration")
     parser.add_argument("--channel", required=True, action="append",
-                        help="channel name or frequency from --channels (repeatable in smoke mode)")
+                        help="named entry in --channels (repeatable in smoke mode)")
     parser.add_argument("--mode", choices=("smoke", "soak"), default="smoke")
     parser.add_argument("--seconds", type=int, help="override capture duration per channel")
     parser.add_argument("--debugfs", type=Path, default=Path("/sys/kernel/debug"),
