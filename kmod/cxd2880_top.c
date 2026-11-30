@@ -14,6 +14,7 @@
 #include <linux/math64.h>
 #include <linux/property.h>
 #include <linux/seqlock.h>
+#include <linux/sysfs.h>
 #include <linux/seq_file.h>
 #include <linux/spi/spi.h>
 #include <linux/vmalloc.h>
@@ -41,6 +42,7 @@
 #include "cxd2880_tnrdmd_dvbt.h"
 #include "cxd2880_devio_spi.h"
 #include "cxd2880_spi_device.h"
+#include "cxd2880_sysfs.h"
 #include "cxd2880_tnrdmd_driver_version.h"
 
 /* Per-tune messages at info level; see cxd2880_op_log() in cxd2880_log.h. */
@@ -48,6 +50,15 @@ static bool tune_log;
 module_param(tune_log, bool, 0644);
 MODULE_PARM_DESC(tune_log,
 		 "Log each tune, lock and status race at info level (default: debug)");
+
+struct cxd2880_priv;
+
+/* One attribute of the cxd2880/ group: show() finds its device and field. */
+struct cxd2880_sysfs_attr {
+	struct device_attribute attr;
+	struct cxd2880_priv *priv;
+	enum cxd2880_sysfs_field field;
+};
 
 struct cxd2880_priv {
 	struct cxd2880_tnrdmd tnrdmd;
@@ -75,6 +86,13 @@ struct cxd2880_priv {
 	struct mutex cpucmd_lock;	/* serialises a command and its read */
 	seqlock_t tune_lock;	/* set_frontend writes tune, readers copy it */
 	struct cxd2880_tune_snap tune;
+	seqlock_t sysfs_lock;	/* publishes the sysfs snapshot */
+	struct cxd2880_sysfs_snap sysfs;
+	s64 sysfs_last_ms;	/* the 200 ms slot shared with debugfs */
+	struct cxd2880_sysfs_attr *sysfs_attrs;
+	struct attribute **sysfs_group_attrs;
+	struct attribute_group sysfs_group;
+	bool sysfs_group_created;
 };
 
 /* Copy the tune snapshot; true while a tune holds spi_mutex. */
@@ -102,6 +120,196 @@ static bool cxd2880_tuning(struct cxd2880_priv *priv)
 	struct cxd2880_tune_snap snap;
 
 	return cxd2880_tune_peek(priv, &snap);
+}
+
+static void cxd2880_sysfs_publish(struct cxd2880_priv *priv,
+				  const struct cxd2880_sysfs_snap *snap)
+{
+	write_seqlock(&priv->sysfs_lock);
+	priv->sysfs = *snap;
+	write_sequnlock(&priv->sysfs_lock);
+}
+
+/* A tune starts or ends: the snapshot says the measurements are not current. */
+static void cxd2880_sysfs_tuning(struct cxd2880_priv *priv, bool tuning)
+{
+	write_seqlock(&priv->sysfs_lock);
+	cxd2880_sysfs_set_tuning(&priv->sysfs, tuning);
+	write_sequnlock(&priv->sysfs_lock);
+}
+
+/* The DVBv5 counters are only meaningful once the path has read them. */
+static void cxd2880_sysfs_set_counter(struct cxd2880_sysfs_snap *snap,
+				      enum cxd2880_sysfs_field field,
+				      const struct dtv_fe_stats *stats)
+{
+	bool valid = stats->stat[0].scale == FE_SCALE_COUNTER;
+
+	cxd2880_sysfs_set(snap, field, valid ? 0 : -EINVAL,
+			  stats->stat[0].uvalue);
+}
+
+/*
+ * Refresh the sysfs snapshot. The monitors go over SPI, so this runs under
+ * spi_mutex and at most once per CXD2880_DBG_MIN_INTERVAL_MS, from the status
+ * path that is reading the frontend anyway. The attributes only copy the
+ * published struct: a reader never waits for any of this.
+ *
+ * @sync, @ts_lock, @unlock come from the sync monitor read_status just made.
+ */
+static void cxd2880_sysfs_refresh(struct cxd2880_priv *priv,
+				  struct dtv_frontend_properties *c,
+				  u8 sync, u8 ts_lock, u8 unlock)
+{
+	struct cxd2880_tnrdmd *t = &priv->tnrdmd;
+	struct cxd2880_sysfs_snap snap;
+	unsigned int seq;
+	s64 khz;
+	u16 cpu = 0;
+	u32 err = 0;
+	int ret, val = 0;
+
+	/* Seed the sequence from what is published: begin() moves it. */
+	do {
+		seq = read_seqbegin(&priv->sysfs_lock);
+		snap = priv->sysfs;
+	} while (read_seqretry(&priv->sysfs_lock, seq));
+	cxd2880_sysfs_begin(&snap);
+
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_STATE, 0, t->state);
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_DELIVERY_SYSTEM, 0,
+			  c->delivery_system);
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_FREQUENCY_KHZ, 0,
+			  c->frequency / 1000);
+	khz = cxd2880_sysfs_bandwidth_khz(t->bandwidth);
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_BANDWIDTH_KHZ,
+			  khz ? 0 : -EINVAL, khz);
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_SYNC_STATE, 0, sync);
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_TS_LOCK, 0, ts_lock);
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_UNLOCK_DETECTED, 0, unlock);
+
+	ret = cxd2880_tnrdmd_mon_internal_cpu_status(t, &cpu);
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_CPU_STATUS, ret, cpu);
+
+	ret = cxd2880_tnrdmd_mon_rf_lvl(t, &val);
+	cxd2880_sysfs_set(&snap, CXD2880_SYSFS_RF_LEVEL_MDBM, ret, val);
+
+	if (t->sys == CXD2880_DTV_SYS_DVBT) {
+		ret = cxd2880_tnrdmd_dvbt_mon_carrier_offset(t, &val);
+		cxd2880_sysfs_set(&snap, CXD2880_SYSFS_CARRIER_OFFSET_HZ,
+				  ret, val);
+		ret = cxd2880_tnrdmd_dvbt_mon_sampling_offset(t, &val);
+		cxd2880_sysfs_set(&snap, CXD2880_SYSFS_SAMPLING_OFFSET,
+				  ret, val);
+		ret = cxd2880_tnrdmd_dvbt_mon_snr(t, &val);
+		cxd2880_sysfs_set(&snap, CXD2880_SYSFS_SNR_MDB, ret, val);
+		ret = cxd2880_tnrdmd_dvbt_mon_packet_error_number(t, &err);
+		cxd2880_sysfs_set(&snap, CXD2880_SYSFS_PACKET_ERRORS, ret, err);
+	} else if (t->sys == CXD2880_DTV_SYS_DVBT2) {
+		ret = cxd2880_tnrdmd_dvbt2_mon_carrier_offset(t, &val);
+		cxd2880_sysfs_set(&snap, CXD2880_SYSFS_CARRIER_OFFSET_HZ,
+				  ret, val);
+		ret = cxd2880_tnrdmd_dvbt2_mon_sampling_offset(t, &val);
+		cxd2880_sysfs_set(&snap, CXD2880_SYSFS_SAMPLING_OFFSET,
+				  ret, val);
+		ret = cxd2880_tnrdmd_dvbt2_mon_snr(t, &val);
+		cxd2880_sysfs_set(&snap, CXD2880_SYSFS_SNR_MDB, ret, val);
+		ret = cxd2880_tnrdmd_dvbt2_mon_packet_error_number(t, &err);
+		cxd2880_sysfs_set(&snap, CXD2880_SYSFS_PACKET_ERRORS, ret, err);
+	}
+
+	cxd2880_sysfs_set_counter(&snap, CXD2880_SYSFS_PRE_BIT_ERR,
+				  &c->pre_bit_error);
+	cxd2880_sysfs_set_counter(&snap, CXD2880_SYSFS_PRE_BIT_CNT,
+				  &c->pre_bit_count);
+	cxd2880_sysfs_set_counter(&snap, CXD2880_SYSFS_POST_BIT_ERR,
+				  &c->post_bit_error);
+	cxd2880_sysfs_set_counter(&snap, CXD2880_SYSFS_POST_BIT_CNT,
+				  &c->post_bit_count);
+	cxd2880_sysfs_set_counter(&snap, CXD2880_SYSFS_BLOCK_ERR,
+				  &c->block_error);
+	cxd2880_sysfs_set_counter(&snap, CXD2880_SYSFS_BLOCK_CNT,
+				  &c->block_count);
+
+	cxd2880_sysfs_publish(priv, &snap);
+}
+
+/* One attribute: a copy of the published snapshot, never an SPI read. */
+static ssize_t cxd2880_sysfs_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct cxd2880_sysfs_attr *sa =
+		container_of(attr, struct cxd2880_sysfs_attr, attr);
+	struct cxd2880_sysfs_snap snap;
+	unsigned int seq;
+	int ret;
+
+	do {
+		seq = read_seqbegin(&sa->priv->sysfs_lock);
+		snap = sa->priv->sysfs;
+	} while (read_seqretry(&sa->priv->sysfs_lock, seq));
+
+	ret = cxd2880_sysfs_format(buf, PAGE_SIZE, &snap, sa->field);
+	if (ret < 0)
+		return ret;
+
+	return ret;
+}
+
+static void cxd2880_sysfs_remove(struct cxd2880_priv *priv)
+{
+	if (!priv->sysfs_group_created)
+		return;
+
+	sysfs_remove_group(&priv->spi->dev.kobj, &priv->sysfs_group);
+	priv->sysfs_group_created = false;
+	kfree(priv->sysfs_group_attrs);
+	priv->sysfs_group_attrs = NULL;
+	kfree(priv->sysfs_attrs);
+	priv->sysfs_attrs = NULL;
+}
+
+static int cxd2880_sysfs_create(struct cxd2880_priv *priv)
+{
+	unsigned int i;
+	int ret;
+
+	priv->sysfs_attrs = kcalloc(CXD2880_SYSFS_COUNT,
+				    sizeof(*priv->sysfs_attrs), GFP_KERNEL);
+	priv->sysfs_group_attrs = kcalloc(CXD2880_SYSFS_COUNT + 1,
+					  sizeof(*priv->sysfs_group_attrs),
+					  GFP_KERNEL);
+	if (!priv->sysfs_attrs || !priv->sysfs_group_attrs) {
+		ret = -ENOMEM;
+		goto free;
+	}
+
+	for (i = 0; i < CXD2880_SYSFS_COUNT; i++) {
+		struct cxd2880_sysfs_attr *sa = &priv->sysfs_attrs[i];
+
+		sa->attr.attr.name = cxd2880_sysfs_name(i);
+		sa->attr.attr.mode = 0444;
+		sa->attr.show = cxd2880_sysfs_show;
+		sa->priv = priv;
+		sa->field = i;
+		priv->sysfs_group_attrs[i] = &sa->attr.attr;
+	}
+	priv->sysfs_group.name = "cxd2880";
+	priv->sysfs_group.attrs = priv->sysfs_group_attrs;
+
+	ret = sysfs_create_group(&priv->spi->dev.kobj, &priv->sysfs_group);
+	if (ret)
+		goto free;
+
+	priv->sysfs_group_created = true;
+	return 0;
+
+free:
+	kfree(priv->sysfs_group_attrs);
+	priv->sysfs_group_attrs = NULL;
+	kfree(priv->sysfs_attrs);
+	priv->sysfs_attrs = NULL;
+	return ret;
 }
 
 static void cxd2880_debugfs_create(struct cxd2880_priv *priv);
@@ -546,6 +754,7 @@ static void cxd2880_release(struct dvb_frontend *fe)
 		return;
 	}
 	priv = fe->demodulator_priv;
+	cxd2880_sysfs_remove(priv);
 	cxd2880_debugfs_remove(priv);
 	kfree(priv);
 }
@@ -1240,6 +1449,7 @@ static int cxd2880_set_frontend(struct dvb_frontend *fe)
 	write_sequnlock(&priv->tune_lock);
 
 	mutex_lock(priv->spi_mutex);
+	cxd2880_sysfs_tuning(priv, true);
 	if (sys == CXD2880_DTV_SYS_DVBT) {
 		priv->tnrdmd.sys = CXD2880_DTV_SYS_DVBT;
 		priv->dvbt_tune_param.center_freq_khz = c->frequency / 1000;
@@ -1256,6 +1466,7 @@ static int cxd2880_set_frontend(struct dvb_frontend *fe)
 		ret = cxd2880_dvbt2_tune(&priv->tnrdmd,
 					 &priv->dvbt2_tune_param);
 	}
+	cxd2880_sysfs_tuning(priv, false);
 	mutex_unlock(priv->spi_mutex);
 
 	write_seqlock(&priv->tune_lock);
@@ -1507,6 +1718,10 @@ static int cxd2880_read_status(struct dvb_frontend *fe,
 			return -EINVAL;
 		}
 
+		if (!ret &&
+		    cxd2880_sysfs_should_refresh(ktime_to_ms(ktime_get()),
+						 &priv->sysfs_last_ms))
+			cxd2880_sysfs_refresh(priv, c, sync, lock, unlock);
 		mutex_unlock(priv->spi_mutex);
 		if (ret) {
 			dev_err(&priv->spi->dev,
@@ -2909,6 +3124,7 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 	mutex_init(&priv->iqcap_lock);
 	mutex_init(&priv->cpucmd_lock);
 	seqlock_init(&priv->tune_lock);
+	seqlock_init(&priv->sysfs_lock);
 
 	memcpy(&fe->ops, &cxd2880_dvbt_t2_ops,
 	       sizeof(struct dvb_frontend_ops));
@@ -2966,6 +3182,10 @@ struct dvb_frontend *cxd2880_attach(struct dvb_frontend *fe,
 	}
 
 	cxd2880_debugfs_create(priv);
+	ret = cxd2880_sysfs_create(priv);
+	if (ret)
+		dev_warn(&cfg->spi->dev,
+			 "sysfs attributes not created: %d\n", ret);
 
 	fe->demodulator_priv = priv;
 	pr_info("CXD2880 driver version: Ver %s\n",

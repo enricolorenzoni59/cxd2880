@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The polled status is readable from sysfs as one value per file under
+  `cxd2880/` on the SPI device: `state`, `delivery_system`, `frequency_khz`,
+  `bandwidth_khz`, the sync and lock fields, RF level, SNR, the offsets, the
+  BER/PER counters and `packet_errors`, plus `status_version`, `snapshot_seq`
+  and `tuning`. The files are `0444`, so a consumer that is not root reads
+  them without a debugfs bind mount. They answer from a snapshot the status
+  path refreshes at most every 200 ms, never from an SPI read of their own.
+  See `docs/sysfs.md`.
+
 ## [v1.4.1-rebuild.4] - 2026-11-30
 
 ### Added
