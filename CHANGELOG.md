@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [v1.4.1-rebuild.5] - 2026-11-30
+
 ### Added
 
 - The polled status is readable from sysfs as one value per file under
@@ -16,6 +18,13 @@ All notable changes to this project are documented here. The format follows
   them without a debugfs bind mount. They answer from a snapshot the status
   path refreshes at most every 200 ms, never from an SPI read of their own.
   See `docs/sysfs.md`.
+
+### Added
+
+- `tools/qualify_tv_hat.py`: runs the qualification smoke test or a 24-hour
+  soak against an installed package and writes a JSON report with the package
+  SHA-256, the loaded module versions, bitrate, TS continuity, PCR anomalies
+  and the driver counters before and after. See `docs/qualification.md`.
 
 ## [v1.4.1-rebuild.4] - 2026-11-30
 
