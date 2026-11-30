@@ -85,6 +85,17 @@ job_config publish |
 	grep -Fxq 'kernel-compatibility' ||
 	fail "publish must depend on kernel compatibility"
 
+# Only superseded pull request runs may share a concurrency group.
+for workflow in ci package kernel-tests; do
+	file="$repo/.github/workflows/$workflow.yml"
+	group='  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}'
+	cancel="  cancel-in-progress: \${{ github.event_name == 'pull_request' }}"
+	grep -Fxq "$group" "$file" ||
+		fail "$workflow.yml: group by PR and isolate other runs"
+	grep -Fxq "$cancel" "$file" ||
+		fail "$workflow.yml: cancel superseded PR runs only"
+done
+
 if [ "$failures" -ne 0 ]; then
 	printf '%d workflow check(s) failed\n' "$failures" >&2
 	exit 1
