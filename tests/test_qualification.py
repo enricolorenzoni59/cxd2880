@@ -95,6 +95,17 @@ class FixtureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one"):
             qualify.find_frontend(self.dvb, "spi1.0")
 
+    def test_debugfs_fields_include_inline_chip_id(self):
+        chip = self.root / "chip_id"
+        chip.write_text("raw=0x6a valid=1\n")
+        self.assertEqual(qualify.read_fields(chip), {"raw": "0x6a", "valid": "1"})
+        chip.write_text("raw=0x00 valid=0\n")
+        self.assertEqual(qualify.read_fields(chip)["valid"], "0")
+        status = self.root / "status_fast"
+        status.write_text("state=2\nsys=2\nts_lock=1\nsnr_mdb=na\n")
+        self.assertEqual(qualify.read_fields(status)["snr_mdb"], "na")
+        self.assertEqual(qualify.read_fields(status)["ts_lock"], "1")
+
     def test_counter_delta_does_not_accept_reset(self):
         start = dict.fromkeys(qualify.TS_COUNTERS, 12)
         end = {**start, "pkts": 50, "feed_count": 1, "max_backlog": 20}
