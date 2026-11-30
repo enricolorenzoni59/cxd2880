@@ -1,0 +1,80 @@
+name: Container image digests
+
+# The workflows run in container images pinned by digest, and
+# tests/test_workflows.sh fails when one is not. A tag like `debian:trixie`
+# moves, and the toolchain of a job would change without a commit; Dependabot
+# does not read `container:` images (it only looks at Dockerfiles and compose
+# files), so this check reports the tags that moved.
+#
+# It opens or updates an issue instead of failing: a moved tag is a decision
+# to take, not a broken build.
+on:
+  schedule:
+    # Weekly, Monday 05:17 UTC.
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  digests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Compare every pinned digest with its tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # image:tag@sha256:<digest> from the container: lines, one per line.
+          grep -rhoE '[[:alnum:]][[:alnum:]./_-]*:[[:alnum:]._-]+@sha256:[0-9a-f]{64}' \
+            .github/workflows/*.yml | sort -u > /tmp/pinned
+
+          moved=""
+          while IFS= read -r entry; do
+            ref=${entry%@*}
+            pinned=${entry#*@}
+            repo=${ref%%:*}
+            tag=${ref#*:}
+            if ! current=$(curl -fsSL \
+              "https://hub.docker.com/v2/repositories/library/${repo}/tags/${tag}" |
+              jq -r .digest); then
+              current="tag ${tag} not found"
+            fi
+            if [ "$current" != "$pinned" ]; then
+              moved="${moved}- \`${ref}\`: pinned \`${pinned}\`, tag now \`${current}\`"$'\n'
+            fi
+          done < /tmp/pinned
+
+          cat /tmp/pinned
+          if [ -z "$moved" ]; then
+            echo "Every pinned image still matches its tag."
+            exit 0
+          fi
+
+          {
+            echo "The workflows pin their container images by digest, and these"
+            echo "tags have moved:"
+            echo
+            printf '%s\n' "$moved"
+            echo "Update the \`container:\` line in the workflow files after"
+            echo "checking that the new image still builds and tests the tree,"
+            echo "then close this issue. \`tests/test_workflows.sh\` fails if an"
+            echo "image is left unpinned; it does not check the digest."
+          } > /tmp/body
+
+          title='CI container images moved'
+          number=$(gh issue list --state open --json number,title |
+            jq -r --arg t "$title" '.[] | select(.title == $t) | .number' |
+            head -1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file /tmp/body
+          else
+            gh issue create --title "$title" --label ci --body-file /tmp/body
+          fi
