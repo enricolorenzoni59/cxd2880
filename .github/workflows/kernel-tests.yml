@@ -21,6 +21,11 @@ on:
 permissions:
   contents: read
 
+# Cancel stale PR revisions without interrupting main, manual or release runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   monitor:
     name: Monitor KUnit (${{ matrix.sanitizers }})
@@ -54,11 +59,14 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
+          phase_started=$SECONDS
           archive=linux-6.12.118.tar.xz
           curl --fail --location --retry 3 --output "$archive" \
             "https://cdn.kernel.org/pub/linux/kernel/v6.x/$archive"
           printf '%s  %s\n' 08308460320e852ac0745b2be3c7ae1cd81bdad713506ed7d817ba1ec9e1a5a5 \
             "$archive" | sha256sum --check --strict
+          download_seconds=$((SECONDS - phase_started))
+          phase_started=$SECONDS
           tar -xf "$archive"
           cd linux-6.12.118
           suite=lib/kunit/cxd2880
@@ -70,10 +78,12 @@ jobs:
           cp "$GITHUB_WORKSPACE"/kmod/cxd2880{,_dbg_tsraw,_dbg_cmd}.h "$suite/"
           cp "$GITHUB_WORKSPACE/tests/kernel/test_ts_spi.c" "$suite/"
           printf '\nobj-y += cxd2880/\n' >> lib/kunit/Makefile
+          setup_seconds=$((SECONDS - phase_started))
+          run_log="$RUNNER_TEMP/kunit-${KUNIT_CONFIG}.log"
 
           if ! python3 tools/testing/kunit/kunit.py run --arch=x86_64 --jobs="$(nproc)" \
             --kunitconfig="$GITHUB_WORKSPACE/tests/kernel/$KUNIT_CONFIG.kunitconfig" \
-            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" 'cxd2880-*'; then
+            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" 'cxd2880-*' 2>&1 | tee "$run_log"; then
             # kunit.py keeps QEMU's stderr to itself; without it "no KTAP
             # output" says nothing about why the kernel never booted.
             echo "--- test.log"
@@ -86,6 +96,13 @@ jobs:
             echo "--- qemu $(qemu-system-x86_64 --version | head -1)"
             exit 1
           fi
+          {
+            printf '### KUnit timings (%s)\n\n' "$KUNIT_CONFIG"
+            printf -- '- Kernel download and checksum verification: %ss\n' "$download_seconds"
+            printf -- '- Extraction and suite setup: %ss\n' "$setup_seconds"
+            sed -nE 's/^.*(Elapsed time: .*)$/- \1/p' "$run_log"
+          } >> "$GITHUB_STEP_SUMMARY"
+
           log=.kunit-cxd2880/test.log
           grep -E '^.*ok [0-9]+ cxd2880-monitor$' "$log"
           grep -E '^.*ok [0-9]+ cxd2880-ts-spi$' "$log"

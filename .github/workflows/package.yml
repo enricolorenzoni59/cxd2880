@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# Cancel stale PR revisions without interrupting main, manual or release runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   coverage:
     name: Driver unit coverage (>80%)
