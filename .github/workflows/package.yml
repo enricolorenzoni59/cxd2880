@@ -285,12 +285,16 @@ jobs:
           echo "deb [signed-by=/usr/share/keyrings/raspberrypi.gpg] http://archive.raspberrypi.org/debian bookworm main" \
             > /etc/apt/sources.list.d/raspi.list
           apt-get update
-          apt-get install -y --no-install-recommends linux-headers-rpi-v8
+          apt-get install -y --no-install-recommends linux-image-rpi-v8 linux-headers-rpi-v8
           dkms --version
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Trust the workspace
+        run: git config --system --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Read the Raspberry Pi kernel release
         id: rpi
@@ -298,59 +302,12 @@ jobs:
           set -euo pipefail
           headers=(/usr/src/linux-headers-*rpt-rpi*)
           test -d "${headers[0]}"
-          echo "headers=${headers[0]}" >> "$GITHUB_OUTPUT"
           echo "kernel=$(cat "${headers[0]}/include/config/kernel.release")" >> "$GITHUB_OUTPUT"
 
-      - name: Install over the bundled driver modules
+      - name: Exercise the DKMS package lifecycle
         env:
-          HEADERS: ${{ steps.rpi.outputs.headers }}
           KERNEL_VERSION: ${{ steps.rpi.outputs.kernel }}
-        run: |
-          set -euo pipefail
-          # The postinst fallback recognizes the DKMS 3.0 equal-version log,
-          # whether the other copy is ours or the bundled one.
-          eval "$(sed -n '/^version_conflict()/,/^}/p' packaging/debian/postinst)"
-          log="$(mktemp)"
-          printf 'Module version  for cxd2880.ko.xz\nexactly matches what is already found in kernel %s.\nDKMS will not replace this module.\n' \
-            "$KERNEL_VERSION" > "$log"
-          version_conflict "$log"
-          printf 'Installing to /lib/modules\n' > "$log"
-          if version_conflict "$log"; then
-            echo "version_conflict accepted an unrelated log" >&2
-            exit 1
-          fi
-          # Stock Raspberry Pi kernels ship the driver as a module without a
-          # MODULE_VERSION. Build an unversioned copy to stand in for it.
-          make -j"$(nproc)" KDIR="$HEADERS" CXD2880_KMOD_GIT=
-          install -D -m 0644 kmod/cxd2880.ko \
-            "/lib/modules/$KERNEL_VERSION/kernel/drivers/media/dvb-frontends/cxd2880.ko"
-          install -D -m 0644 spi/cxd2880-spi.ko \
-            "/lib/modules/$KERNEL_VERSION/kernel/drivers/media/spi/cxd2880-spi.ko"
-          depmod -a "$KERNEL_VERSION"
-          deb="$(packaging/build-deb.sh)"
-          version="$(dpkg-deb -f "$deb" Version)"
-          shim="$(mktemp -d)"
-          cat > "$shim/uname" <<'UNAME'
-          #!/bin/sh
-          if [ "$#" -eq 1 ] && [ "$1" = -r ]; then
-            printf '%s\n' "$KERNEL_VERSION"
-          else
-            exec /usr/bin/uname "$@"
-          fi
-          UNAME
-          chmod +x "$shim/uname"
-          PATH="$shim:$PATH" dpkg -i "$deb"
-          for module in cxd2880 cxd2880_spi; do
-            test "$(modinfo -k "$KERNEL_VERSION" -F version "$module")" = "$version"
-            test "$(modinfo -k "$KERNEL_VERSION" -F cxd2880_kmod_git "$module")" = "$version"
-          done
-          # A kernel upgraded later gets the modules through DKMS autoinstall.
-          dkms uninstall -m cxd2880-kmod -v "$version" --all
-          dkms autoinstall -k "$KERNEL_VERSION"
-          for module in cxd2880 cxd2880_spi; do
-            test "$(modinfo -k "$KERNEL_VERSION" -F version "$module")" = "$version"
-          done
-          dpkg -r cxd2880-kmod-dkms
+        run: bash tests/test_dkms_lifecycle.sh "$KERNEL_VERSION"
 
   kernel-compatibility:
     # A manual package run can check a candidate before it is tagged.
