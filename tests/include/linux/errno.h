@@ -7,6 +7,7 @@
 #define ENODEV 19
 #define ENOTTY 25
 #define EBUSY 16
+#define ENODATA 61
 #define EOPNOTSUPP 95
 #define ETIMEDOUT 110
 #define ECANCELED 125
