@@ -352,9 +352,15 @@ jobs:
           done
           dpkg -r cxd2880-kmod-dkms
 
+  kernel-compatibility:
+    # A manual package run can check a candidate before it is tagged.
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || github.event_name == 'workflow_dispatch'
+    # The local workflow and its default checkout use this run's commit.
+    uses: ./.github/workflows/kernel-matrix.yml
+
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [package, dkms-bundled, coverage]
+    needs: [package, dkms-bundled, coverage, kernel-compatibility]
     runs-on: ubuntu-latest
     # Release-only: the package is already built and validated by the ARM64
     # jobs above, and this job only publishes it.

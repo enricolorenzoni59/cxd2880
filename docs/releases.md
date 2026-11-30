@@ -42,7 +42,11 @@ A tag matching `^v1\.4\.1-rebuild\.[0-9]+$` whose commit is an ancestor of
    removal against Debian headers.
 3. `dkms-bundled` — DKMS install over the modules bundled in a Raspberry Pi
    kernel, then autoinstall on the same kernel.
-4. `publish` — attaches the artifacts to the GitHub release.
+4. `kernel-compatibility` — builds both modules from the tagged commit against
+   Linux 6.6 LTS, Linux 6.12 LTS, and Raspberry Pi 5 headers. The experimental
+   kernel remains informational.
+5. `publish` — attaches the artifacts after the package, DKMS, coverage and
+   required kernel compatibility jobs pass.
 
 A tag that does not match the pattern, or that is not on `main`, fails in the
 tag validation step before packaging.
@@ -121,7 +125,10 @@ gh release edit <tag> --notes \
 
 ## Before tagging
 
-- `main` is green, including `dkms-bundled`.
+- The candidate commit is green, including `dkms-bundled` and the kernel
+  matrix. Run **Build and package** manually on the candidate branch to check
+  both in one run without publishing a release. Check that the run used the
+  intended commit before tagging it.
 - The [qualification checklist](qualification.md) is complete for the
   candidate commit, with the evidence attached to the release issue and the
   row added to [status](status.md).
