@@ -2527,6 +2527,8 @@ struct cxd2880_dbg_echo_regs {
 	u8 delay_addr;
 	u8 level_bank;
 	u8 level_addr;
+	u8 spread_bank;
+	u8 spread_addr;
 	u16 sentinel;
 };
 
@@ -2535,6 +2537,8 @@ static const struct cxd2880_dbg_echo_regs cxd2880_dbg_echo_dvbt = {
 	.delay_addr = 0x63,
 	.level_bank = 0x15,
 	.level_addr = 0xd0,
+	.spread_bank = 0x10,
+	.spread_addr = 0x49,
 	.sentinel = 0x1fff,
 };
 
@@ -2566,48 +2570,45 @@ static int cxd2880_dbg_echo_read_word(struct cxd2880_tnrdmd *tnrdmd,
 	return 0;
 }
 
-/*
- * Print the echo fields. A failed read is "na" for that word only: the level is
- * still worth printing when the delay is unavailable, and the delay is "na"
- * when the word says there is no echo even though it was read.
- */
 static void cxd2880_dbg_status_echo(struct seq_file *m,
 				    struct cxd2880_tnrdmd *tnrdmd, bool read,
 				    const struct cxd2880_dbg_echo_regs *regs)
 {
-	u16 delay = 0, level = 0;
-	char line[64];
-	int delay_ret, level_ret;
+	struct cxd2880_dbg_echo_sample sample = {
+		.delay_ret = -ENODATA,
+		.level_ret = -ENODATA,
+		.spread_ret = -ENODATA,
+	};
+	bool has_spread = regs->spread_addr != 0;
+	char buf[160];
 
-	if (!read) {
-		seq_puts(m, "echo_present=na\necho_delay_samples=na\n"
-			    "echo_level_raw=na\n");
-		return;
+	if (read) {
+		sample.delay_ret = cxd2880_dbg_echo_read_word(tnrdmd, regs->delay_bank,
+							     regs->delay_addr, &sample.delay);
+		sample.level_ret = cxd2880_dbg_echo_read_word(tnrdmd, regs->level_bank,
+							     regs->level_addr, &sample.level);
+		if (has_spread)
+			sample.spread_ret = cxd2880_dbg_echo_read_word(tnrdmd, regs->spread_bank,
+								      regs->spread_addr, &sample.spread);
 	}
 
-	delay_ret = cxd2880_dbg_echo_read_word(tnrdmd, regs->delay_bank,
-					       regs->delay_addr, &delay);
-	level_ret = cxd2880_dbg_echo_read_word(tnrdmd, regs->level_bank,
-					       regs->level_addr, &level);
+	if (cxd2880_dbg_echo_format(buf, sizeof(buf), &sample, regs->sentinel,
+				    has_spread) > 0)
+		seq_puts(m, buf);
+}
 
-	cxd2880_dbg_kv_format(line, sizeof(line), "echo_present", delay_ret,
-			      cxd2880_dbg_echo_present(delay, regs->sentinel));
-	seq_puts(m, line);
+static void cxd2880_dbg_status_l1pre_ids(struct seq_file *m,
+					struct cxd2880_tnrdmd *t, bool read)
+{
+	struct cxd2880_dvbt2_l1pre l1 = { 0 };
+	char buf[128];
+	int ret = -ENODATA;
 
-	if (delay_ret)
-		cxd2880_dbg_kv_format(line, sizeof(line), "echo_delay_samples",
-				      delay_ret, 0);
-	else if (cxd2880_dbg_echo_present(delay, regs->sentinel))
-		cxd2880_dbg_kv_format(line, sizeof(line), "echo_delay_samples", 0,
-				      cxd2880_dbg_echo_delay(delay));
-	else
-		cxd2880_dbg_kv_format(line, sizeof(line), "echo_delay_samples",
-				      -ENODATA, 0);
-	seq_puts(m, line);
+	if (read)
+		ret = cxd2880_tnrdmd_dvbt2_mon_l1_pre(t, &l1);
 
-	cxd2880_dbg_kv_format(line, sizeof(line), "echo_level_raw", level_ret,
-			      level);
-	seq_puts(m, line);
+	if (cxd2880_dbg_l1pre_ids_format(buf, sizeof(buf), ret, &l1) > 0)
+		seq_puts(m, buf);
 }
 
 static void cxd2880_dbg_status_dvbt2(struct seq_file *m,
@@ -2652,9 +2653,12 @@ static void cxd2880_dbg_status_dvbt2(struct seq_file *m,
 		seq_puts(m, buf);
 
 	echo = cxd2880_dbg_echo_action(fast, sync_ret == 0 && ts_lock);
-	if (echo != CXD2880_DBG_ECHO_OMIT)
-		cxd2880_dbg_status_echo(m, t, echo == CXD2880_DBG_ECHO_READ,
-					&cxd2880_dbg_echo_dvbt2);
+	if (echo != CXD2880_DBG_ECHO_OMIT) {
+		bool read = echo == CXD2880_DBG_ECHO_READ;
+
+		cxd2880_dbg_status_echo(m, t, read, &cxd2880_dbg_echo_dvbt2);
+		cxd2880_dbg_status_l1pre_ids(m, t, read);
+	}
 
 	ret = cxd2880_pre_bit_err_t2(t, &err, &cnt);
 	cxd2880_dbg_status_ratio(m, "pre_bit", ret, err, cnt);
