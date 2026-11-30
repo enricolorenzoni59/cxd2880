@@ -136,11 +136,25 @@ static void test_derived_fields(void)
 
 static void test_refresh_interval(void)
 {
-	assert(!cxd2880_sysfs_should_refresh(4999, 5000));
-	assert(!cxd2880_sysfs_should_refresh(5000, 5000));
-	assert(!cxd2880_sysfs_should_refresh(5199, 5000));
-	assert(cxd2880_sysfs_should_refresh(5200, 5000));
-	assert(cxd2880_sysfs_should_refresh(5201, 5000));
+	s64 last = 5000;
+
+	/* Inside the window nothing refreshes. */
+	assert(!cxd2880_sysfs_should_refresh(4999, &last));
+	assert(!cxd2880_sysfs_should_refresh(5000, &last));
+	assert(!cxd2880_sysfs_should_refresh(5199, &last));
+
+	/*
+	 * The call that wins takes the slot, so the next one is 200 ms away
+	 * instead of every read: the caller's value has to move.
+	 */
+	assert(cxd2880_sysfs_should_refresh(5200, &last));
+	assert(last == 5200);
+	assert(!cxd2880_sysfs_should_refresh(5300, &last));
+	assert(!cxd2880_sysfs_should_refresh(5399, &last));
+	assert(cxd2880_sysfs_should_refresh(5400, &last));
+	assert(last == 5400);
+	/* A clock that goes backwards does not refresh either. */
+	assert(!cxd2880_sysfs_should_refresh(5399, &last));
 }
 
 static void test_begin_clears(void)
