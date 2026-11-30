@@ -12,6 +12,8 @@
 #include <linux/string.h>
 #include <linux/types.h>
 
+#define CXD2880_DBG_MIN_INTERVAL_MS 200
+
 /* Append @text at @pos; returns the new position or -EINVAL when it fits not. */
 static inline int cxd2880_dbg_put(char *out, size_t size, int pos,
 				  const char *text)

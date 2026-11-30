@@ -99,6 +99,16 @@ struct cxd2880_sysfs_snap {
 	s64 value[CXD2880_SYSFS_COUNT];
 };
 
+/*
+ * Test the shared status refresh interval using monotonic milliseconds.
+ * The caller must hold the slot lock across the check and its own claim.
+ */
+static inline bool cxd2880_sysfs_should_refresh(s64 now_ms, s64 last_ms)
+{
+	return cxd2880_dbg_status_claim(now_ms, &last_ms,
+				       CXD2880_DBG_MIN_INTERVAL_MS) == 0;
+}
+
 /* Start a refresh: the previous values stop being visible. */
 static inline void cxd2880_sysfs_begin(struct cxd2880_sysfs_snap *snap)
 {

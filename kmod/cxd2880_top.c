@@ -2234,8 +2234,6 @@ static const struct file_operations cxd2880_dbg_regs_fops = {
 	.release = cxd2880_dbg_regs_release,
 };
 
-#define CXD2880_DBG_MIN_INTERVAL_MS 200
-
 /*
  * status: key=value snapshot read under spi_mutex. Each read costs SPI
  * transactions, so pollers are limited to one read every 200 ms per device.

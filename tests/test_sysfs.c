@@ -134,6 +134,15 @@ static void test_derived_fields(void)
 	assert(!strcmp(render(&snap, CXD2880_SYSFS_TUNING), "0\n"));
 }
 
+static void test_refresh_interval(void)
+{
+	assert(!cxd2880_sysfs_should_refresh(4999, 5000));
+	assert(!cxd2880_sysfs_should_refresh(5000, 5000));
+	assert(!cxd2880_sysfs_should_refresh(5199, 5000));
+	assert(cxd2880_sysfs_should_refresh(5200, 5000));
+	assert(cxd2880_sysfs_should_refresh(5201, 5000));
+}
+
 static void test_begin_clears(void)
 {
 	struct cxd2880_sysfs_snap snap = { 0 };
@@ -238,6 +247,7 @@ int main(void)
 	test_names_and_values();
 	test_missing_values();
 	test_derived_fields();
+	test_refresh_interval();
 	test_begin_clears();
 	test_tuning();
 	test_buffer_too_small();
