@@ -94,8 +94,8 @@ Install the candidate and load its modules using the normal procedure in
 [the install guide](install.md). Reserve the tuner for this run and use local
 DVBv5 channel definitions. The tool resolves the DVB adapter through sysfs
 using the physical SPI name, checks that the tuner has no active feeds before
-starting, and compares the version of both loaded modules with the package.
-It does not install packages, unload modules, or manage TV services.
+starting, and confirms both loaded module versions match the version in the
+supplied package. The report's SHA-256 identifies the supplied package file.
 
 The board needs Python 3, `dpkg-deb` (from `dpkg`), `dvbv5-zap` (from
 `dvb-tools`), mounted debugfs and access to the DVB devices, debugfs status and
@@ -119,7 +119,7 @@ reports.
 
 The JSON report records the Debian version, source revision from the version,
 package SHA-256, module versions, running kernel, adapter, chip ID, sampled lock
-and final frontend status, bitrate, per-PID TS continuity and PCR anomalies,
+and final frontend status, bitrate, TS continuity and PCR anomaly totals,
 start/end driver counters and their deltas, and new kernel warnings. Bitrate
 uses host monotonic time during capture. PCR gaps greater than 200 ms and
 signalled discontinuities are reported separately. Matching duplicate packets

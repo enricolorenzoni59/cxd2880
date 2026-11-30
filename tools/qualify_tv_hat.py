@@ -180,8 +180,9 @@ def find_frontend(dvb_class, spi):
 
 
 def read_fields(path):
-    return dict(line.split("=", 1) for line in path.read_text().splitlines()
-                if "=" in line)
+    # chip_id puts both fields on one line, unlike status_fast and ts.
+    return dict(field.split("=", 1) for field in path.read_text().split()
+                if "=" in field)
 
 
 def ts_counter_delta(start, end):
