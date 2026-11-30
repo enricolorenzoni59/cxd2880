@@ -11,7 +11,7 @@ code contains, not what was measured.
 | DVB-T reception | works | Sony's tuner and demodulator, unchanged |
 | DVB-T2 reception | works | one PLP at a time, the one the frontend tunes |
 | Multi-PLP streams | not verified | the API selects the active PLP; no test on `main` covers a multi-PLP mux |
-| SFN echo diagnostics | works | `status` reports the strongest echo delay and its raw level for DVB-T and DVB-T2; the transmitter identity is not exposed |
+| SFN echo diagnostics | works | `status` reports the strongest echo for DVB-T and DVB-T2, DVB-T path spread and DVB-T2 L1-pre cell, network, system and TX-ID availability. Individual transmitter identity is unavailable |
 | DVBv5 statistics refresh | works | `get_frontend()` refreshes the counters, so clients that only poll `FE_GET_PROPERTY` see live values |
 | Status reads during a tune | works | they answer at once instead of waiting for the ~1 s AGC settling: no lock, statistics `FE_SCALE_NOT_AVAILABLE`, `tuning=1` in debugfs |
 | `tune_log` module parameter | works | per-tune, per-lock and status-race messages at info level on demand, off by default |

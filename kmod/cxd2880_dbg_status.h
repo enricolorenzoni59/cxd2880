@@ -12,6 +12,8 @@
 #include <linux/string.h>
 #include <linux/types.h>
 
+#include "cxd2880_dvbt2.h"
+
 #define CXD2880_DBG_MIN_INTERVAL_MS 200
 
 /* Append @text at @pos; returns the new position or -EINVAL when it fits not. */
@@ -288,6 +290,48 @@ static inline long cxd2880_dbg_echo_delay(u16 word)
 	u16 val = word & CXD2880_DBG_ECHO_MASK;
 
 	return (val & 0x2000u) ? (long)val - 0x4000L : (long)val;
+}
+
+struct cxd2880_dbg_echo_sample {
+	u16 delay;
+	u16 level;
+	u16 spread;
+	int delay_ret;
+	int level_ret;
+	int spread_ret;
+};
+
+static inline int
+cxd2880_dbg_echo_format(char *out, size_t size,
+			 const struct cxd2880_dbg_echo_sample *sample,
+			 u16 sentinel, bool has_spread)
+{
+	bool present = cxd2880_dbg_echo_present(sample->delay, sentinel);
+	const struct cxd2880_dbg_field fields[] = {
+		{ "echo_present", sample->delay_ret, present },
+		{ "echo_delay_samples", present ? sample->delay_ret : -ENODATA,
+		  cxd2880_dbg_echo_delay(sample->delay) },
+		{ "echo_level_raw", sample->level_ret, sample->level },
+		{ "echo_delay_raw", sample->delay_ret, sample->delay },
+		{ "echo_spread_samples", sample->spread_ret, sample->spread },
+	};
+
+	return cxd2880_dbg_fields_format(out, size, fields,
+					ARRAY_SIZE(fields) - !has_spread);
+}
+
+static inline int
+cxd2880_dbg_l1pre_ids_format(char *out, size_t size, int ret,
+			     const struct cxd2880_dvbt2_l1pre *l1)
+{
+	const struct cxd2880_dbg_field fields[] = {
+		{ "l1pre_cell_id", ret, l1->cell_id },
+		{ "l1pre_network_id", ret, l1->network_id },
+		{ "l1pre_sys_id", ret, l1->sys_id },
+		{ "l1pre_tx_id_availability", ret, l1->tx_id_availability },
+	};
+
+	return cxd2880_dbg_fields_format(out, size, fields, ARRAY_SIZE(fields));
 }
 
 /* What a status snapshot does with the echo registers. */
