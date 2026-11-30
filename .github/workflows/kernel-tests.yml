@@ -21,6 +21,11 @@ on:
 permissions:
   contents: read
 
+# Cancel stale PR revisions without interrupting main, manual or release runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   monitor:
     name: Monitor KUnit (${{ matrix.sanitizers }})
@@ -37,6 +42,9 @@ jobs:
     # (no serial output at all); see the fallback step below.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      KUNIT_KERNEL_VERSION: '6.12.118'
+      KUNIT_KERNEL_SHA256: 08308460320e852ac0745b2be3c7ae1cd81bdad713506ed7d817ba1ec9e1a5a5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -46,7 +54,25 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential flex libelf-dev libssl-dev qemu-system-x86
+            bc bison build-essential ccache flex libelf-dev libssl-dev qemu-system-x86
+
+      - name: Identify the compiler and configure ccache
+        id: compiler
+        run: |
+          set -euo pipefail
+          fingerprint="$(sha256sum "$(command -v gcc)" "$(gcc -print-prog-name=cc1)" |
+            sha256sum | cut -d' ' -f1)"
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/kunit-ccache"
+            echo "CCACHE_COMPILERCHECK=content"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore the KUnit compiler cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/kunit-ccache
+          key: kunit-ccache-v1-${{ runner.arch }}-${{ env.KUNIT_KERNEL_SHA256 }}-${{ steps.compiler.outputs.fingerprint }}-${{ hashFiles(format('tests/kernel/{0}.kunitconfig', matrix.config)) }}
 
       - name: Run the monitor and TS tests in an instrumented kernel
         env:
@@ -54,13 +80,16 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          archive=linux-6.12.118.tar.xz
+          phase_started=$SECONDS
+          archive="linux-$KUNIT_KERNEL_VERSION.tar.xz"
           curl --fail --location --retry 3 --output "$archive" \
             "https://cdn.kernel.org/pub/linux/kernel/v6.x/$archive"
-          printf '%s  %s\n' 08308460320e852ac0745b2be3c7ae1cd81bdad713506ed7d817ba1ec9e1a5a5 \
+          printf '%s  %s\n' "$KUNIT_KERNEL_SHA256" \
             "$archive" | sha256sum --check --strict
+          download_seconds=$((SECONDS - phase_started))
+          phase_started=$SECONDS
           tar -xf "$archive"
-          cd linux-6.12.118
+          cd "linux-$KUNIT_KERNEL_VERSION"
           suite=lib/kunit/cxd2880
           mkdir "$suite"
           cp "$GITHUB_WORKSPACE"/kmod/cxd2880_{common,tnrdmd_mon}.c "$suite/"
@@ -70,10 +99,15 @@ jobs:
           cp "$GITHUB_WORKSPACE"/kmod/cxd2880{,_dbg_tsraw,_dbg_cmd}.h "$suite/"
           cp "$GITHUB_WORKSPACE/tests/kernel/test_ts_spi.c" "$suite/"
           printf '\nobj-y += cxd2880/\n' >> lib/kunit/Makefile
+          setup_seconds=$((SECONDS - phase_started))
+          run_log="$RUNNER_TEMP/kunit-${KUNIT_CONFIG}.log"
 
+          ccache --max-size 256M
+          ccache --zero-stats
           if ! python3 tools/testing/kunit/kunit.py run --arch=x86_64 --jobs="$(nproc)" \
+            --make_options='CC=ccache gcc' \
             --kunitconfig="$GITHUB_WORKSPACE/tests/kernel/$KUNIT_CONFIG.kunitconfig" \
-            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" 'cxd2880-*'; then
+            --build_dir=.kunit-cxd2880 --qemu_args="-smp 2" 'cxd2880-*' 2>&1 | tee "$run_log"; then
             # kunit.py keeps QEMU's stderr to itself; without it "no KTAP
             # output" says nothing about why the kernel never booted.
             echo "--- test.log"
@@ -86,6 +120,16 @@ jobs:
             echo "--- qemu $(qemu-system-x86_64 --version | head -1)"
             exit 1
           fi
+          {
+            printf '### KUnit timings (%s)\n\n' "$KUNIT_CONFIG"
+            printf -- '- Kernel download and checksum verification: %ss\n' "$download_seconds"
+            printf -- '- Extraction and suite setup: %ss\n' "$setup_seconds"
+            sed -nE 's/^.*(Elapsed time: .*)$/- \1/p' "$run_log"
+            printf '\n```text\n'
+            ccache --show-stats
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
           log=.kunit-cxd2880/test.log
           grep -E '^.*ok [0-9]+ cxd2880-monitor$' "$log"
           grep -E '^.*ok [0-9]+ cxd2880-ts-spi$' "$log"
@@ -98,4 +142,6 @@ jobs:
 
       - name: Remove the kernel tree
         if: always()
-        run: rm -rf "$RUNNER_TEMP"/linux-6.12.118 "$RUNNER_TEMP"/linux-6.12.118.tar.xz
+        run: |
+          rm -rf "$RUNNER_TEMP/linux-$KUNIT_KERNEL_VERSION" \
+            "$RUNNER_TEMP/linux-$KUNIT_KERNEL_VERSION.tar.xz"

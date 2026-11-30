@@ -53,6 +53,25 @@ if [ "$checked" -eq 0 ]; then
 	fail "no container image found, the search is broken"
 fi
 
+# Only superseded pull request runs may share a concurrency group.
+for workflow in ci package kernel-tests; do
+	file="$repo/.github/workflows/$workflow.yml"
+	group='  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}'
+	cancel="  cancel-in-progress: \${{ github.event_name == 'pull_request' }}"
+	grep -Fxq "$group" "$file" ||
+		fail "$workflow.yml: group by PR and isolate other runs"
+	grep -Fxq "$cancel" "$file" ||
+		fail "$workflow.yml: cancel superseded PR runs only"
+done
+
+# KUnit variants may share compiler outputs only with identical build inputs.
+kernel_tests="$repo/.github/workflows/kernel-tests.yml"
+cache_key="$(sed -n 's/^          key: \(kunit-ccache-.*\)$/\1/p' "$kernel_tests")"
+case "$cache_key" in
+	*'runner.arch'*'env.KUNIT_KERNEL_SHA256'*'steps.compiler.outputs.fingerprint'*'hashFiles('*'matrix.config'*) ;;
+	*) fail "kernel-tests.yml: scope the ccache key to kernel, compiler and config" ;;
+esac
+
 checker="$repo/.github/workflows/image-digests.yml"
 if [ ! -f "$checker" ]; then
 	fail "image-digests.yml is missing: nothing reports when a tag moves"
