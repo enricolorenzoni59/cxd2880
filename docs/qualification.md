@@ -87,3 +87,49 @@ row for the README and [status](status.md).
 - 24 h soak with no kernel warning;
 - a clean upgrade and rollback;
 - two HATs working independently, since that is the feature the fork adds.
+
+## Collect a qualification report on a TV HAT
+
+Install the candidate and load its modules using the normal procedure in
+[the install guide](install.md). Reserve the tuner for this run and use local
+DVBv5 channel definitions. The tool resolves the DVB adapter through sysfs
+using the physical SPI name, checks that the tuner has no active feeds before
+starting, and compares the version of both loaded modules with the package.
+It does not install packages, unload modules, or manage TV services.
+
+The board needs Python 3, `dpkg-deb` (from `dpkg`), `dvbv5-zap` (from
+`dvb-tools`), mounted debugfs and access to the DVB devices, debugfs status and
+TS files, and `/dev/kmsg`. The latter two normally require root.
+
+Run a ten-minute full-multiplex capture on each named channel:
+
+```sh
+sudo python3 tools/qualify_tv_hat.py \
+  --deb dist/cxd2880-kmod-dkms_1.4.1+rebuild.117.g7179ddc_all.deb \
+  --spi spi1.0 --channels /path/to/local-dvbv5.conf \
+  --channel 'Local DVB-T service' --channel 'Local DVB-T2 service' \
+  > qualification-smoke.json
+```
+
+For a 24-hour full-multiplex soak, use the same command with `--mode soak` and
+exactly one `--channel`. `--seconds` overrides the duration for a shorter trial.
+The duration starts when the first TS bytes arrive. For two HATs, run the tool
+once per physical SPI device with the relevant local channels, and retain both
+reports.
+
+The JSON report records the Debian version, source revision from the version,
+package SHA-256, module versions, running kernel, adapter, chip ID, sampled lock
+and final frontend status, bitrate, per-PID TS continuity and PCR anomalies,
+start/end driver counters and their deltas, and new kernel warnings. Bitrate
+uses host monotonic time during capture. PCR gaps greater than 200 ms and
+signalled discontinuities are reported separately. Matching duplicate packets
+are counted separately from continuity errors. MPEG-TS data is streamed to the
+analyser and discarded.
+
+A completed capture needs sampled TS lock, an advancing driver packet counter,
+PCR samples, and zero stream errors, driver counter increases for the TS error
+fields, and new kernel warnings. A stalled or prematurely closed stream fails.
+Kernel warnings are system-wide, so inspect the recorded messages on a shared
+board. Check the measured bitrate and delivery system against the expected
+values for each multiplex before using the report as release evidence. Attach
+the JSON alongside the install, upgrade and rollback evidence above.
