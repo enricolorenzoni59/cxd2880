@@ -76,6 +76,19 @@ perl checkpatch.pl --no-tree --strict <diff>
 shellcheck packaging/build-deb.sh packaging/debian/postinst packaging/debian/prerm
 ```
 
+## DKMS package lifecycle
+
+The ARM64 Bookworm job builds a baseline package and the candidate from the
+same checkout, then installs the baseline over stock modules, upgrades,
+runs DKMS autoinstall, downgrades, and removes the package. It checks both
+module paths and stamps, the dpkg version and the DKMS registration. The
+downgrade temporarily moves the stock copies aside so DKMS 3.0 compares
+the two package versions and takes the version-conflict recovery path.
+
+Run `bash tests/test_dkms_lifecycle.sh <kernel-release>` from the checkout
+root inside a disposable ARM64 Bookworm container after preparing the
+Raspberry Pi kernel image and matching headers as in the workflow.
+
 ## On a board
 
 A behavioural change needs a real tune before the pull request:
