@@ -40,17 +40,71 @@ calls=$(cd "$repo" &&
 	true)
 
 # matches <call> <entry>: is the call the one the entry allows?
+#
+# The message has to be the first string argument of the call and the line has
+# to continue with ',', ';' or ')' after it. Without that, a different message
+# that merely starts with the allowed text ("msg\n" " more") or one passed as
+# a later argument ("%s", "msg\n") would pass. The single unquoted entry is
+# the dev_info inside cxd2880_op_log(), which is the macro itself.
 matches()
 {
 	file=${2%%:*}
 	message=${2#*:}
+
 	case "$1" in
-	"$file":*"$message"*)
-		return 0
-		;;
+	"$file":*:*) line=${1#*:*:} ;;
+	*) return 1 ;;
 	esac
+
+	case "$line" in
+	*"$message"*) ;;
+	*) return 1 ;;
+	esac
+
+	prefix=${line%%"$message"*}
+	rest=${line#*"$message"}
+
+	# A string before it means the allowed text is not the message but
+	# part of another argument.
+	case "$prefix" in
+	*'"'*) return 1 ;;
+	esac
+
+	case "$rest" in
+	,*) return 0 ;;
+	\;*) return 0 ;;
+	')'*) return 0 ;;
+	esac
+
 	return 1
 }
+
+# The matcher has to reject the two ways a message can look allowed without
+# being the one the list permits.
+self_test()
+{
+	entry='kmod/example.c:"msg\n"'
+	ok='kmod/example.c:10:	dev_info(dev, "msg\n", 1);'
+	concat='kmod/example.c:11:	dev_info(dev, "msg\n" " more", 1);'
+	later='kmod/example.c:12:	dev_info(dev, "%s", "msg\n");'
+	macro='kmod/cxd2880_log.h:20:		dev_info(dev, fmt, ##__VA_ARGS__);'
+	macro_entry='kmod/cxd2880_log.h:dev_info(dev, fmt, ##__VA_ARGS__)'
+
+	if ! matches "$ok" "$entry"; then
+		fail "the matcher rejects the message the list allows"
+	fi
+	if matches "$concat" "$entry"; then
+		fail "the matcher accepts a message that only starts with it"
+	fi
+	if matches "$later" "$entry"; then
+		fail "the matcher accepts the message as a later argument"
+	fi
+	if ! matches "$macro" "$macro_entry"; then
+		fail "the matcher rejects the dev_info inside cxd2880_op_log()"
+	fi
+}
+
+self_test
 
 while IFS= read -r call; do
 	[ -n "$call" ] || continue
