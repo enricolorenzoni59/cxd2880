@@ -34,7 +34,8 @@ static void test_names_and_values(void)
 		{ CXD2880_SYSFS_DELIVERY_SYSTEM, "delivery_system", 16, "16\n" },
 		{ CXD2880_SYSFS_FREQUENCY_KHZ, "frequency_khz", 546000,
 		  "546000\n" },
-		{ CXD2880_SYSFS_BANDWIDTH_MHZ, "bandwidth_mhz", 8, "8\n" },
+		{ CXD2880_SYSFS_BANDWIDTH_KHZ, "bandwidth_khz", 8000,
+		  "8000\n" },
 		{ CXD2880_SYSFS_CPU_STATUS, "cpu_status", 1, "1\n" },
 		{ CXD2880_SYSFS_SYNC_STATE, "sync_state", 6, "6\n" },
 		{ CXD2880_SYSFS_TS_LOCK, "ts_lock", 1, "1\n" },
@@ -132,6 +133,20 @@ static void test_derived_fields(void)
 
 	/* tuning is 0 outside a tune. */
 	assert(!strcmp(render(&snap, CXD2880_SYSFS_TUNING), "0\n"));
+}
+
+static void test_bandwidth(void)
+{
+	/* The attribute is in kHz because the enum says 1 for 1.7 MHz. */
+	assert(cxd2880_sysfs_bandwidth_khz(CXD2880_DTV_BW_1_7_MHZ) == 1700);
+	assert(cxd2880_sysfs_bandwidth_khz(CXD2880_DTV_BW_5_MHZ) == 5000);
+	assert(cxd2880_sysfs_bandwidth_khz(CXD2880_DTV_BW_6_MHZ) == 6000);
+	assert(cxd2880_sysfs_bandwidth_khz(CXD2880_DTV_BW_7_MHZ) == 7000);
+	assert(cxd2880_sysfs_bandwidth_khz(CXD2880_DTV_BW_8_MHZ) == 8000);
+	/* Unknown travels as "na", not as a bandwidth of zero kHz. */
+	assert(cxd2880_sysfs_bandwidth_khz(CXD2880_DTV_BW_UNKNOWN) == 0);
+	assert(cxd2880_sysfs_bandwidth_khz(
+		       (enum cxd2880_dtv_bandwidth)3) == 0);
 }
 
 static void test_refresh_interval(void)
@@ -261,6 +276,7 @@ int main(void)
 	test_names_and_values();
 	test_missing_values();
 	test_derived_fields();
+	test_bandwidth();
 	test_refresh_interval();
 	test_begin_clears();
 	test_tuning();

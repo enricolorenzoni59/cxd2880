@@ -17,7 +17,7 @@
  *   state                demodulator state
  *   delivery_system      DVB API value: 3 DVB-T, 16 DVB-T2
  *   frequency_khz        centre frequency of the tune
- *   bandwidth_mhz        bandwidth of the tune
+ *   bandwidth_khz        bandwidth of the tune, kHz
  *   cpu_status           internal CPU status register
  *   sync_state           sync state monitor
  *   ts_lock              transport stream lock, 0 or 1
@@ -48,6 +48,7 @@
 #include <linux/types.h>
 
 #include "cxd2880_dbg_status.h"
+#include "cxd2880_dtv.h"
 
 #define CXD2880_SYSFS_VERSION 1
 
@@ -58,7 +59,7 @@ enum cxd2880_sysfs_field {
 	CXD2880_SYSFS_STATE,
 	CXD2880_SYSFS_DELIVERY_SYSTEM,
 	CXD2880_SYSFS_FREQUENCY_KHZ,
-	CXD2880_SYSFS_BANDWIDTH_MHZ,
+	CXD2880_SYSFS_BANDWIDTH_KHZ,
 	CXD2880_SYSFS_CPU_STATUS,
 	CXD2880_SYSFS_SYNC_STATE,
 	CXD2880_SYSFS_TS_LOCK,
@@ -114,6 +115,34 @@ static inline bool cxd2880_sysfs_should_refresh(s64 now_ms, s64 *last_ms)
 {
 	return cxd2880_dbg_status_claim(now_ms, last_ms,
 				       CXD2880_DBG_MIN_INTERVAL_MS) == 0;
+}
+
+/*
+ * cxd2880_sysfs_bandwidth_khz - the tuned bandwidth in kHz
+ * @bw: bandwidth of the tune
+ *
+ * The driver's enum matches MHz except for 1.7 MHz, which is 1: an attribute
+ * named bandwidth_mhz would print "1" for a 1.7 MHz mux. kHz has no such
+ * value, and matches frequency_khz.
+ *
+ * Return: kHz, or 0 for an unknown bandwidth (the attribute reads "na").
+ */
+static inline s64 cxd2880_sysfs_bandwidth_khz(enum cxd2880_dtv_bandwidth bw)
+{
+	switch (bw) {
+	case CXD2880_DTV_BW_1_7_MHZ:
+		return 1700;
+	case CXD2880_DTV_BW_5_MHZ:
+		return 5000;
+	case CXD2880_DTV_BW_6_MHZ:
+		return 6000;
+	case CXD2880_DTV_BW_7_MHZ:
+		return 7000;
+	case CXD2880_DTV_BW_8_MHZ:
+		return 8000;
+	default:
+		return 0;
+	}
 }
 
 /* Start a refresh: the previous values stop being visible. */
@@ -185,7 +214,7 @@ static inline const char *cxd2880_sysfs_name(enum cxd2880_sysfs_field field)
 		[CXD2880_SYSFS_STATE] = "state",
 		[CXD2880_SYSFS_DELIVERY_SYSTEM] = "delivery_system",
 		[CXD2880_SYSFS_FREQUENCY_KHZ] = "frequency_khz",
-		[CXD2880_SYSFS_BANDWIDTH_MHZ] = "bandwidth_mhz",
+		[CXD2880_SYSFS_BANDWIDTH_KHZ] = "bandwidth_khz",
 		[CXD2880_SYSFS_CPU_STATUS] = "cpu_status",
 		[CXD2880_SYSFS_SYNC_STATE] = "sync_state",
 		[CXD2880_SYSFS_TS_LOCK] = "ts_lock",

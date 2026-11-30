@@ -112,6 +112,7 @@ DKMS packaging and tests are in [docs/install.md](docs/install.md).
 
 - [Install, build and test](docs/install.md)
 - [Status: what works, what is experimental](docs/status.md)
+- [Sysfs attributes and debugfs files](docs/sysfs.md)
 - [Architecture: modules, register I/O, transport stream](docs/architecture.md)
 - [Feature delta against the in-tree driver](docs/features.md)
 - [Upstream status: what was sent and what stays local](docs/upstream.md)

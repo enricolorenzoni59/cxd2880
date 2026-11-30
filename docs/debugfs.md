@@ -1,5 +1,9 @@
 # Debugfs interface
 
+The values a consumer polls while streaming are also in
+[sysfs](sysfs.md), which does not need root or a mount. This page covers the
+files that read many registers or write to the hardware.
+
 For each attached TV HAT the driver creates
 `/sys/kernel/debug/cxd2880/<spi device>/`, for example
 `/sys/kernel/debug/cxd2880/spi0.0/`. The files are root-only and take the same
