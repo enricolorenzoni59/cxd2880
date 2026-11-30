@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <kunit/device.h>
+#include <kunit/test.h>
+#include <linux/atomic.h>
+#include <linux/completion.h>
+#include <linux/kthread.h>
+#include <linux/sched/task.h>
+
+/* Exercise the adapter's private feed callbacks without exporting test hooks. */
+#include "cxd2880-spi.c"
+
+#define TEST_PID 0x123
+#define TS_PACKET_SIZE 188
+
+struct ts_fixture {
+	struct cxd2880_dvb_spi adapter;
+	struct completion delivered;
+	atomic_t feed_ready;
+	unsigned int attempts;
+	unsigned int delivered_packets;
+	bool block_sent;
+	u8 packet[TS_PACKET_SIZE];
+	u8 received[TS_PACKET_SIZE];
+};
+
+/* Advertise one full read block until the first successful transfer. */
+static void fake_ts_status(struct ts_fixture *fixture, u8 *bytes)
+{
+	unsigned int packets = MAX_TRANS_PKT + 1;
+
+	if (!atomic_read(&fixture->feed_ready) || fixture->block_sent)
+		packets = 0;
+	bytes[0] = packets >> 8;
+	bytes[1] = packets;
+}
+
+static int fake_ts_block(struct ts_fixture *fixture, u8 *bytes)
+{
+	unsigned int i;
+
+	fixture->attempts++;
+	if (fixture->attempts == 1)
+		return -EIO;
+
+	memcpy(bytes, fixture->packet, TS_PACKET_SIZE);
+	for (i = 1; i < MAX_TRANS_PKT; i++) {
+		u8 *packet = bytes + i * TS_PACKET_SIZE;
+
+		/* Null packets must not be delivered to the selected PID feed. */
+		memset(packet, 0xff, TS_PACKET_SIZE);
+		packet[0] = 0x47;
+		packet[1] = 0x1f;
+		packet[3] = 0x10;
+	}
+	fixture->block_sent = true;
+	return 0;
+}
+
+static int fake_spi_message(struct spi_controller *controller,
+			    struct spi_message *message)
+{
+	struct ts_fixture *fixture = spi_controller_get_devdata(controller);
+	struct spi_transfer *tx, *rx = NULL;
+	const u8 *command;
+	int ret = -EINVAL;
+
+	tx = list_first_entry(&message->transfers, struct spi_transfer,
+			      transfer_list);
+	if (!tx->tx_buf || !tx->len)
+		goto done;
+	command = tx->tx_buf;
+	if (!list_is_last(&tx->transfer_list, &message->transfers))
+		rx = list_next_entry(tx, transfer_list);
+
+	switch (command[0]) {
+	case 0x0e:	/* register write (PID filter) */
+	case 0x03:	/* clear TS buffer */
+		if (!rx)
+			ret = 0;
+		break;
+	case 0x20:	/* read TS buffer status */
+		if (tx->len == 1 && rx && rx->rx_buf && rx->len == 2) {
+			fake_ts_status(fixture, rx->rx_buf);
+			ret = 0;
+		}
+		break;
+	case 0x10:	/* read TS packets */
+		if (tx->len == 3 && ((command[1] << 8) | command[2]) == MAX_TRANS_PKT &&
+		    rx && rx->rx_buf && rx->len == MAX_TRANS_PKT * TS_PACKET_SIZE)
+			ret = fake_ts_block(fixture, rx->rx_buf);
+		break;
+	}
+
+done:
+	if (!ret)
+		message->actual_length = tx->len + (rx ? rx->len : 0);
+	message->status = ret;
+	spi_finalize_current_message(controller);
+	return 0;
+}
+
+static int receive_ts(const u8 *first, size_t first_len,
+		      const u8 *second, size_t second_len,
+		      struct dmx_ts_feed *feed, u32 *flags)
+{
+	struct ts_fixture *fixture = feed->priv;
+
+	fixture->delivered_packets++;
+	if (first_len == sizeof(fixture->received) && !second_len)
+		memcpy(fixture->received, first, first_len);
+	complete(&fixture->delivered);
+	return 0;
+}
+
+KUNIT_DEFINE_ACTION_WRAPPER(unregister_test_spi, spi_unregister_device,
+			    struct spi_device *);
+KUNIT_DEFINE_ACTION_WRAPPER(release_test_demux, dvb_dmx_release,
+			    struct dvb_demux *);
+
+static void test_ts_read_recovery(struct kunit *test)
+{
+	struct spi_board_info info = {
+		.modalias = "cxd2880-kunit",
+		.max_speed_hz = 1000000,
+	};
+	struct spi_controller *controller;
+	struct task_struct *thread;
+	struct dmx_ts_feed *feed;
+	struct ts_fixture *fixture;
+	struct dvb_demux *demux;
+	struct device *parent;
+	bool thread_exited;
+	unsigned long received;
+	int ret;
+
+	parent = kunit_device_register(test, "cxd2880-test-spi");
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, parent);
+	controller = devm_spi_alloc_host(parent, sizeof(*fixture));
+	KUNIT_ASSERT_NOT_NULL(test, controller);
+	fixture = spi_controller_get_devdata(controller);
+	init_completion(&fixture->delivered);
+	fixture->packet[0] = 0x47;
+	fixture->packet[1] = TEST_PID >> 8;
+	fixture->packet[2] = TEST_PID & 0xff;
+	fixture->packet[3] = 0x10;
+	memset(fixture->packet + 4, 0xa5, TS_PACKET_SIZE - 4);
+
+	controller->transfer_one_message = fake_spi_message;
+	KUNIT_ASSERT_EQ(test, devm_spi_register_controller(parent, controller), 0);
+	fixture->adapter.spi = spi_new_device(controller, &info);
+	KUNIT_ASSERT_NOT_NULL(test, fixture->adapter.spi);
+	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, unregister_test_spi,
+						       fixture->adapter.spi), 0);
+	mutex_init(&fixture->adapter.spi_mutex);
+	mutex_init(&fixture->adapter.raw_lock);
+
+	demux = &fixture->adapter.demux;
+	demux->dmx.capabilities = DMX_TS_FILTERING;
+	demux->priv = &fixture->adapter;
+	demux->filternum = 1;
+	demux->feednum = 1;
+	demux->start_feed = cxd2880_start_feed;
+	demux->stop_feed = cxd2880_stop_feed;
+	KUNIT_ASSERT_EQ(test, dvb_dmx_init(demux), 0);
+	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, release_test_demux, demux), 0);
+
+	KUNIT_ASSERT_EQ(test, demux->dmx.allocate_ts_feed(&demux->dmx, &feed, receive_ts), 0);
+	feed->priv = fixture;
+	ret = feed->set(feed, TEST_PID, TS_PACKET, DMX_PES_OTHER, 0);
+	KUNIT_EXPECT_EQ(test, ret, 0);
+	if (ret)
+		goto release_feed;
+	ret = feed->start_filtering(feed);
+	KUNIT_EXPECT_EQ(test, ret, 0);
+	if (ret)
+		goto release_feed;
+
+	/* Publish input only after the demux has enabled its callback. */
+	thread = fixture->adapter.cxd2880_ts_read_thread;
+	get_task_struct(thread);
+	atomic_set(&fixture->feed_ready, 1);
+	received = wait_for_completion_timeout(&fixture->delivered, msecs_to_jiffies(2000));
+	KUNIT_EXPECT_EQ(test, feed->stop_filtering(feed), 0);
+
+	/* Hold a task reference while checking the last feed joined the reader. */
+	thread_exited = READ_ONCE(thread->flags) & PF_EXITING;
+	KUNIT_EXPECT_TRUE(test, thread_exited);
+	if (!thread_exited)
+		kthread_stop(thread);
+	put_task_struct(thread);
+
+	KUNIT_EXPECT_NE(test, received, 0UL);
+	KUNIT_EXPECT_EQ(test, fixture->attempts, 2U);
+	KUNIT_EXPECT_EQ(test, fixture->adapter.ts_stats.read_err, 1U);
+	KUNIT_EXPECT_EQ(test, fixture->adapter.ts_stats.pkts, (u64)MAX_TRANS_PKT);
+	KUNIT_EXPECT_EQ(test, fixture->delivered_packets, 1U);
+	KUNIT_EXPECT_MEMEQ(test, fixture->received, fixture->packet, TS_PACKET_SIZE);
+	KUNIT_EXPECT_EQ(test, fixture->adapter.feed_count, 0);
+	KUNIT_EXPECT_NULL(test, fixture->adapter.ts_buf);
+
+release_feed:
+	KUNIT_EXPECT_EQ(test, demux->dmx.release_ts_feed(&demux->dmx, feed), 0);
+}
+
+static struct kunit_case ts_cases[] = {
+	KUNIT_CASE(test_ts_read_recovery),
+	{}
+};
+
+static struct kunit_suite ts_suite = {
+	.name = "cxd2880-ts-spi",
+	.test_cases = ts_cases,
+};
+
+kunit_test_suite(ts_suite);
