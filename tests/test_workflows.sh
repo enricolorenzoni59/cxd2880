@@ -63,6 +63,28 @@ else
 		fail "image-digests.yml does not ask a registry"
 fi
 
+# A tagged package may publish only after its own compatibility matrix runs.
+package_workflow="$repo/.github/workflows/package.yml"
+matrix_workflow="$repo/.github/workflows/kernel-matrix.yml"
+job_config()
+{
+	awk -v name="$1" '
+		/^  [a-zA-Z0-9_-]+:$/ { selected = ($1 == name ":") }
+		selected { print }
+	' "$package_workflow"
+}
+
+grep -Eq '^  workflow_call:[[:space:]]*$' "$matrix_workflow" ||
+	fail "kernel-matrix.yml must support a reusable workflow call"
+job_config kernel-compatibility |
+	grep -Eq '^    uses: \./\.github/workflows/kernel-matrix\.yml$' ||
+	fail "the package workflow must call the kernel matrix from its own ref"
+job_config publish |
+	sed -n 's/^    needs: \[\(.*\)\]$/\1/p' |
+	tr ', ' '\n\n' |
+	grep -Fxq 'kernel-compatibility' ||
+	fail "publish must depend on kernel compatibility"
+
 if [ "$failures" -ne 0 ]; then
 	printf '%d workflow check(s) failed\n' "$failures" >&2
 	exit 1
