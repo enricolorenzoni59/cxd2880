@@ -68,6 +68,14 @@ Standard runners are free and unlimited on public repositories, and a fresh
 machine per job is why none of this depends on a warm cache or on hardware
 being free at a particular moment.
 
+The container images a job runs in are pinned by digest, like the actions are
+pinned by commit SHA: `debian:trixie` moves, and a job's toolchain would change
+without a commit. Dependabot does not read `container:` images, so
+`image-digests.yml` checks the tags weekly and opens an issue when one has
+moved; update the digest in the workflow files after checking that the new
+image still builds and tests the tree. `tests/test_workflows.sh` fails when an
+image is left unpinned.
+
 Hardware is the exception. The [qualification](docs/qualification.md) is run by
 a maintainer on real boards, outside CI, because the aerial and the tuner are
 what a virtual machine cannot provide; the result is the dated row in
