@@ -18,9 +18,6 @@ All notable changes to this project are documented here. The format follows
   them without a debugfs bind mount. They answer from a snapshot the status
   path refreshes at most every 200 ms, never from an SPI read of their own.
   See `docs/sysfs.md`.
-
-### Added
-
 - `tools/qualify_tv_hat.py`: runs the qualification smoke test or a 24-hour
   soak against an installed package and writes a JSON report with the package
   SHA-256, the loaded module versions, bitrate, TS continuity, PCR anomalies
