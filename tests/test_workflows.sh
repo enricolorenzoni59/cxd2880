@@ -96,6 +96,14 @@ for workflow in ci package kernel-tests; do
 		fail "$workflow.yml: cancel superseded PR runs only"
 done
 
+# KUnit variants may share compiler outputs only with identical build inputs.
+kernel_tests="$repo/.github/workflows/kernel-tests.yml"
+cache_key="$(sed -n 's/^          key: \(kunit-ccache-.*\)$/\1/p' "$kernel_tests")"
+case "$cache_key" in
+	*'runner.arch'*'env.KUNIT_KERNEL_SHA256'*'steps.compiler.outputs.fingerprint'*'hashFiles('*'matrix.config'*) ;;
+	*) fail "kernel-tests.yml: scope the ccache key to kernel, compiler and config" ;;
+esac
+
 if [ "$failures" -ne 0 ]; then
 	printf '%d workflow check(s) failed\n' "$failures" >&2
 	exit 1
