@@ -202,8 +202,91 @@ release_feed:
 	KUNIT_EXPECT_EQ(test, demux->dmx.release_ts_feed(&demux->dmx, feed), 0);
 }
 
+static void remove_ts_groups(void *data)
+{
+	struct device *dev = data;
+
+	device_remove_groups(dev, cxd2880_spi_driver.driver.dev_groups);
+}
+
+static void test_ts_sysfs_counters(struct kunit *test)
+{
+	static const struct {
+		const char *name;
+		const char *value;
+	} expected[] = {
+		{ "feed_count", "2\n" },
+		{ "starts", "3\n" },
+		{ "pkts", "18446744073709551615\n" },
+		{ "clear_err", "4\n" },
+		{ "info_err", "5\n" },
+		{ "read_err", "6\n" },
+		{ "overflow", "7\n" },
+		{ "underflow", "8\n" },
+		{ "max_backlog", "9\n" },
+	};
+	const struct attribute_group **groups = cxd2880_spi_driver.driver.dev_groups;
+	const struct attribute_group *group = NULL;
+	struct cxd2880_dvb_spi *adapter;
+	struct attribute **entry;
+	struct device *dev;
+	unsigned int i, count = 0;
+	void *storage;
+	char *buf;
+
+	KUNIT_ASSERT_NOT_NULL(test, groups);
+	for (; *groups; groups++) {
+		if (!strcmp((*groups)->name, "cxd2880_ts")) {
+			group = *groups;
+			break;
+		}
+	}
+	KUNIT_ASSERT_NOT_NULL(test, group);
+	adapter = kunit_kzalloc(test, sizeof(*adapter), GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, adapter);
+	adapter->feed_count = 2;
+	adapter->ts_stats.starts = 3;
+	adapter->ts_stats.pkts = U64_MAX;
+	adapter->ts_stats.clear_err = 4;
+	adapter->ts_stats.info_err = 5;
+	adapter->ts_stats.read_err = 6;
+	adapter->ts_stats.overflow = 7;
+	adapter->ts_stats.underflow = 8;
+	adapter->ts_stats.max_backlog = 9;
+
+	dev = kunit_device_register(test, "cxd2880-test-ts-sysfs");
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, dev);
+	dev_set_drvdata(dev, adapter);
+	KUNIT_ASSERT_EQ(test, device_add_groups(dev, cxd2880_spi_driver.driver.dev_groups), 0);
+	KUNIT_ASSERT_EQ(test, kunit_add_action_or_reset(test, remove_ts_groups, dev), 0);
+	/* sysfs_emit requires a page-aligned buffer of at least PAGE_SIZE. */
+	storage = kunit_kzalloc(test, 2 * PAGE_SIZE, GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, storage);
+	buf = PTR_ALIGN(storage, PAGE_SIZE);
+
+	for (entry = group->attrs; *entry; entry++)
+		count++;
+	KUNIT_ASSERT_EQ(test, count, (unsigned int)ARRAY_SIZE(expected));
+	for (i = 0; i < ARRAY_SIZE(expected); i++) {
+		struct device_attribute *attr;
+
+		for (entry = group->attrs; *entry; entry++)
+			if (!strcmp((*entry)->name, expected[i].name))
+				break;
+		KUNIT_ASSERT_NOT_NULL(test, *entry);
+		KUNIT_EXPECT_EQ(test, (*entry)->mode, 0444);
+		attr = container_of(*entry, struct device_attribute, attr);
+		KUNIT_EXPECT_NULL(test, attr->store);
+		KUNIT_ASSERT_NOT_NULL(test, attr->show);
+		KUNIT_EXPECT_EQ(test, attr->show(dev, attr, buf),
+				(ssize_t)strlen(expected[i].value));
+		KUNIT_EXPECT_STREQ(test, buf, expected[i].value);
+	}
+}
+
 static struct kunit_case ts_cases[] = {
 	KUNIT_CASE(test_ts_read_recovery),
+	KUNIT_CASE(test_ts_sysfs_counters),
 	{}
 };
 
