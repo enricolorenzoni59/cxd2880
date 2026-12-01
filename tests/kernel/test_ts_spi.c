@@ -153,6 +153,7 @@ static void test_ts_read_recovery(struct kunit *test)
 						       fixture->adapter.spi), 0);
 	mutex_init(&fixture->adapter.spi_mutex);
 	mutex_init(&fixture->adapter.raw_lock);
+	spin_lock_init(&fixture->adapter.ts_stats_lock);
 
 	demux = &fixture->adapter.demux;
 	demux->dmx.capabilities = DMX_TS_FILTERING;
@@ -236,7 +237,7 @@ static void test_ts_sysfs_counters(struct kunit *test)
 
 	KUNIT_ASSERT_NOT_NULL(test, groups);
 	for (; *groups; groups++) {
-		if (!strcmp((*groups)->name, "cxd2880_ts")) {
+		if ((*groups)->name && !strcmp((*groups)->name, "cxd2880_ts")) {
 			group = *groups;
 			break;
 		}
@@ -244,6 +245,7 @@ static void test_ts_sysfs_counters(struct kunit *test)
 	KUNIT_ASSERT_NOT_NULL(test, group);
 	adapter = kunit_kzalloc(test, sizeof(*adapter), GFP_KERNEL);
 	KUNIT_ASSERT_NOT_NULL(test, adapter);
+	spin_lock_init(&adapter->ts_stats_lock);
 	adapter->feed_count = 2;
 	adapter->ts_stats.starts = 3;
 	adapter->ts_stats.pkts = U64_MAX;

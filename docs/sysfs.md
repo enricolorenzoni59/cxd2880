@@ -71,16 +71,36 @@ snapshot from a frozen one.
 that needs a consistent set of values reads it, then the attributes, then it
 again, and retries when it moved.
 
-## What is not here
+## Transport stream counters
 
-The heavy diagnostics stay in [debugfs](debugfs.md): `status`, `chip_id`,
-`regs`, `lna_thrs`, `iqcap`, `cpucmd`, `ts`, `tsraw`. They read many
-registers, some write to the hardware, and root-only is right for them.
+The SPI device also exposes the transport stream counters through
+`/sys/bus/spi/devices/spiX.Y/cxd2880_ts/`, also reachable as
+`/sys/class/dvb/dvbN.frontendM/device/cxd2880_ts/`.
 
-The transport stream counters (`feed_count`, `pkts`, `overflow`, …) are still
-in `cxd2880_spi/<device>/ts`; they move to a `cxd2880_ts` group on the same
-device in a later change.
+Each file has mode `0444` and contains one unsigned decimal number followed
+by a newline. The values are available from probe and reads do not issue SPI
+transactions. A fresh bind starts with zeroes. Separate file reads can observe
+different moments while the stream is running.
 
-The attribute names, their units and the `na` convention are a user-space
-interface: once a release ships them they cannot change. A consumer that does
-not know `status_version` should refuse the group instead of guessing.
+| Attribute | Meaning |
+| --- | --- |
+| `feed_count` | Active DVB demux feeds |
+| `starts` | Successful clears of the hardware TS buffer at reader startup |
+| `pkts` | TS packets handed to the software demux, as a 64-bit counter |
+| `clear_err` | Failed hardware TS buffer clears |
+| `info_err` | Failed hardware TS buffer status reads |
+| `read_err` | Failed TS packet transfers |
+| `overflow` | Buffer status reads reporting overflow |
+| `underflow` | Buffer status reads reporting underflow |
+| `max_backlog` | Highest observed hardware buffer occupancy, in packets |
+
+## Debugfs diagnostics
+
+The [debugfs interface](debugfs.md) provides the full `status` snapshot,
+`chip_id`, `regs`, `lna_thrs`, `iqcap`, `cpucmd`, `ts` and `tsraw`.
+The `cxd2880_spi/<device>/ts` file exposes the same TS counters as one
+snapshot.
+
+The sysfs attribute names, units and `na` convention form a user-space
+interface. Consumers should check `status_version` before interpreting the
+frontend group.
