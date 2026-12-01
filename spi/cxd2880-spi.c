@@ -15,6 +15,8 @@
 #include <linux/regulator/consumer.h>
 #include <linux/ktime.h>
 #include <linux/seq_file.h>
+#include <linux/spinlock.h>
+#include <linux/sysfs.h>
 #include <linux/vmalloc.h>
 
 #include <media/dvb_demux.h>
@@ -47,6 +49,17 @@ struct cxd2880_pid_filter_config {
 	struct cxd2880_pid_config pid_config[CXD2880_HW_PID_SLOTS];
 };
 
+struct cxd2880_ts_stats {
+	u64 pkts;
+	u32 clear_err;
+	u32 info_err;
+	u32 read_err;
+	u32 overflow;
+	u32 underflow;
+	u32 max_backlog;
+	u32 starts;
+};
+
 struct cxd2880_dvb_spi {
 	struct dvb_frontend dvb_fe;
 	struct dvb_adapter adapter;
@@ -62,16 +75,8 @@ struct cxd2880_dvb_spi {
 	struct regulator *vcc_supply;
 	u8 *ts_buf;
 	struct cxd2880_pid_filter_config filter_config;
-	struct {		/* written by the TS thread only */
-		u64 pkts;
-		u32 clear_err;
-		u32 info_err;
-		u32 read_err;
-		u32 overflow;
-		u32 underflow;
-		u32 max_backlog;
-		u32 starts;
-	} ts_stats;
+	spinlock_t ts_stats_lock; /* protects ts_stats and feed_count for readers */
+	struct cxd2880_ts_stats ts_stats;
 	struct dentry *dbg_dir;
 	struct mutex raw_lock;		/* guards raw_buf and raw_len */
 	u8 *raw_buf;
@@ -317,7 +322,7 @@ static void cxd2880_spi_dbg_tsraw_capture(struct cxd2880_dvb_spi *dvb_spi,
  * bank-select + register sequence; the demux call runs with the lock
  * released.
  */
-static u32 cxd2880_spi_read_block(struct cxd2880_dvb_spi *dvb_spi, u32 pkts)
+static void cxd2880_spi_read_block(struct cxd2880_dvb_spi *dvb_spi, u32 pkts)
 {
 	int ret;
 
@@ -325,15 +330,18 @@ static u32 cxd2880_spi_read_block(struct cxd2880_dvb_spi *dvb_spi, u32 pkts)
 	ret = cxd2880_spi_read_ts(dvb_spi->spi, dvb_spi->ts_buf, pkts);
 	mutex_unlock(&dvb_spi->spi_mutex);
 	if (ret) {
-		dvb_spi->ts_stats.read_err++;
 		pr_err_ratelimited("spi_read_ts error %d\n", ret);
-		return 0;
+	} else {
+		cxd2880_spi_dbg_tsraw_capture(dvb_spi, pkts);
+		dvb_dmx_swfilter(&dvb_spi->demux, dvb_spi->ts_buf, pkts * 188);
 	}
 
-	cxd2880_spi_dbg_tsraw_capture(dvb_spi, pkts);
-	dvb_dmx_swfilter(&dvb_spi->demux, dvb_spi->ts_buf, pkts * 188);
-
-	return pkts;
+	spin_lock(&dvb_spi->ts_stats_lock);
+	if (ret)
+		dvb_spi->ts_stats.read_err++;
+	else
+		dvb_spi->ts_stats.pkts += pkts;
+	spin_unlock(&dvb_spi->ts_stats_lock);
 }
 
 /*
@@ -357,13 +365,17 @@ static int cxd2880_ts_read(void *arg)
 			ret = cxd2880_spi_clear_ts_buffer(dvb_spi->spi);
 			mutex_unlock(&dvb_spi->spi_mutex);
 			if (ret) {
+				spin_lock(&dvb_spi->ts_stats_lock);
 				dvb_spi->ts_stats.clear_err++;
+				spin_unlock(&dvb_spi->ts_stats_lock);
 				pr_err_ratelimited("set_clear_ts_buffer failed\n");
 				usleep_range(10000, 11000);
 				continue;
 			}
 			cleared = true;
+			spin_lock(&dvb_spi->ts_stats_lock);
 			dvb_spi->ts_stats.starts++;
+			spin_unlock(&dvb_spi->ts_stats_lock);
 			start = ktime_get();
 		}
 
@@ -371,28 +383,29 @@ static int cxd2880_ts_read(void *arg)
 		ret = cxd2880_spi_read_ts_buffer_info(dvb_spi->spi, &info);
 		mutex_unlock(&dvb_spi->spi_mutex);
 		if (ret) {
+			spin_lock(&dvb_spi->ts_stats_lock);
 			dvb_spi->ts_stats.info_err++;
+			spin_unlock(&dvb_spi->ts_stats_lock);
 			pr_err_ratelimited("spi_read_ts_buffer_info error\n");
 			usleep_range(10000, 11000);
 			continue;
 		}
+		spin_lock(&dvb_spi->ts_stats_lock);
 		if (info.overflow)
 			dvb_spi->ts_stats.overflow++;
 		if (info.underflow)
 			dvb_spi->ts_stats.underflow++;
 		if (info.pkt_num > dvb_spi->ts_stats.max_backlog)
 			dvb_spi->ts_stats.max_backlog = info.pkt_num;
+		spin_unlock(&dvb_spi->ts_stats_lock);
 
 		if (info.pkt_num > MAX_TRANS_PKT) {
 			for (i = 0; i < info.pkt_num / MAX_TRANS_PKT; i++)
-				dvb_spi->ts_stats.pkts +=
-					cxd2880_spi_read_block(dvb_spi,
-							       MAX_TRANS_PKT);
+				cxd2880_spi_read_block(dvb_spi, MAX_TRANS_PKT);
 			start = ktime_get();
 		} else if ((info.pkt_num > 0) &&
 			   (ktime_to_ms(ktime_sub(ktime_get(), start)) >= 500)) {
-			dvb_spi->ts_stats.pkts +=
-				cxd2880_spi_read_block(dvb_spi, info.pkt_num);
+			cxd2880_spi_read_block(dvb_spi, info.pkt_num);
 			start = ktime_get();
 		} else {
 			usleep_range(10000, 11000);
@@ -511,7 +524,9 @@ static int cxd2880_start_feed(struct dvb_demux_feed *feed)
 		}
 	}
 
+	spin_lock(&dvb_spi->ts_stats_lock);
 	dvb_spi->feed_count++;
+	spin_unlock(&dvb_spi->ts_stats_lock);
 
 	pr_debug("start feed (count %d)\n", dvb_spi->feed_count);
 	return 0;
@@ -581,7 +596,9 @@ static int cxd2880_stop_feed(struct dvb_demux_feed *feed)
 		dvb_spi, &dvb_spi->filter_config,
 		cxd2880_keep_all_pid((u32)dvb_spi->all_pid_feed_count,
 				     (u32)dvb_spi->sw_feed_count));
+	spin_lock(&dvb_spi->ts_stats_lock);
 	dvb_spi->feed_count--;
+	spin_unlock(&dvb_spi->ts_stats_lock);
 
 	if (dvb_spi->feed_count == 0) {
 		int ret_stop = 0;
@@ -607,19 +624,71 @@ static const struct of_device_id cxd2880_spi_of_match[] = {
 
 MODULE_DEVICE_TABLE(of, cxd2880_spi_of_match);
 
+#define CXD2880_TS_ATTR(name, member)					\
+static ssize_t name##_show(struct device *dev,				\
+			   struct device_attribute *attr, char *buf)		\
+{									\
+	struct cxd2880_dvb_spi *dvb_spi = dev_get_drvdata(dev);		\
+	unsigned long long value;					\
+									\
+	spin_lock(&dvb_spi->ts_stats_lock);				\
+	value = dvb_spi->member;						\
+	spin_unlock(&dvb_spi->ts_stats_lock);				\
+	return sysfs_emit(buf, "%llu\n", value);				\
+}									\
+static DEVICE_ATTR_RO(name)
+
+CXD2880_TS_ATTR(feed_count, feed_count);
+CXD2880_TS_ATTR(starts, ts_stats.starts);
+CXD2880_TS_ATTR(pkts, ts_stats.pkts);
+CXD2880_TS_ATTR(clear_err, ts_stats.clear_err);
+CXD2880_TS_ATTR(info_err, ts_stats.info_err);
+CXD2880_TS_ATTR(read_err, ts_stats.read_err);
+CXD2880_TS_ATTR(overflow, ts_stats.overflow);
+CXD2880_TS_ATTR(underflow, ts_stats.underflow);
+CXD2880_TS_ATTR(max_backlog, ts_stats.max_backlog);
+
+static struct attribute *cxd2880_ts_attrs[] = {
+	&dev_attr_feed_count.attr,
+	&dev_attr_starts.attr,
+	&dev_attr_pkts.attr,
+	&dev_attr_clear_err.attr,
+	&dev_attr_info_err.attr,
+	&dev_attr_read_err.attr,
+	&dev_attr_overflow.attr,
+	&dev_attr_underflow.attr,
+	&dev_attr_max_backlog.attr,
+	NULL,
+};
+
+static const struct attribute_group cxd2880_ts_group = {
+	.name = "cxd2880_ts",
+	.attrs = cxd2880_ts_attrs,
+};
+
+static const struct attribute_group *cxd2880_spi_groups[] = {
+	&cxd2880_ts_group,
+	NULL,
+};
+
 /* Counters of the TS thread; read-only, for the "is the feed alive" question. */
 static int cxd2880_spi_dbg_ts_show(struct seq_file *m, void *v)
 {
 	struct cxd2880_dvb_spi *dvb_spi = m->private;
+	struct cxd2880_ts_stats stats;
+	int feed_count;
+
+	spin_lock(&dvb_spi->ts_stats_lock);
+	stats = dvb_spi->ts_stats;
+	feed_count = dvb_spi->feed_count;
+	spin_unlock(&dvb_spi->ts_stats_lock);
 
 	seq_printf(m, "feed_count=%d\nstarts=%u\npkts=%llu\n"
 		   "clear_err=%u\ninfo_err=%u\nread_err=%u\noverflow=%u\n"
 		   "underflow=%u\nmax_backlog=%u\n",
-		   READ_ONCE(dvb_spi->feed_count), dvb_spi->ts_stats.starts,
-		   dvb_spi->ts_stats.pkts, dvb_spi->ts_stats.clear_err,
-		   dvb_spi->ts_stats.info_err, dvb_spi->ts_stats.read_err,
-		   dvb_spi->ts_stats.overflow, dvb_spi->ts_stats.underflow,
-		   dvb_spi->ts_stats.max_backlog);
+		   feed_count, stats.starts, stats.pkts, stats.clear_err,
+		   stats.info_err, stats.read_err, stats.overflow,
+		   stats.underflow, stats.max_backlog);
 
 	return 0;
 }
@@ -718,6 +787,7 @@ cxd2880_spi_probe(struct spi_device *spi)
 	dvb_spi->spi = spi;
 	mutex_init(&dvb_spi->spi_mutex);
 	mutex_init(&dvb_spi->raw_lock);
+	spin_lock_init(&dvb_spi->ts_stats_lock);
 	spi_set_drvdata(spi, dvb_spi);
 	config.spi = spi;
 	config.spi_mutex = &dvb_spi->spi_mutex;
@@ -870,6 +940,7 @@ static struct spi_driver cxd2880_spi_driver = {
 	.driver	= {
 		.name	= "cxd2880",
 		.of_match_table = cxd2880_spi_of_match,
+		.dev_groups = cxd2880_spi_groups,
 	},
 	.id_table = cxd2880_spi_id,
 	.probe    = cxd2880_spi_probe,

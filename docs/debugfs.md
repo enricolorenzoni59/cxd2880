@@ -267,7 +267,7 @@ The SPI adapter creates its own directory,
 
 | File | Mode | Contents |
 |---|---|---|
-| `ts` | `0400` | Counters of the TS thread: `feed_count`, `starts`, `pkts`, `clear_err`, `info_err`, `read_err`, `overflow`, `underflow`, `max_backlog`. |
+| `ts` | `0400` | Counters of the TS thread. See [the sysfs counter group](sysfs.md#transport-stream-counters) for field definitions. |
 | `tsraw` | `0600` | Write N (1–4194304) to capture the next N bytes read from the chip, before the demux drops anything without a `0x47` sync byte; read returns what has been captured so far. |
 
 ```sh
