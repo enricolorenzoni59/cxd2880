@@ -114,6 +114,12 @@ static bool cxd2880_tune_peek(struct cxd2880_priv *priv,
  * tune keeps it for about a second. The check is made before the read
  * queues on the mutex; a read that checked just before set_frontend set the
  * flag can still wait once, everything after it does not.
+ *
+ * Only the debugfs status path (cxd2880_tune_peek directly) ever sees a tune
+ * running. The frontend ops that call this (read_status, get_frontend, the
+ * legacy signal/SNR/UCB reads) are defensive: dvb-core's frontend thread holds fepriv->sem across
+ * set_frontend, and every frontend ioctl takes that semaphore first, so a
+ * dvb-core caller waits for the tune in dvb-core and never sees it running.
  */
 static bool cxd2880_tuning(struct cxd2880_priv *priv)
 {
@@ -850,7 +856,10 @@ static int cxd2880_read_signal_strength(struct dvb_frontend *fe,
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
 
-	/* No signal yet. An error would make Tvheadend drop the ioctl. */
+	/*
+	 * No signal yet. An error would make Tvheadend drop the ioctl.
+	 * Defensive: unreachable during a dvb-core tune (see cxd2880_tuning).
+	 */
 	if (cxd2880_tuning(priv)) {
 		*strength = 0;
 		return 0;
@@ -898,6 +907,7 @@ static int cxd2880_read_snr(struct dvb_frontend *fe, u16 *snr)
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
 
+	/* Defensive: unreachable during a dvb-core tune (see cxd2880_tuning). */
 	if (cxd2880_tuning(priv)) {
 		*snr = 0;
 		return 0;
@@ -941,6 +951,7 @@ static int cxd2880_read_ucblocks(struct dvb_frontend *fe, u32 *ucblocks)
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
 
+	/* Defensive: unreachable during a dvb-core tune (see cxd2880_tuning). */
 	if (cxd2880_tuning(priv)) {
 		*ucblocks = 0;
 		return 0;
@@ -1688,6 +1699,7 @@ static int cxd2880_read_status(struct dvb_frontend *fe,
 	/*
 	 * No lock while tuning. set_frontend has already reset the error
 	 * counters to FE_SCALE_NOT_AVAILABLE, so get_stats has nothing to do.
+	 * Defensive: unreachable during a dvb-core tune (see cxd2880_tuning).
 	 */
 	if (cxd2880_tuning(priv))
 		return 0;
@@ -2196,6 +2208,7 @@ static int cxd2880_get_frontend(struct dvb_frontend *fe,
 	 * While tuning there is nothing to read: keep the requested
 	 * parameters, and say the signal measures are not available. Leaving
 	 * len at 0 would make Tvheadend fall back to the legacy ioctls.
+	 * Defensive: unreachable during a dvb-core tune (see cxd2880_tuning).
 	 */
 	if (cxd2880_tuning(fe->demodulator_priv)) {
 		props->strength.len = 1;
