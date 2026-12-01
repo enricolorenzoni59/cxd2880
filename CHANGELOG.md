@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The v1.4.1-rebuild.4 notes, `docs/status.md` and `docs/troubleshooting.md`
+  said every status read answers at once during a tune. Only the debugfs
+  `status` and `status_fast` files do. Frontend ioctls (`FE_READ_STATUS`,
+  `FE_GET_PROPERTY`, the legacy signal/SNR/UCB reads) still wait for the tune
+  in dvb-core: its frontend thread holds `fepriv->sem` across
+  `set_frontend`, and every frontend ioctl takes that semaphore first, so
+  `FE_READ_STATUS` still waits about a second during a CXD2880 tune. The
+  driver's guards on those ops stay as defensive code.
+
 ## [v1.4.1-rebuild.5] - 2026-11-30
 
 ### Added
@@ -45,14 +56,15 @@ All notable changes to this project are documented here. The format follows
   `DTV_TUNE` that follows reports no lock instead of failing with `-EINVAL`
   and logging `cxd2880_read_status: failed. sys = N`. A sync state read that
   fails for any other reason is still an error, now with its return code.
-- Status reads no longer wait for a tune. A tune holds the SPI lock for about
-  a second (the AGC settling time), and `FE_READ_STATUS`, the DVBv5
-  statistics, the legacy signal/SNR/UCB reads and the debugfs `status` and
-  `status_fast` files queued behind it; Tvheadend, which reads the status
-  under its global lock, froze for that second on every tune while it
-  scanned. During a tune they now answer at once: no lock, statistics
-  `FE_SCALE_NOT_AVAILABLE`, legacy values 0, and a debugfs snapshot with the
-  parameters being tuned and `tuning=1`. Outside a tune nothing changes.
+- The debugfs `status` and `status_fast` files no longer wait for a tune. A
+  tune holds the SPI lock for about a second (the AGC settling time), and
+  they queued behind it. During a tune they now answer at once with a
+  snapshot of the parameters being tuned and `tuning=1`. Outside a tune
+  nothing changes. (Corrected: these notes first said `FE_READ_STATUS`, the
+  DVBv5 statistics and the legacy reads answer at once too. They do not:
+  dvb-core holds `fepriv->sem` across `set_frontend` and every frontend
+  ioctl takes it first, so they still wait for the tune in dvb-core. The
+  driver's guards on those ops are defensive.)
 
 ## [v1.4.1-rebuild.3] - 2026-11-29
 

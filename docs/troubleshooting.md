@@ -109,14 +109,20 @@ is the only switch. Leave it off on a scanning host.
 
 ## Tvheadend freezes for a second when a CXD2880 tunes
 
-A tune holds the SPI lock for about a second while the AGC settles. Before
-the fix every status read queued behind it, and Tvheadend reads the
-frontend status under its global lock, so the whole server paused on each
-tune: with the idle scan, about once every 15 s.
+A tune holds the SPI lock for about a second while the AGC settles. Every
+status read queued behind it, and Tvheadend reads the frontend status under
+its global lock, so the whole server paused on each tune: with the idle
+scan, about once every 15 s.
 
-The driver now answers status reads during a tune without waiting (no lock,
-statistics not available, `tuning=1` in debugfs). To check, time
-`FE_READ_STATUS` across a few tunes; no call should take much more than a
+The driver answers the debugfs `status` and `status_fast` reads during a
+tune without waiting (`tuning=1` and the parameters being tuned). This does
+not apply to frontend ioctls: dvb-core's frontend thread holds `fepriv->sem`
+across `set_frontend`, and `FE_READ_STATUS`, `FE_GET_PROPERTY` and the legacy
+reads take that semaphore before they reach the driver, so they still wait
+for the tune, about a second, in dvb-core. Timing `FE_READ_STATUS` across a
+tune therefore shows that second whatever the driver build; the driver's
+guards on those ops are defensive only. To check the driver side, time
+`cat status_fast` in debugfs across a few tunes: it should answer within a
 few milliseconds. `modinfo -F cxd2880_kmod_git cxd2880` tells which build is
 loaded.
 
