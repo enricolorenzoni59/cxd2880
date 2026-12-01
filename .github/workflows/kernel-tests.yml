@@ -131,8 +131,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           log=.kunit-cxd2880/test.log
-          grep -E '^.*ok [0-9]+ cxd2880-monitor$' "$log"
-          grep -E '^.*ok [0-9]+ cxd2880-ts-spi$' "$log"
+          grep -E '^\s*ok [0-9]+ cxd2880-monitor$' "$log"
+          grep -E '^\s*ok [0-9]+ cxd2880-ts-spi$' "$log"
           if [ "$KUNIT_CONFIG" = monitor-kcsan ]; then
             grep -F 'kcsan: enabled early' "$log"
           fi
