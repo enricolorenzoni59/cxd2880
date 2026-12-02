@@ -43,7 +43,7 @@ A tag matching `^v1\.4\.1-rebuild\.[0-9]+$` whose commit is an ancestor of
 3. `dkms-bundled` — DKMS install over the modules bundled in a Raspberry Pi
    kernel, then autoinstall on the same kernel.
 4. `kernel-compatibility` — builds both modules from the tagged commit against
-   Linux 6.6 LTS, Linux 6.12 LTS, and Raspberry Pi 5 headers. The experimental
+   Linux 6.6 LTS, Linux 6.12 LTS, Raspberry Pi 5 and Raspberry Pi OS 32-bit headers. The experimental
    kernel remains informational.
 5. `publish` — attaches the artifacts after the package, DKMS, coverage and
    required kernel compatibility jobs pass.
