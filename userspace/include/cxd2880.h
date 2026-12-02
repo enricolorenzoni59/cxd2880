@@ -229,6 +229,108 @@ int cxd2880_set_lna_thresholds(struct cxd2880_dev *dev, unsigned int off_on,
 int cxd2880_reset_lna_thresholds(struct cxd2880_dev *dev);
 
 /*
+ * I/Q sample capture.
+ *
+ * The demodulator exposes an undocumented sample monitor in DMD bank 0x1b,
+ * registers 0x45-0x48. Every read returns two fresh 12-bit two's complement
+ * samples, I then Q. cxd2880_iqcap_start() selects the bank and records the
+ * requested number of samples in one blocking pass, the same way the kernel
+ * debugfs iqcap file does.
+ *
+ * The capture is held in a normal heap buffer owned by the handle. It is
+ * bounded to CXD2880_IQCAP_MAX_SAMPLES records and remains readable until
+ * cxd2880_iqcap_free(). A capture is not serialised against a tune or a
+ * running stream; stop the TS reader before starting one.
+ */
+
+/* Largest accepted capture, in samples. Matches the kernel debugfs limit. */
+#define CXD2880_IQCAP_MAX_SAMPLES 262144
+
+/* One raw record on the wire: 8 bytes, all little-endian. */
+#define CXD2880_IQCAP_RECORD_SIZE 8
+
+/*
+ * struct cxd2880_iqcap_record - one decoded sample.
+ *
+ * This is the host-order view. The raw byte stream returned by
+ * cxd2880_iqcap_read() stores the same fields little-endian:
+ *   offset 0: t_ns, uint32
+ *   offset 4: i, int16 (12-bit sample sign-extended)
+ *   offset 6: q, int16
+ * t_ns is nanoseconds since the first sample, modulo 2^32.
+ */
+struct cxd2880_iqcap_record {
+	uint32_t t_ns;
+	int16_t i;
+	int16_t q;
+};
+
+struct cxd2880_iqcap;
+
+/*
+ * struct cxd2880_iqcap_summary - outcome of a capture.
+ *
+ * requested and captured are sample counts, bytes is captured times
+ * CXD2880_IQCAP_RECORD_SIZE, and cancelled is 1 when the capture stopped
+ * before the requested count because cxd2880_iqcap_cancel() was called.
+ */
+struct cxd2880_iqcap_summary {
+	uint32_t requested;
+	uint32_t captured;
+	uint64_t bytes;
+	int cancelled;
+};
+
+/*
+ * cxd2880_iqcap_start - capture @samples I/Q records.
+ *
+ * @samples must be in 1..CXD2880_IQCAP_MAX_SAMPLES. On success and on a
+ * capture error *cap receives a handle that owns the (possibly partial)
+ * buffer; on a validation or allocation error *cap is NULL.
+ *
+ * Return: 0 when every sample was captured, -ECANCELED when a concurrent
+ * cxd2880_iqcap_cancel() stopped the capture early, or another negative errno
+ * when a register access failed. In the last two cases the caller may still
+ * stream the partial capture with cxd2880_iqcap_read().
+ */
+int cxd2880_iqcap_start(struct cxd2880_dev *dev, uint32_t samples,
+			struct cxd2880_iqcap **cap);
+
+/*
+ * cxd2880_iqcap_read - copy the next raw records out of a capture.
+ *
+ * @buf receives up to @len bytes of the little-endian stream described above.
+ * Reads are sequential and a short read means the capture is exhausted.
+ *
+ * Return: bytes copied, 0 at the end of the capture, or a negative errno.
+ */
+ssize_t cxd2880_iqcap_read(struct cxd2880_iqcap *cap, void *buf, size_t len);
+
+/*
+ * cxd2880_iqcap_stop - finish a capture and report what was recorded.
+ *
+ * Fills @summary (which may be NULL) and marks the handle stopped. It is
+ * idempotent and does not release the buffer; cxd2880_iqcap_read() still
+ * works until cxd2880_iqcap_free().
+ *
+ * Return: 0, or -EINVAL on a NULL handle.
+ */
+int cxd2880_iqcap_stop(struct cxd2880_iqcap *cap,
+		       struct cxd2880_iqcap_summary *summary);
+
+/*
+ * cxd2880_iqcap_cancel - stop a capture in progress.
+ *
+ * Sets a flag checked between samples by the thread inside
+ * cxd2880_iqcap_start(). It performs only a plain store, so it is safe to call
+ * from a signal handler. The next start on the same device clears the flag.
+ */
+void cxd2880_iqcap_cancel(struct cxd2880_dev *dev);
+
+/* Release a capture handle and its heap buffer. NULL is accepted. */
+void cxd2880_iqcap_free(struct cxd2880_iqcap *cap);
+
+/*
  * cxd2880_tune - run the two-phase tune and leave the TS flowing.
  * @standard: CXD2880_DVBT2, CXD2880_DVBT or CXD2880_AUTO. AUTO tries
  *            DVB-T2 first and falls back to DVB-T when nothing locks.

@@ -65,7 +65,8 @@ CORE_OBJS = $(addprefix $(BUILD)/,$(notdir $(CORE_SRCS:.c=.o)))
 LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o \
 	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o \
 	$(BUILD)/cxd2880_stats.o $(BUILD)/cxd2880_err.o \
-	$(BUILD)/cxd2880_diag.o $(BUILD)/cxd2880_tscfg.o $(CORE_OBJS)
+	$(BUILD)/cxd2880_diag.o $(BUILD)/cxd2880_tscfg.o \
+	$(BUILD)/cxd2880_iqcap.o $(CORE_OBJS)
 DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
@@ -122,7 +123,7 @@ $(BUILD)/%.o: ../kmod/%.c | $(BUILD)
 
 check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(BUILD)/test_stats $(BUILD)/test_err $(BUILD)/test_lifecycle \
-	$(BUILD)/test_diag $(BUILD)/test_tscfg
+	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_checkpoint
@@ -131,6 +132,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	./$(BUILD)/test_lifecycle
 	./$(BUILD)/test_diag
 	./$(BUILD)/test_tscfg
+	./$(BUILD)/test_iqcap
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/libcxd2880.c
@@ -138,6 +140,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_err.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_diag.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_tscfg.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_iqcap.c
 
 $(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
@@ -161,6 +164,9 @@ $(BUILD)/test_diag: tests/test_diag.c src/cxd2880_diag.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_tscfg: tests/test_tscfg.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_iqcap: tests/test_iqcap.c src/cxd2880_iqcap.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 install: all
