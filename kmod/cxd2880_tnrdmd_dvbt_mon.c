@@ -12,6 +12,7 @@
 #include "cxd2880_tnrdmd_dvbt_mon.h"
 
 #include <linux/int_log.h>
+#include <linux/math64.h>
 
 static const int ref_dbm_1000[3][5] = {
 	{-93000, -91000, -90000, -89000, -88000},
@@ -650,9 +651,9 @@ int cxd2880_tnrdmd_dvbt_mon_sampling_offset(struct cxd2880_tnrdmd
 		return -EAGAIN;
 
 	if (num >= 0)
-		*ppm = (int)((num + (den / 2)) / den);
+		*ppm = (int)div_s64(num + den / 2, den);
 	else
-		*ppm = (int)((num - (den / 2)) / den);
+		*ppm = (int)div_s64(num - den / 2, den);
 
 	return ret;
 }
