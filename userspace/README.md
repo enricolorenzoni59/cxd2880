@@ -217,3 +217,27 @@ from the SDT; the NIT is used for the network name when the mux includes it.
 Two HATs can split the band and scan in parallel: 21-34 on one and 35-48 on
 the other found the same 10 muxes in 22 seconds, against 42 seconds for one
 tuner with identification enabled.
+
+## RSSI gate
+
+The demodulator's RF level is readable before a lock, once tune2 has run.
+`--rf-level` reports it for every candidate, and `--min-rf DBM` skips the
+lock dwell when the level is below the gate.
+
+Measured on `rpi251`:
+
+| Channel | RF level | Outcome |
+|---|---:|---|
+| 594 | -46.0 dBm | lock |
+| 610 | -46.4 dBm | lock |
+| 602 | -58.4 dBm | lock |
+| 626 | -75.9 dBm | sync only |
+| 586 | -83.8 dBm | noise |
+| 578 | -91.5 dBm | noise |
+| 618 | -92.6 dBm | noise |
+
+Signals are well above the noise floor. A gate around -80 dBm (roughly noise
+plus 5 dB) is enough to skip empty channels. On the 21-48 sweep with
+identification, `--min-rf -80` goes from 42 s to 37 s and still finds all 10
+muxes. The gain is bounded by the one-second AGC settle: the gate removes the
+dwell, not the tune.

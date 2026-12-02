@@ -23,6 +23,7 @@
 #include "cxd2880_tnrdmd.h"
 #include "cxd2880_tnrdmd_dvbt.h"
 #include "cxd2880_tnrdmd_dvbt2.h"
+#include "cxd2880_tnrdmd_mon.h"
 #include "cxd2880_tnrdmd_dvbt_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_spidev.h"
@@ -524,6 +525,24 @@ int cxd2880_read_carrier_offset(struct cxd2880_dev *dev, int32_t *offset_hz)
 	return 0;
 }
 
+int cxd2880_read_rf_level(struct cxd2880_dev *dev, int *rf_level_mdbm)
+{
+	int level = 0;
+	int ret;
+
+	if (!dev || !rf_level_mdbm)
+		return -EINVAL;
+	*rf_level_mdbm = 0;
+	if (dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE)
+		return -EAGAIN;
+
+	ret = cxd2880_tnrdmd_mon_rf_lvl(&dev->tnr, &level);
+	if (ret)
+		return ret;
+	*rf_level_mdbm = level;
+	return 0;
+}
+
 static int cxd2880_scan_wait(struct cxd2880_dev *dev, unsigned int dwell_ms,
 			     struct cxd2880_status *st, int *synced)
 {
@@ -827,18 +846,27 @@ static int cxd2880_scan_emit(struct cxd2880_dev *dev,
 {
 	struct cxd2880_scan_result r;
 	int signal_pct = 0;
+	int rf_level = 0;
+	int rf_valid;
 	int32_t offset = 0;
 
-	if (params->require_ts_lock && !st->has_lock)
-		return 0;
-	if (!st->has_lock && st->sync != CXD2880_FE_SYNC_ACQUIRED)
-		return 0;
-	if (params->min_snr_mdb > 0 && st->snr_mdb >= 0 &&
-	    st->snr_mdb < params->min_snr_mdb)
-		return 0;
+	rf_valid = cxd2880_read_rf_level(dev, &rf_level) == 0;
+	if (!params->report_rf) {
+		if (params->require_ts_lock && !st->has_lock)
+			return 0;
+		if (!st->has_lock && st->sync != CXD2880_FE_SYNC_ACQUIRED)
+			return 0;
+		if (params->min_snr_mdb > 0 && st->snr_mdb >= 0 &&
+		    st->snr_mdb < params->min_snr_mdb)
+			return 0;
+		if (params->min_rf_mdbm && rf_valid &&
+		    rf_level < params->min_rf_mdbm)
+			return 0;
+	}
 
 	cxd2880_read_signal(dev, &signal_pct);
-	if (params->min_signal_pct > 0 && signal_pct < params->min_signal_pct)
+	if (!params->report_rf && params->min_signal_pct > 0 &&
+	    signal_pct < params->min_signal_pct)
 		return 0;
 	cxd2880_read_carrier_offset(dev, &offset);
 
@@ -855,10 +883,14 @@ static int cxd2880_scan_emit(struct cxd2880_dev *dev,
 	r.ts_lock = st->has_lock;
 	r.snr_mdb = st->snr_mdb;
 	r.signal_pct = signal_pct;
+	r.rf_valid = rf_valid;
+	r.rf_level_mdbm = rf_level;
 	r.carrier_offset_hz = offset;
-	if (params->identify)
-		cxd2880_scan_identify(dev, &r, params->identify_ms);
-	cxd2880_scan_cell_id(dev, &r);
+	if (st->has_lock || st->sync == CXD2880_FE_SYNC_ACQUIRED) {
+		if (params->identify)
+			cxd2880_scan_identify(dev, &r, params->identify_ms);
+		cxd2880_scan_cell_id(dev, &r);
+	}
 
 	if (cb && cb(opaque, &r))
 		*stop = 1;
@@ -970,6 +1002,26 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 							params->profile);
 						if (ret)
 							continue;
+						if (params->min_rf_mdbm) {
+							int rf = 0;
+
+							if (cxd2880_read_rf_level(dev, &rf) == 0 &&
+							    rf < params->min_rf_mdbm) {
+								if (params->report_rf) {
+									memset(&st, 0, sizeof(st));
+									st.sync = -1;
+									cxd2880_scan_emit(dev, params, cb, opaque,
+											  try_hz,
+											  params->bandwidths_hz[bw_i],
+											  sys, params->profile, -1,
+											  &st, &stop);
+									if (stop)
+										return 0;
+								}
+								emitted = 1;
+								continue;
+							}
+						}
 						ret = cxd2880_scan_wait(dev, params->dwell_ms,
 									&st, &synced);
 						if (ret < 0)

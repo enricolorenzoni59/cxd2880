@@ -244,6 +244,8 @@ struct scan_opts {
 	int min_snr_mdb;
 	int min_signal_pct;
 	int require_ts_lock;
+	int report_rf;
+	int min_rf_mdbm;
 	int identify;
 	unsigned int identify_ms;
 	unsigned int max_seconds;
@@ -451,6 +453,8 @@ static void scan_usage(FILE *f)
 "      --min-snr DB       minimum SNR to report (default: 0)\n"
 "      --min-signal PCT   minimum signal to report (default: 0)\n"
 "      --require-ts-lock  keep only candidates with a TS lock\n"
+"      --rf-level         report RF level for every candidate\n"
+"      --min-rf DBM       skip dwell below this RF level\n"
 "      --identify         read PSI for ONID/TSID/provider\n"
 "      --identify-ms MS   PSI read budget (default: 1500)\n"
 "      --max-seconds N    stop after N seconds\n"
@@ -506,12 +510,14 @@ static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
 			"{\"frequency_hz\":%lu,\"bandwidth_hz\":%lu,"
 			"\"system\":\"%s\",\"profile\":\"%s\",\"plp\":%d,"
 			"\"sync\":%d,\"ts_lock\":%d,\"snr_mdb\":%d,"
-			"\"signal_pct\":%d,\"carrier_offset_hz\":%ld,"
+			"\"signal_pct\":%d,\"rf_level_mdbm\":%d,"
+			"\"rf_valid\":%d,\"carrier_offset_hz\":%ld,"
 			"\"cell_id\":%d,\"onid\":%d,\"tsid\":%d,\"provider\":",
 			(unsigned long)r->frequency_hz,
 			(unsigned long)r->bandwidth_hz, std_name(r->system),
 			prof, r->plp, r->sync,
 			r->ts_lock, r->snr_mdb, r->signal_pct,
+			r->rf_level_mdbm, r->rf_valid,
 			(long)r->carrier_offset_hz,
 			r->cell_id, r->onid, r->tsid);
 		scan_json_string(o->fp, r->provider);
@@ -522,15 +528,16 @@ static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
 		if (!o->header) {
 			fprintf(o->fp, "frequency_hz,bandwidth_hz,system,profile,"
 				"plp,sync,ts_lock,snr_mdb,signal_pct,"
-				"carrier_offset_hz,cell_id,onid,tsid,provider,"
-				"network\n");
+				"rf_level_mdbm,rf_valid,carrier_offset_hz,"
+				"cell_id,onid,tsid,provider,network\n");
 			o->header = 1;
 		}
-		fprintf(o->fp, "%lu,%lu,%s,%s,%d,%d,%d,%d,%d,%ld,%d,%d,%d,",
+		fprintf(o->fp, "%lu,%lu,%s,%s,%d,%d,%d,%d,%d,%d,%d,%ld,%d,%d,%d,",
 			(unsigned long)r->frequency_hz,
 			(unsigned long)r->bandwidth_hz, std_name(r->system),
 			prof, r->plp, r->sync,
 			r->ts_lock, r->snr_mdb, r->signal_pct,
+			r->rf_level_mdbm, r->rf_valid,
 			(long)r->carrier_offset_hz,
 			r->cell_id, r->onid, r->tsid);
 		scan_csv_string(o->fp, r->provider);
@@ -538,13 +545,13 @@ static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
 		scan_csv_string(o->fp, r->network);
 		fputc('\n', o->fp);
 	} else {
-		char plp[16], snr[16], cell[16], onid[16], tsid[16], off[24];
+		char plp[16], snr[16], cell[16], onid[16], tsid[16], off[24], rf[24];
 
 		if (!o->header) {
 			fprintf(o->fp, "%-12s %-6s %-7s %-5s %-4s %-4s "
-				"%-5s %-8s %-6s %-10s %-6s %-6s %-6s %s\n",
+				"%-5s %-8s %-6s %-9s %-10s %-6s %-6s %-6s %s\n",
 				"frequency", "bw", "system", "prof", "plp",
-				"sync", "lock", "snr", "signal", "offset",
+				"sync", "lock", "snr", "signal", "rf", "offset",
 				"cell", "onid", "tsid", "provider");
 			o->header = 1;
 		}
@@ -571,11 +578,16 @@ static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
 			snprintf(tsid, sizeof(tsid), "%d", r->tsid);
 		snprintf(off, sizeof(off), "%+ld Hz",
 			 (long)r->carrier_offset_hz);
+		if (r->rf_valid)
+			snprintf(rf, sizeof(rf), "%.1fdBm",
+				 r->rf_level_mdbm / 1000.0);
+		else
+			snprintf(rf, sizeof(rf), "-");
 		fprintf(o->fp, "%9.3fMHz %-6.1f %-7s %-5s %-4s %-4d %-5d "
-			"%-8s %-6d %-10s %-6s %-6s %-6s %s\n",
+			"%-8s %-6d %-9s %-10s %-6s %-6s %-6s %s\n",
 			r->frequency_hz / 1e6, r->bandwidth_hz / 1e6,
 			std_name(r->system), prof, plp, r->sync,
-			r->ts_lock, snr, r->signal_pct, off,
+			r->ts_lock, snr, r->signal_pct, rf, off,
 			cell, onid, tsid,
 			r->provider[0] ? r->provider : "-");
 	}
@@ -590,9 +602,9 @@ static int scan_main(int argc, char **argv)
 		OPT_SPEED = 1000, OPT_BAND, OPT_START, OPT_END, OPT_STEP,
 		OPT_CHANNELS, OPT_BW, OPT_T2_FIRST, OPT_T_FIRST, OPT_PROFILE,
 		OPT_PLP, OPT_DWELL, OPT_RETRIES, OPT_OFFSET, OPT_MIN_SNR,
-		OPT_MIN_SIGNAL, OPT_REQUIRE_TS, OPT_IDENTIFY, OPT_IDENTIFY_MS,
-		OPT_MAX_SECONDS, OPT_JSON, OPT_CSV, OPT_OUT, OPT_DRY_RUN,
-		OPT_VERBOSE,
+		OPT_MIN_SIGNAL, OPT_REQUIRE_TS, OPT_RF_LEVEL, OPT_MIN_RF,
+		OPT_IDENTIFY, OPT_IDENTIFY_MS, OPT_MAX_SECONDS, OPT_JSON,
+		OPT_CSV, OPT_OUT, OPT_DRY_RUN, OPT_VERBOSE,
 	};
 	static const struct option opts[] = {
 		{ "bus", required_argument, NULL, 'b' },
@@ -615,6 +627,8 @@ static int scan_main(int argc, char **argv)
 		{ "min-snr", required_argument, NULL, OPT_MIN_SNR },
 		{ "min-signal", required_argument, NULL, OPT_MIN_SIGNAL },
 		{ "require-ts-lock", no_argument, NULL, OPT_REQUIRE_TS },
+		{ "rf-level", no_argument, NULL, OPT_RF_LEVEL },
+		{ "min-rf", required_argument, NULL, OPT_MIN_RF },
 		{ "identify", no_argument, NULL, OPT_IDENTIFY },
 		{ "identify-ms", required_argument, NULL, OPT_IDENTIFY_MS },
 		{ "max-seconds", required_argument, NULL, OPT_MAX_SECONDS },
@@ -766,6 +780,12 @@ static int scan_main(int argc, char **argv)
 		case OPT_REQUIRE_TS:
 			o.require_ts_lock = 1;
 			break;
+		case OPT_RF_LEVEL:
+			o.report_rf = 1;
+			break;
+		case OPT_MIN_RF:
+			o.min_rf_mdbm = (int)(atof(optarg) * 1000.0);
+			break;
 		case OPT_IDENTIFY:
 			o.identify = 1;
 			break;
@@ -895,6 +915,8 @@ static int scan_main(int argc, char **argv)
 	p.min_snr_mdb = o.min_snr_mdb;
 	p.min_signal_pct = o.min_signal_pct;
 	p.require_ts_lock = o.require_ts_lock;
+	p.report_rf = o.report_rf;
+	p.min_rf_mdbm = o.min_rf_mdbm;
 	p.identify = o.identify;
 	p.identify_ms = o.identify_ms;
 	p.max_seconds = o.max_seconds;

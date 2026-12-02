@@ -99,6 +99,9 @@ int cxd2880_clear_pid_filter(struct cxd2880_dev *dev);
 /* Carrier offset of the current tune, in Hz. */
 int cxd2880_read_carrier_offset(struct cxd2880_dev *dev, int32_t *offset_hz);
 
+/* RF level in millidecibel-metres (0.001 dBm); available after tune2. */
+int cxd2880_read_rf_level(struct cxd2880_dev *dev, int *rf_level_mdbm);
+
 /* DVB-T2 profile for a tune; ignored for DVB-T. */
 enum cxd2880_scan_profile {
 	CXD2880_SCAN_PROFILE_ANY = 0,
@@ -135,6 +138,8 @@ struct cxd2880_scan_params {
 	int min_snr_mdb;		/* 0 disables the check */
 	int min_signal_pct;		/* 0 disables the check */
 	int require_ts_lock;
+	int report_rf;			/* report every candidate, not only locks */
+	int min_rf_mdbm;		/* skip dwell below this RF level */
 	int identify;			/* read PSI after a lock */
 	unsigned int identify_ms;
 	unsigned int max_seconds;	/* 0 means no limit */
@@ -150,6 +155,8 @@ struct cxd2880_scan_result {
 	int ts_lock;
 	int snr_mdb;
 	int signal_pct;
+	int rf_level_mdbm;
+	int rf_valid;
 	int32_t carrier_offset_hz;
 	int cell_id;			/* -1 when not available */
 	int onid;			/* -1 when not identified */
