@@ -141,6 +141,11 @@ reads the L1 post, retunes each data PLP and keeps the ones with a TS lock.
 A multi-PLP mux is still output one PLP at a time, so identification is per
 PLP.
 
+`--channels` accepts a range or a comma-separated list (`21-24,30,36-38`).
+`--checkpoint FILE` appends every result as a JSON line with a temp-file and
+rename, and `--resume FILE` skips the frequencies already present in that
+file. Resume currently keys on frequency only.
+
 ## RSSI gate
 
 The demodulator's RF level is readable after the second tune stage, before a

@@ -143,12 +143,10 @@ Last centre frequency of the grid.
 .B \-\-step \fIHZ\fR
 Grid raster. The default is 8 MHz in UHF and 7 MHz in VHF III.
 .TP
-.B \-\-channels \fIA\fR\-\fIB\fR
-Use the channel range
-.I A
-to
-.I B
-instead of an explicit start, end and step.
+.B \-\-channels \fILIST\fR
+Use an explicit channel list instead of an explicit start, end and step.
+Ranges and comma-separated entries are accepted, for example
+.BR 21\-24,30,36\-38 .
 .TP
 .B \-\-bw \fILIST\fR
 Comma-separated bandwidth list, for example
@@ -222,6 +220,14 @@ Write CSV with a header line.
 Write results to
 .I FILE
 instead of standard output.
+.TP
+.B \-\-resume \fIFILE\fR
+Skip frequencies already present in a checkpoint file.
+.TP
+.B \-\-checkpoint \fIFILE\fR
+Append each emitted result to
+.I FILE
+atomically as a JSON line.
 .TP
 .B \-\-dry-run
 Print the candidate grid without touching the tuner.

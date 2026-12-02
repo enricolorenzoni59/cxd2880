@@ -189,13 +189,15 @@ cxd2880 scan --bus spi1.0 --band uhf --start 474M --end 858M --step 8M \
   --system auto --t2-first --bw 8M --dwell 2500 --plp auto --json
 
 # Channel range, only report candidates with a TS lock
-cxd2880 scan --bus spi1.0 --channels 21-48 --system t2 --profile any \
-  --plp all --require-ts-lock
+cxd2880 scan --bus spi1.0 --channels 21-24,30,36-38 --system t2 \
+  --profile any --plp all --require-ts-lock
 ```
 
 Result fields: frequency, bandwidth, system, profile, PLP, sync, TS lock,
-SNR, signal percentage and carrier offset. Output is a human table by
-default, or JSON lines / CSV with `--json` / `--csv`.
+SNR, signal percentage, RF level, carrier offset, cell id, ONID, TSID and
+provider. Output is a human table by default, or JSON lines / CSV with
+`--json` / `--csv`. `--checkpoint FILE` records each result for a later
+`--resume FILE`.
 
 The useful inputs are the grid (`--band`, `--start`, `--end`, `--step`,
 `--channels`), the bandwidth list (`--bw 8M,7M,6M`), the system order
@@ -203,15 +205,17 @@ The useful inputs are the grid (`--band`, `--start`, `--end`, `--step`,
 PLP mode (`--profile any|base|lite`, `--plp auto|all|LIST`), the per-candidate
 timing (`--dwell`, `--retries`, `--offset`), the report thresholds
 (`--min-snr`, `--min-signal`, `--require-ts-lock`), and the output/time budget
-(`--json`, `--csv`, `--out`, `--max-seconds`). `--dry-run` prints the grid
-without touching the tuner.
+(`--json`, `--csv`, `--out`, `--max-seconds`). `--channels` also accepts a
+comma-separated list. `--checkpoint`/`--resume` continue an interrupted sweep.
+`--dry-run` prints the grid without touching the tuner.
 
 `--plp all` reads the L1 post after a DVB-T2 acquisition, retunes each data
 PLP and keeps the ones with a TS lock. A multi-PLP mux outputs one PLP at a
 time, so identification is per PLP.
 
-A full UHF channel scan (21-48, DVB-T first, 500 ms dwell) found 10 muxes on
-`rpi251` in 67 seconds, each with sync 6 and TS lock.
+A full UHF channel scan (21-48, DVB-T only, 300 ms dwell) found 10 muxes on
+`rpi251` in 37 seconds; with identification it takes 42 seconds. Two HATs
+splitting the band do the same in 22 seconds.
 
 With `--identify`, the scanner also reads PAT/SDT/NIT after a lock and fills
 `cell_id`, `onid`, `tsid`, `provider` and, when the mux carries it, `network`.

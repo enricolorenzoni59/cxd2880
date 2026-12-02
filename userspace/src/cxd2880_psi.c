@@ -107,13 +107,13 @@ static void psi_parse_sdt(struct cxd2880_psi *psi, const uint8_t *sec,
 			q += 2;
 			if (q + l > dend)
 				break;
-			if (tag == 0x48 && l >= 1 && !psi->provider[0]) {
-				uint8_t n = sec[q];
+			if (tag == 0x48 && l >= 2 && !psi->provider[0]) {
+				uint8_t n = sec[q + 1];
 
-				if (n <= l - 1)
+				if (2 + n <= l)
 					psi_copy(psi->provider,
 						 sizeof(psi->provider),
-						 sec + q + 1, n);
+						 sec + q + 2, n);
 			}
 			q += l;
 		}

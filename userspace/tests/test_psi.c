@@ -137,10 +137,11 @@ static size_t add_provider_desc(uint8_t *out, const char *name)
 	size_t n = strlen(name);
 
 	out[0] = 0x48;
-	out[1] = (uint8_t)(1 + n);
-	out[2] = (uint8_t)n;
-	memcpy(out + 3, name, n);
-	return 3 + n;
+	out[1] = (uint8_t)(2 + n);	/* service type + length + name */
+	out[2] = 0x01;			/* service type: digital TV */
+	out[3] = (uint8_t)n;		/* provider name length */
+	memcpy(out + 4, name, n);
+	return 4 + n;
 }
 
 static size_t add_network_desc(uint8_t *out, const char *name)
