@@ -7,6 +7,7 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <getopt.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -18,6 +19,7 @@
 
 #include "cxd2880.h"
 #include "cxd2880_checkpoint.h"
+#include "cxd2880_diag.h"
 #include "cxd2880_stats.h"
 #include "cli_parse.h"
 
@@ -43,6 +45,10 @@ static void usage(FILE *f)
 "usage: cxd2880 --freq 608M --bus spi0 [options]\n"
 "       cxd2880 status --freq 608M [--system t2] [--json]\n"
 "       cxd2880 scan [options]\n"
+"       cxd2880 regs --target sys|dmd --bank N --addr N [--len N]\n"
+"       cxd2880 cpucmd --cmd HEX [--json]\n"
+"       cxd2880 lna [--off-on N --on-off N | --default]\n"
+"       cxd2880 tsraw --freq HZ [--seconds N] [--out FILE]\n"
 "\n"
 "  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: scan)\n"
 "  -c, --cs N             chip select on --bus (default: scan the bus)\n"
@@ -405,6 +411,724 @@ static int status_main(int argc, char **argv)
 	return 0;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Diagnostic commands                                                 */
+/* ------------------------------------------------------------------ */
+
+static int diag_open(const char *bus, int cs, uint32_t speed,
+		     struct cxd2880_dev **dev, char *path, size_t pathlen)
+{
+	int ret;
+
+	ret = resolve_bus(bus, cs, path, pathlen);
+	if (ret) {
+		fprintf(stderr, "cxd2880: no tuner on %s: %s\n",
+			bus ? bus : "the SPI buses", cxd2880_strerror(ret));
+		return ret;
+	}
+
+	ret = cxd2880_open(dev, path, speed);
+	if (ret)
+		fprintf(stderr, "cxd2880: open %s: %s\n", path,
+			cxd2880_strerror(ret));
+	return ret;
+}
+
+static int parse_u8(const char *text, unsigned int *out)
+{
+	char *end;
+	unsigned long value;
+
+	errno = 0;
+	value = strtoul(text, &end, 0);
+	if (errno || end == text || *end || value > 0xff)
+		return -EINVAL;
+	*out = (unsigned int)value;
+	return 0;
+}
+
+static void regs_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 regs [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -c, --cs N             chip select on --bus\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --target sys|dmd   register target (required)\n"
+"      --bank N           register bank 0..255 (default: 0)\n"
+"      --addr N           first register 0..255 (default: 0)\n"
+"      --len N            bytes to read, 1..256 (default: 1)\n"
+"      --write HEXBYTES   write up to 16 bytes instead of reading\n"
+"  -q, --quiet            no status output\n"
+"  -h, --help             this text\n"
+"\n"
+"A read prints a hex dump on stdout, sixteen bytes per line. A write prints\n"
+"nothing on stdout. The request must stay inside one 256-byte bank.\n");
+}
+
+static int regs_main(int argc, char **argv)
+{
+	enum {
+		OPT_SPEED = 1000,
+		OPT_TARGET,
+		OPT_BANK,
+		OPT_ADDR,
+		OPT_LEN,
+		OPT_WRITE,
+	};
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "speed", required_argument, NULL, OPT_SPEED },
+		{ "target", required_argument, NULL, OPT_TARGET },
+		{ "bank", required_argument, NULL, OPT_BANK },
+		{ "addr", required_argument, NULL, OPT_ADDR },
+		{ "len", required_argument, NULL, OPT_LEN },
+		{ "write", required_argument, NULL, OPT_WRITE },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	const char *bus = NULL;
+	const char *target_name = NULL;
+	int cs = -1;
+	uint32_t speed = DEFAULT_SPEED_HZ;
+	unsigned int bank = 0, addr = 0, len = 1;
+	int len_set = 0, quiet = 0;
+	uint8_t data[CXD2880_REG_BANK_SIZE];
+	uint8_t write_data[CXD2880_REG_POKE_MAX];
+	size_t write_len = 0, read_len;
+	int have_write = 0;
+	enum cxd2880_reg_target target;
+	struct cxd2880_dev *dev = NULL;
+	char path[256];
+	char dump[CXD2880_REG_BANK_SIZE * 3 + 1];
+	int opt, ret;
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:qh", opts, NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			bus = optarg;
+			break;
+		case 'c':
+			cs = atoi(optarg);
+			break;
+		case 'q':
+			quiet = 1;
+			break;
+		case 'h':
+			regs_usage(stdout);
+			return 0;
+		case OPT_SPEED:
+			speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_TARGET:
+			target_name = optarg;
+			break;
+		case OPT_BANK:
+			if (parse_u8(optarg, &bank)) {
+				fprintf(stderr, "cxd2880: bad bank '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case OPT_ADDR:
+			if (parse_u8(optarg, &addr)) {
+				fprintf(stderr, "cxd2880: bad address '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case OPT_LEN:
+			len = (unsigned int)strtoul(optarg, NULL, 0);
+			if (len == 0 || len > CXD2880_REG_BANK_SIZE ||
+			    len > CXD2880_REG_BANK_SIZE - addr) {
+				fprintf(stderr, "cxd2880: bad length '%s'\n",
+					optarg);
+				return 2;
+			}
+			len_set = 1;
+			break;
+		case OPT_WRITE:
+			have_write = 1;
+			if (cxd2880_diag_parse_hex(optarg, write_data,
+						   sizeof(write_data),
+						   &write_len)) {
+				fprintf(stderr, "cxd2880: bad --write '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		default:
+			regs_usage(stderr);
+			return 2;
+		}
+	}
+
+	if (!target_name ||
+	    cxd2880_diag_parse_target(target_name, &target)) {
+		fprintf(stderr, "cxd2880: --target sys|dmd is required\n");
+		regs_usage(stderr);
+		return 2;
+	}
+	if (have_write && len_set) {
+		fprintf(stderr, "cxd2880: --len and --write are exclusive\n");
+		return 2;
+	}
+	if (!have_write && len > CXD2880_REG_BANK_SIZE - addr) {
+		fprintf(stderr, "cxd2880: read crosses the bank\n");
+		return 2;
+	}
+
+	ret = diag_open(bus, cs, speed, &dev, path, sizeof(path));
+	if (ret)
+		return 1;
+
+	if (have_write) {
+		if (write_len > CXD2880_REG_BANK_SIZE - addr) {
+			fprintf(stderr, "cxd2880: write crosses the bank\n");
+			cxd2880_close(dev);
+			return 2;
+		}
+		ret = cxd2880_reg_write(dev, target, (uint8_t)bank,
+					(uint8_t)addr, write_data, write_len);
+		if (ret) {
+			fprintf(stderr, "cxd2880: register write: %s\n",
+				cxd2880_strerror(ret));
+			cxd2880_close(dev);
+			return 1;
+		}
+		if (!quiet)
+			fprintf(stderr, "cxd2880: wrote %zu byte(s) to %s bank %u addr 0x%02x\n",
+				write_len,
+				target == CXD2880_REG_SYS ? "sys" : "dmd",
+				bank, addr);
+		cxd2880_close(dev);
+		return 0;
+	}
+
+	read_len = len;
+	ret = cxd2880_reg_read(dev, target, (uint8_t)bank, (uint8_t)addr,
+			       data, read_len);
+	if (ret) {
+		fprintf(stderr, "cxd2880: register read: %s\n",
+			cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+	ret = cxd2880_diag_reg_format(dump, sizeof(dump), data, read_len);
+	if (ret) {
+		fprintf(stderr, "cxd2880: format: %s\n", cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+
+	fputs(dump, stdout);
+	cxd2880_close(dev);
+	return 0;
+}
+
+static void cpucmd_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 cpucmd [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -c, --cs N             chip select on --bus\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --cmd HEX          command bytes, high byte first (required)\n"
+"      --json             print one JSON object\n"
+"  -q, --quiet            no status output\n"
+"  -h, --help             this text\n"
+"\n"
+"Runs one internal-CPU mailbox command and prints the 32-byte result.\n");
+}
+
+static int cpucmd_main(int argc, char **argv)
+{
+	enum {
+		OPT_SPEED = 1000,
+		OPT_CMD,
+		OPT_JSON,
+	};
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "speed", required_argument, NULL, OPT_SPEED },
+		{ "cmd", required_argument, NULL, OPT_CMD },
+		{ "json", no_argument, NULL, OPT_JSON },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	const char *bus = NULL, *cmd_text = NULL;
+	int cs = -1, quiet = 0, json = 0;
+	uint32_t speed = DEFAULT_SPEED_HZ;
+	uint8_t cmd[2];
+	size_t cmd_len = 0;
+	uint16_t command;
+	uint8_t result[CXD2880_CPU_RESULT_SIZE];
+	struct cxd2880_dev *dev = NULL;
+	char path[256];
+	char out[CXD2880_CPU_RESULT_SIZE * 3 + 64];
+	int opt, ret;
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:qh", opts, NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			bus = optarg;
+			break;
+		case 'c':
+			cs = atoi(optarg);
+			break;
+		case 'q':
+			quiet = 1;
+			break;
+		case 'h':
+			cpucmd_usage(stdout);
+			return 0;
+		case OPT_SPEED:
+			speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_CMD:
+			cmd_text = optarg;
+			break;
+		case OPT_JSON:
+			json = 1;
+			break;
+		default:
+			cpucmd_usage(stderr);
+			return 2;
+		}
+	}
+
+	if (!cmd_text ||
+	    cxd2880_diag_parse_hex(cmd_text, cmd, sizeof(cmd), &cmd_len) ||
+	    cmd_len == 0 || cmd_len > 2) {
+		fprintf(stderr, "cxd2880: --cmd takes one or two bytes\n");
+		cpucmd_usage(stderr);
+		return 2;
+	}
+	command = cmd_len == 2 ? (uint16_t)((cmd[0] << 8) | cmd[1]) :
+				 (uint16_t)(cmd[0] << 8);
+
+	ret = diag_open(bus, cs, speed, &dev, path, sizeof(path));
+	if (ret)
+		return 1;
+
+	if (!quiet)
+		fprintf(stderr, "cxd2880: cpucmd 0x%04x on %s\n", command,
+			path);
+
+	ret = cxd2880_cpu_command(dev, command, result, sizeof(result));
+	if (ret) {
+		fprintf(stderr, "cxd2880: cpucmd: %s\n", cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+
+	if (json)
+		ret = cxd2880_diag_cpu_format_json(out, sizeof(out), command,
+						   result, sizeof(result));
+	else
+		ret = cxd2880_diag_cpu_format(out, sizeof(out), result,
+					      sizeof(result));
+	if (ret) {
+		fprintf(stderr, "cxd2880: format: %s\n", cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+
+	fputs(out, stdout);
+	cxd2880_close(dev);
+	return 0;
+}
+
+static void lna_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 lna [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -c, --cs N             chip select on --bus\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --off-on N         off-to-on threshold 0..255\n"
+"      --on-off N         on-to-off threshold 0..255\n"
+"      --default          restore the SDK thresholds\n"
+"  -q, --quiet            no status output\n"
+"  -h, --help             this text\n"
+"\n"
+"With no --off-on/--on-off pair and no --default, prints the thresholds the\n"
+"tuner currently uses as \"OFF_ON ON_OFF\". Both thresholds are required to\n"
+"set an override; it applies to every air-table entry and survives wake.\n");
+}
+
+static int lna_main(int argc, char **argv)
+{
+	enum {
+		OPT_SPEED = 1000,
+		OPT_OFF_ON,
+		OPT_ON_OFF,
+		OPT_DEFAULT,
+	};
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "speed", required_argument, NULL, OPT_SPEED },
+		{ "off-on", required_argument, NULL, OPT_OFF_ON },
+		{ "on-off", required_argument, NULL, OPT_ON_OFF },
+		{ "default", no_argument, NULL, OPT_DEFAULT },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	const char *bus = NULL;
+	int cs = -1, quiet = 0, is_default = 0;
+	int have_off_on = 0, have_on_off = 0;
+	unsigned int off_on = 0, on_off = 0;
+	uint32_t speed = DEFAULT_SPEED_HZ;
+	struct cxd2880_dev *dev = NULL;
+	char path[256];
+	int opt, ret;
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:qh", opts, NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			bus = optarg;
+			break;
+		case 'c':
+			cs = atoi(optarg);
+			break;
+		case 'q':
+			quiet = 1;
+			break;
+		case 'h':
+			lna_usage(stdout);
+			return 0;
+		case OPT_SPEED:
+			speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_OFF_ON:
+			have_off_on = 1;
+			if (parse_u8(optarg, &off_on)) {
+				fprintf(stderr, "cxd2880: bad --off-on '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case OPT_ON_OFF:
+			have_on_off = 1;
+			if (parse_u8(optarg, &on_off)) {
+				fprintf(stderr, "cxd2880: bad --on-off '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case OPT_DEFAULT:
+			is_default = 1;
+			break;
+		default:
+			lna_usage(stderr);
+			return 2;
+		}
+	}
+
+	if (is_default && (have_off_on || have_on_off)) {
+		fprintf(stderr, "cxd2880: --default and thresholds are exclusive\n");
+		return 2;
+	}
+	if (have_off_on != have_on_off) {
+		fprintf(stderr, "cxd2880: set both --off-on and --on-off\n");
+		return 2;
+	}
+
+	ret = diag_open(bus, cs, speed, &dev, path, sizeof(path));
+	if (ret)
+		return 1;
+
+	if (have_off_on) {
+		ret = cxd2880_set_lna_thresholds(dev, off_on, on_off);
+		if (ret) {
+			fprintf(stderr, "cxd2880: lna: %s\n",
+				cxd2880_strerror(ret));
+			cxd2880_close(dev);
+			return 1;
+		}
+		if (!quiet)
+			fprintf(stderr, "cxd2880: lna thresholds %u %u\n",
+				off_on, on_off);
+	} else if (is_default) {
+		ret = cxd2880_reset_lna_thresholds(dev);
+		if (ret) {
+			fprintf(stderr, "cxd2880: lna: %s\n",
+				cxd2880_strerror(ret));
+			cxd2880_close(dev);
+			return 1;
+		}
+		if (!quiet)
+			fprintf(stderr, "cxd2880: lna thresholds default\n");
+	} else {
+		uint8_t data[2];
+
+		ret = cxd2880_reg_read(dev, CXD2880_REG_SYS, 0x12, 0x10, data,
+				       sizeof(data));
+		if (ret) {
+			fprintf(stderr, "cxd2880: lna read: %s\n",
+				cxd2880_strerror(ret));
+			cxd2880_close(dev);
+			return 1;
+		}
+		printf("%u %u\n", data[0], data[1]);
+	}
+
+	cxd2880_close(dev);
+	return 0;
+}
+
+static void tsraw_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 tsraw [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -c, --cs N             chip select on --bus\n"
+"  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
+"  -w, --bw HZ            bandwidth, 8M by default\n"
+"  -s, --system SYS       auto, t or t2 (default: auto)\n"
+"  -p, --plp N            DVB-T2 data PLP id (default: 0)\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --lock-timeout MS  how long to wait for a lock (default: 5000)\n"
+"  -t, --seconds N        stop after N seconds (default: until SIGINT)\n"
+"  -n, --packets N        stop after N TS packets\n"
+"      --out FILE         write the capture to FILE (default: stdout)\n"
+"  -q, --quiet            no status output\n"
+"  -h, --help             this text\n"
+"\n"
+"Captures the transport stream straight from the demodulator, before any PID\n"
+"filter. The stream is written to stdout unless --out is given; status\n"
+"messages go to stderr.\n");
+}
+
+static int tsraw_main(int argc, char **argv)
+{
+	enum {
+		OPT_SPEED = 1000,
+		OPT_LOCK_TIMEOUT,
+		OPT_OUT,
+	};
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "freq", required_argument, NULL, 'f' },
+		{ "bw", required_argument, NULL, 'w' },
+		{ "system", required_argument, NULL, 's' },
+		{ "plp", required_argument, NULL, 'p' },
+		{ "speed", required_argument, NULL, OPT_SPEED },
+		{ "lock-timeout", required_argument, NULL, OPT_LOCK_TIMEOUT },
+		{ "seconds", required_argument, NULL, 't' },
+		{ "packets", required_argument, NULL, 'n' },
+		{ "out", required_argument, NULL, OPT_OUT },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	const char *bus = NULL;
+	const char *out_path = NULL;
+	int cs = -1, quiet = 0;
+	uint32_t freq = 0, bw = DEFAULT_BW_HZ, speed = DEFAULT_SPEED_HZ;
+	enum cxd2880_std std = CXD2880_AUTO;
+	unsigned int plp = 0;
+	int lock_timeout = DEFAULT_LOCK_TIMEOUT_MS;
+	long seconds = 0;
+	long long packets = 0;
+	struct cxd2880_dev *dev = NULL;
+	struct cxd2880_status st;
+	char path[256];
+	int out_fd = STDOUT_FILENO, close_out = 0;
+	uint8_t *buf = NULL;
+	int opt, ret;
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:f:w:s:p:t:n:qh", opts,
+				  NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			bus = optarg;
+			break;
+		case 'c':
+			cs = atoi(optarg);
+			break;
+		case 'f':
+			if (cxd2880_parse_freq(optarg, &freq)) {
+				fprintf(stderr, "cxd2880: bad frequency '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 'w':
+			if (cxd2880_parse_bw(optarg, &bw)) {
+				fprintf(stderr, "cxd2880: bad bandwidth '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 's':
+			if (!strcmp(optarg, "t") || !strcmp(optarg, "dvbt"))
+				std = CXD2880_DVBT;
+			else if (!strcmp(optarg, "t2") ||
+				 !strcmp(optarg, "dvbt2"))
+				std = CXD2880_DVBT2;
+			else if (!strcmp(optarg, "auto"))
+				std = CXD2880_AUTO;
+			else {
+				fprintf(stderr, "cxd2880: bad system '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 'p':
+			plp = (unsigned int)strtoul(optarg, NULL, 0);
+			break;
+		case 't':
+			seconds = strtol(optarg, NULL, 0);
+			break;
+		case 'n':
+			packets = strtoll(optarg, NULL, 0);
+			break;
+		case 'q':
+			quiet = 1;
+			break;
+		case 'h':
+			tsraw_usage(stdout);
+			return 0;
+		case OPT_SPEED:
+			speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_LOCK_TIMEOUT:
+			lock_timeout = atoi(optarg);
+			break;
+		case OPT_OUT:
+			out_path = optarg;
+			break;
+		default:
+			tsraw_usage(stderr);
+			return 2;
+		}
+	}
+
+	if (freq == 0) {
+		fprintf(stderr, "cxd2880: --freq is required\n");
+		tsraw_usage(stderr);
+		return 2;
+	}
+
+	if (out_path) {
+		out_fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (out_fd < 0) {
+			fprintf(stderr, "cxd2880: %s: %s\n", out_path,
+				strerror(errno));
+			return 1;
+		}
+		close_out = 1;
+	}
+
+	ret = diag_open(bus, cs, speed, &dev, path, sizeof(path));
+	if (ret)
+		goto fail;
+
+	if (!quiet)
+		fprintf(stderr, "cxd2880: tsraw on %s\n", path);
+
+	ret = cxd2880_tune(dev, freq, bw, std, (uint16_t)plp);
+	if (ret) {
+		fprintf(stderr, "cxd2880: tune: %s\n", cxd2880_strerror(ret));
+		goto fail;
+	}
+
+	ret = wait_for_lock(dev, lock_timeout, &st);
+	if (ret < 0) {
+		fprintf(stderr, "cxd2880: status: %s\n", cxd2880_strerror(ret));
+		goto fail;
+	}
+	if (!ret && !quiet)
+		fprintf(stderr, "cxd2880: no lock after %d ms, capturing anyway\n",
+			lock_timeout);
+
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	signal(SIGPIPE, on_signal);
+
+	buf = malloc(188 * 1000);
+	if (!buf) {
+		ret = -ENOMEM;
+		goto fail;
+	}
+
+	{
+		uint64_t deadline = 0;
+		long long total = 0;
+
+		if (seconds > 0)
+			deadline = now_ms() + (uint64_t)seconds * 1000;
+
+		ret = 0;
+		while (!stop_requested) {
+			ssize_t n, written;
+
+			if (packets > 0 && total >= packets)
+				break;
+			if (deadline && now_ms() >= deadline)
+				break;
+
+			n = cxd2880_read_ts(dev, buf, 188 * 1000, 100);
+			if (n < 0) {
+				fprintf(stderr, "cxd2880: read TS: %s\n",
+					cxd2880_strerror((int)n));
+				ret = -1;
+				break;
+			}
+			if (n == 0)
+				continue;
+
+			if (packets > 0 && total + n / 188 > packets)
+				n = (ssize_t)((packets - total) * 188);
+
+			written = write_all(out_fd, buf, (size_t)n);
+			if (written < 0) {
+				fprintf(stderr, "cxd2880: write: %s\n",
+					cxd2880_strerror((int)written));
+				ret = -1;
+				break;
+			}
+			if (written < n)
+				break;
+			total += n / 188;
+		}
+
+		if (!quiet && ret == 0)
+			fprintf(stderr, "cxd2880: %lld packets, %s\n", total,
+				stop_requested ? "stopped" : "done");
+	}
+
+	free(buf);
+	cxd2880_close(dev);
+	if (close_out)
+		close(out_fd);
+	return ret ? 1 : 0;
+
+fail:
+	free(buf);
+	if (dev)
+		cxd2880_close(dev);
+	if (close_out)
+		close(out_fd);
+	return 1;
+}
 
 struct scan_opts {
 	const char *bus;
@@ -1184,6 +1908,14 @@ int main(int argc, char **argv)
 		return scan_tuners(argc > 2 ? argv[2] : NULL);
 	if (argc > 1 && !strcmp(argv[1], "status"))
 		return status_main(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "regs"))
+		return regs_main(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "cpucmd"))
+		return cpucmd_main(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "lna"))
+		return lna_main(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "tsraw"))
+		return tsraw_main(argc - 1, argv + 1);
 
 
 	static const struct option options[] = {
