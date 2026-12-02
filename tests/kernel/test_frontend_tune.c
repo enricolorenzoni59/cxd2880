@@ -171,6 +171,9 @@ static void tune_keeps_only_latest_request(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, fixture->second_calls, 0);
 	expect_settling(test, fixture);
 
+	/* Staging a property without DTV_TUNE cannot replace the queued mux. */
+	fe->dtv_property_cache.frequency = 674000000;
+
 	msleep(jiffies_to_msecs(delay) + 20);
 	KUNIT_ASSERT_EQ(test, fe->ops.tune(fe, false, 0, &delay, &status), 0);
 	KUNIT_EXPECT_EQ(test, fixture->first_calls, 2);
