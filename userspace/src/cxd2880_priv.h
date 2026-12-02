@@ -30,6 +30,9 @@ struct cxd2880_dev {
 	enum cxd2880_std std;
 	int ts_started;
 	volatile int scan_cancel;
+	/* LNA threshold override, re-bound after every tuner create. */
+	struct cxd2880_tnrdmd_lna_thrs_tbl_air lna_air;
+	int lna_override;
 };
 
 #endif /* CXD2880_PRIV_H */
