@@ -16,6 +16,8 @@
 #include <time.h>
 
 #include "cxd2880.h"
+#include "cxd2880_checkpoint.h"
+#include "cxd2880_psi.h"
 #include "cxd2880_fe_status.h"
 #include "cxd2880_integ.h"
 #include "cxd2880_io.h"
@@ -565,201 +567,6 @@ static int cxd2880_scan_wait(struct cxd2880_dev *dev, unsigned int dwell_ms,
 }
 
 
-#define CXD_PSI_MAX 4096
-
-struct cxd_psi_buf {
-	uint8_t data[CXD_PSI_MAX];
-	size_t len;
-};
-
-struct cxd_psi_state {
-	struct cxd_psi_buf pat;
-	struct cxd_psi_buf nit;
-	struct cxd_psi_buf sdt;
-	int have_pat;
-	int have_nit;
-	int have_sdt;
-	int tsid;
-	int onid;
-	int network_id;
-	char provider[64];
-	char network[64];
-};
-
-static void cxd_psi_copy(char *dst, size_t dstlen, const uint8_t *src,
-			 size_t srclen)
-{
-	size_t n;
-
-	if (dstlen == 0)
-		return;
-	n = srclen < dstlen - 1 ? srclen : dstlen - 1;
-	memcpy(dst, src, n);
-	dst[n] = '\0';
-}
-
-static void cxd_psi_parse_nit(struct cxd_psi_state *st, const uint8_t *sec,
-			      size_t len)
-{
-	size_t dlen, p;
-
-	if (len < 12 || sec[0] != 0x40 || !(sec[5] & 1))
-		return;
-	st->network_id = (sec[3] << 8) | sec[4];
-	dlen = ((sec[8] & 0x0f) << 8) | sec[9];
-	p = 10;
-	if (p + dlen > len - 4)
-		return;
-	while (p + 2 <= 10 + dlen) {
-		uint8_t tag = sec[p];
-		uint8_t l = sec[p + 1];
-
-		p += 2;
-		if (p + l > 10 + dlen)
-			break;
-		if (tag == 0x40 && l >= 1) {
-			uint8_t n = sec[p];
-			if (n <= l - 1)
-				cxd_psi_copy(st->network, sizeof(st->network),
-					     sec + p + 1, n);
-		}
-		p += l;
-	}
-	st->have_nit = 1;
-}
-
-static void cxd_psi_parse_sdt(struct cxd_psi_state *st, const uint8_t *sec,
-			      size_t len)
-{
-	size_t p;
-
-	if (len < 12 || sec[0] != 0x42 || !(sec[5] & 1))
-		return;
-	st->tsid = (sec[3] << 8) | sec[4];
-	st->onid = (sec[8] << 8) | sec[9];
-	p = 11;
-	while (p + 5 <= len - 4) {
-		size_t dlen = ((sec[p + 3] & 0x0f) << 8) | sec[p + 4];
-		size_t dstart = p + 5;
-		size_t dend = dstart + dlen;
-		size_t q;
-
-		if (dend > len - 4)
-			break;
-		q = dstart;
-		while (q + 2 <= dend) {
-			uint8_t tag = sec[q];
-			uint8_t l = sec[q + 1];
-
-			q += 2;
-			if (q + l > dend)
-				break;
-			if (tag == 0x48 && l >= 2 && !st->provider[0]) {
-				uint8_t plen = sec[q + 1];
-				if (2 + plen <= l)
-					cxd_psi_copy(st->provider,
-						     sizeof(st->provider),
-						     sec + q + 2, plen);
-			}
-			q += l;
-		}
-		p = dend;
-	}
-	st->have_sdt = 1;
-}
-
-static void cxd_psi_parse_pat(struct cxd_psi_state *st, const uint8_t *sec,
-			      size_t len)
-{
-	size_t p;
-
-	if (len < 12 || sec[0] != 0x00 || !(sec[5] & 1))
-		return;
-	st->tsid = (sec[3] << 8) | sec[4];
-	p = 8;
-	while (p + 4 <= len - 4) {
-		uint16_t program = (sec[p] << 8) | sec[p + 1];
-		uint16_t pid = ((sec[p + 2] & 0x1f) << 8) | sec[p + 3];
-
-		(void)program;
-		(void)pid;
-		p += 4;
-	}
-	st->have_pat = 1;
-}
-
-static void cxd_psi_section(struct cxd_psi_state *st, int pid,
-			    const uint8_t *sec, size_t len)
-{
-	if (pid == 0x00)
-		cxd_psi_parse_pat(st, sec, len);
-	else if (pid == 0x10)
-		cxd_psi_parse_nit(st, sec, len);
-	else if (pid == 0x11)
-		cxd_psi_parse_sdt(st, sec, len);
-}
-
-static void cxd_psi_feed(struct cxd_psi_state *st, const uint8_t *pkt)
-{
-	struct cxd_psi_buf *b;
-	const uint8_t *payload;
-	size_t plen, need;
-	int pid, afc, pusi, offset;
-
-	if (pkt[0] != 0x47)
-		return;
-	pusi = pkt[1] & 0x40;
-	pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
-	if (pid == 0x00)
-		b = &st->pat;
-	else if (pid == 0x10)
-		b = &st->nit;
-	else if (pid == 0x11)
-		b = &st->sdt;
-	else
-		return;
-
-	afc = (pkt[3] >> 4) & 0x03;
-	offset = 4;
-	if (afc & 0x02) {
-		size_t alen = pkt[4];
-		offset = 5 + alen;
-	}
-	if (!(afc & 0x01) || offset >= 188)
-		return;
-	payload = pkt + offset;
-	plen = 188 - offset;
-
-	if (pusi) {
-		size_t pointer = payload[0];
-		size_t start = 1 + pointer;
-
-		if (start >= plen)
-			return;
-		b->len = 0;
-		payload += start;
-		plen -= start;
-	} else if (b->len == 0) {
-		return;
-	}
-
-	if (b->len + plen > sizeof(b->data))
-		b->len = 0;
-	if (b->len + plen > sizeof(b->data))
-		return;
-	memcpy(b->data + b->len, payload, plen);
-	b->len += plen;
-
-	if (b->len < 3)
-		return;
-	need = 3 + (((b->data[1] & 0x0f) << 8) | b->data[2]);
-	if (need > sizeof(b->data) || b->len < need)
-		return;
-	if (b->data[0] != 0xff)
-		cxd_psi_section(st, pid, b->data, need);
-	b->len = 0;
-}
-
 static void cxd2880_scan_cell_id(struct cxd2880_dev *dev,
 				 struct cxd2880_scan_result *r)
 {
@@ -791,7 +598,8 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 				  struct cxd2880_scan_result *r,
 				  unsigned int identify_ms)
 {
-	struct cxd_psi_state st;
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result res;
 	uint8_t *buf;
 	int64_t deadline;
 	uint16_t pids[3] = { 0x0000, 0x0010, 0x0011 };
@@ -805,7 +613,7 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 	if (cxd2880_set_pid_filter(dev, pids, 3, 0))
 		return;
 
-	memset(&st, 0, sizeof(st));
+	cxd2880_psi_init(&psi);
 	buf = malloc(188 * 100);
 	if (!buf) {
 		cxd2880_clear_pid_filter(dev);
@@ -813,27 +621,26 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 	}
 	deadline = cxd2880_now_ms() + identify_ms;
 	while (cxd2880_now_ms() < deadline &&
-	       !(st.have_pat && st.have_sdt)) {
+	       !(psi.have_pat && psi.have_sdt && psi.have_nit)) {
 		ssize_t n = cxd2880_read_ts(dev, buf, 188 * 100, 100);
-		ssize_t i;
 
 		if (n <= 0)
 			continue;
-		for (i = 0; i + 188 <= n; i += 188)
-			cxd_psi_feed(&st, buf + i);
+		cxd2880_psi_feed_ts(&psi, buf, (size_t)n);
 	}
 	free(buf);
 	cxd2880_clear_pid_filter(dev);
 
-	if (st.have_sdt) {
-		r->onid = st.onid;
-		r->tsid = st.tsid;
-		snprintf(r->provider, sizeof(r->provider), "%s", st.provider);
-	} else if (st.have_pat) {
-		r->tsid = st.tsid;
+	cxd2880_psi_get(&psi, &res);
+	if (res.have_sdt) {
+		r->onid = res.onid;
+		r->tsid = res.tsid;
+		snprintf(r->provider, sizeof(r->provider), "%s", res.provider);
+	} else if (res.have_pat) {
+		r->tsid = res.tsid;
 	}
-	if (st.have_nit)
-		snprintf(r->network, sizeof(r->network), "%s", st.network);
+	if (res.have_nit)
+		snprintf(r->network, sizeof(r->network), "%s", res.network);
 }
 
 static int cxd2880_scan_emit(struct cxd2880_dev *dev,
@@ -932,16 +739,37 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 		 cxd2880_scan_cb cb, void *opaque)
 {
 	enum cxd2880_std systems[2];
-	size_t nsystems = 0, bw_i, off_i, plp_i;
+	size_t nsystems = 0, bw_i, off_i, plp_i, fi;
+	size_t nfreqs;
 	uint32_t freq;
+	int use_channels;
 	int64_t deadline = 0;
 	int sys_i;
 	int stop = 0;
 
-	if (!dev || !params || params->step_hz == 0 ||
-	    params->start_hz > params->end_hz ||
-	    !params->bandwidths_hz || params->n_bandwidths == 0)
+	if (!dev || !params || !params->bandwidths_hz ||
+	    params->n_bandwidths == 0)
 		return -EINVAL;
+	use_channels = params->channels_hz != NULL;
+	if (use_channels) {
+		if (params->n_channels == 0)
+			return -EINVAL;
+		nfreqs = params->n_channels;
+	} else {
+		uint32_t f;
+
+		if (params->step_hz == 0 ||
+		    params->start_hz > params->end_hz)
+			return -EINVAL;
+		nfreqs = 0;
+		for (f = params->start_hz;;) {
+			nfreqs++;
+			if (f >= params->end_hz ||
+			    params->end_hz - f < params->step_hz)
+				break;
+			f += params->step_hz;
+		}
+	}
 	if (params->system == CXD2880_AUTO) {
 		if (params->t2_first) {
 			systems[nsystems++] = CXD2880_DVBT2;
@@ -965,13 +793,18 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 		deadline = cxd2880_now_ms() +
 			   (int64_t)params->max_seconds * 1000;
 
-	for (freq = params->start_hz; freq <= params->end_hz;) {
+	for (fi = 0; fi < nfreqs; fi++) {
 		int emitted = 0;
 
+		freq = use_channels ? params->channels_hz[fi] :
+			params->start_hz + (uint32_t)fi * params->step_hz;
 		if (__atomic_load_n(&dev->scan_cancel, __ATOMIC_SEQ_CST))
 			return -ECANCELED;
 		if (deadline && cxd2880_now_ms() >= deadline)
 			return 0;
+		if (cxd2880_checkpoint_contains(params->skip_hz,
+						params->n_skip_hz, freq))
+			continue;
 
 		for (sys_i = 0; sys_i < (int)nsystems && !emitted; sys_i++) {
 			enum cxd2880_std sys = systems[sys_i];
@@ -1107,11 +940,6 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 				}
 			}
 		}
-
-		if (freq >= params->end_hz ||
-		    params->end_hz - freq < params->step_hz)
-			break;
-		freq += params->step_hz;
 	}
 	return 0;
 }
