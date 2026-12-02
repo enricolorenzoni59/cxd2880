@@ -74,7 +74,7 @@ jobs:
           path: ${{ runner.temp }}/kunit-ccache
           key: kunit-ccache-v1-${{ runner.arch }}-${{ env.KUNIT_KERNEL_SHA256 }}-${{ steps.compiler.outputs.fingerprint }}-${{ hashFiles(format('tests/kernel/{0}.kunitconfig', matrix.config)) }}
 
-      - name: Run the monitor and TS tests in an instrumented kernel
+      - name: Run the driver tests in an instrumented kernel
         env:
           KUNIT_CONFIG: ${{ matrix.config }}
         run: |
@@ -92,12 +92,10 @@ jobs:
           cd "linux-$KUNIT_KERNEL_VERSION"
           suite=lib/kunit/cxd2880
           mkdir "$suite"
-          cp "$GITHUB_WORKSPACE"/kmod/cxd2880_{common,tnrdmd_mon}.c "$suite/"
-          cp "$GITHUB_WORKSPACE"/kmod/cxd2880_{common,dtv,dvbt,dvbt2,io,tnrdmd,tnrdmd_mon}.h "$suite/"
+          cp "$GITHUB_WORKSPACE"/kmod/cxd2880*.{c,h} "$suite/"
           cp "$GITHUB_WORKSPACE/tests/test_monitor.c" "$GITHUB_WORKSPACE/tests/kernel/Makefile" "$suite/"
           cp "$GITHUB_WORKSPACE"/spi/cxd2880-spi.c "$GITHUB_WORKSPACE"/spi/cxd2880_spi_{adapter,filters}.h "$suite/"
-          cp "$GITHUB_WORKSPACE"/kmod/cxd2880{,_dbg_tsraw,_dbg_cmd}.h "$suite/"
-          cp "$GITHUB_WORKSPACE/tests/kernel/test_ts_spi.c" "$suite/"
+          cp "$GITHUB_WORKSPACE"/tests/kernel/test_{frontend_tune,ts_spi}.c "$suite/"
           printf '\nobj-y += cxd2880/\n' >> lib/kunit/Makefile
           setup_seconds=$((SECONDS - phase_started))
           run_log="$RUNNER_TEMP/kunit-${KUNIT_CONFIG}.log"
@@ -133,6 +131,7 @@ jobs:
           log=.kunit-cxd2880/test.log
           grep -E '^\s*ok [0-9]+ cxd2880-monitor$' "$log"
           grep -E '^\s*ok [0-9]+ cxd2880-ts-spi$' "$log"
+          grep -E '^\s*ok [0-9]+ cxd2880-frontend-tune$' "$log"
           if [ "$KUNIT_CONFIG" = monitor-kcsan ]; then
             grep -F 'kcsan: enabled early' "$log"
           fi
