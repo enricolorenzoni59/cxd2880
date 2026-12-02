@@ -20,6 +20,7 @@
 #include "cxd2880.h"
 #include "cxd2880_checkpoint.h"
 #include "cxd2880_diag.h"
+#include "cxd2880_iqcap.h"
 #include "cxd2880_stats.h"
 #include "cxd2880_tscfg.h"
 #include "cli_parse.h"
@@ -31,6 +32,7 @@
 
 static volatile sig_atomic_t stop_requested;
 static struct cxd2880_dev *scan_dev;
+static struct cxd2880_dev *iqcap_dev;
 
 static void on_signal(int sig)
 {
@@ -38,6 +40,8 @@ static void on_signal(int sig)
 	stop_requested = 1;
 	if (scan_dev)
 		cxd2880_scan_cancel(scan_dev);
+	if (iqcap_dev)
+		cxd2880_iqcap_cancel(iqcap_dev);
 }
 
 static void usage(FILE *f)
@@ -50,6 +54,7 @@ static void usage(FILE *f)
 "       cxd2880 cpucmd --cmd HEX [--json]\n"
 "       cxd2880 lna [--off-on N --on-off N | --default]\n"
 "       cxd2880 tsraw --freq HZ [--seconds N] [--out FILE]\n"
+"       cxd2880 iqcap --freq HZ --samples N [--out FILE] [--json]\n"
 "       cxd2880 tsconfig [--show] [--pid N ...] [options]\n"
 "\n"
 "  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: scan)\n"
@@ -1141,6 +1146,281 @@ static int tsraw_main(int argc, char **argv)
 
 fail:
 	free(buf);
+	if (dev)
+		cxd2880_close(dev);
+	if (close_out)
+		close(out_fd);
+	return 1;
+}
+
+static void iqcap_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 iqcap [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -c, --cs N             chip select on --bus\n"
+"  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
+"  -w, --bw HZ            bandwidth, 8M by default\n"
+"  -s, --system SYS       auto, t or t2 (default: auto)\n"
+"  -p, --plp N            DVB-T2 data PLP id (default: 0)\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --lock-timeout MS  how long to wait for a lock (default: 5000)\n"
+"      --samples N        samples to capture, 1..262144 (required)\n"
+"      --out FILE         write the capture to FILE (default: stdout)\n"
+"      --json             print a JSON summary to stderr\n"
+"  -q, --quiet            no status output\n"
+"  -h, --help             this text\n"
+"\n"
+"Each record is 8 bytes, little-endian: a 32-bit timestamp in nanoseconds\n"
+"since the first sample, then 16-bit I and Q samples (12-bit sign-extended).\n"
+"The raw stream is written to stdout unless --out is given; diagnostics and\n"
+"the --json summary go to stderr.\n");
+}
+
+static int iqcap_main(int argc, char **argv)
+{
+	enum {
+		OPT_SPEED = 1000,
+		OPT_LOCK_TIMEOUT,
+		OPT_SAMPLES,
+		OPT_OUT,
+		OPT_JSON,
+	};
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "freq", required_argument, NULL, 'f' },
+		{ "bw", required_argument, NULL, 'w' },
+		{ "system", required_argument, NULL, 's' },
+		{ "plp", required_argument, NULL, 'p' },
+		{ "speed", required_argument, NULL, OPT_SPEED },
+		{ "lock-timeout", required_argument, NULL, OPT_LOCK_TIMEOUT },
+		{ "samples", required_argument, NULL, OPT_SAMPLES },
+		{ "out", required_argument, NULL, OPT_OUT },
+		{ "json", no_argument, NULL, OPT_JSON },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	const char *bus = NULL;
+	const char *out_path = NULL;
+	int cs = -1, quiet = 0, json = 0;
+	uint32_t freq = 0, bw = DEFAULT_BW_HZ, speed = DEFAULT_SPEED_HZ;
+	uint32_t samples = 0;
+	enum cxd2880_std std = CXD2880_AUTO;
+	unsigned int plp = 0;
+	int lock_timeout = DEFAULT_LOCK_TIMEOUT_MS;
+	struct cxd2880_dev *dev = NULL;
+	struct cxd2880_iqcap *cap = NULL;
+	struct cxd2880_iqcap_summary summary;
+	struct cxd2880_status st;
+	char path[256];
+	int out_fd = STDOUT_FILENO, close_out = 0;
+	uint8_t *buf = NULL;
+	int opt, ret, capture_err = 0;
+
+	memset(&summary, 0, sizeof(summary));
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:f:w:s:p:qh", opts,
+				  NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			bus = optarg;
+			break;
+		case 'c':
+			cs = atoi(optarg);
+			break;
+		case 'f':
+			if (cxd2880_parse_freq(optarg, &freq)) {
+				fprintf(stderr, "cxd2880: bad frequency '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 'w':
+			if (cxd2880_parse_bw(optarg, &bw)) {
+				fprintf(stderr, "cxd2880: bad bandwidth '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 's':
+			if (!strcmp(optarg, "t") || !strcmp(optarg, "dvbt"))
+				std = CXD2880_DVBT;
+			else if (!strcmp(optarg, "t2") ||
+				 !strcmp(optarg, "dvbt2"))
+				std = CXD2880_DVBT2;
+			else if (!strcmp(optarg, "auto"))
+				std = CXD2880_AUTO;
+			else {
+				fprintf(stderr, "cxd2880: bad system '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 'p':
+			plp = (unsigned int)strtoul(optarg, NULL, 0);
+			break;
+		case 'q':
+			quiet = 1;
+			break;
+		case 'h':
+			iqcap_usage(stdout);
+			return 0;
+		case OPT_SPEED:
+			speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_LOCK_TIMEOUT:
+			lock_timeout = atoi(optarg);
+			break;
+		case OPT_SAMPLES:
+			if (cxd2880_iqcap_parse_samples(optarg, &samples)) {
+				fprintf(stderr, "cxd2880: bad sample count '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case OPT_OUT:
+			out_path = optarg;
+			break;
+		case OPT_JSON:
+			json = 1;
+			break;
+		default:
+			iqcap_usage(stderr);
+			return 2;
+		}
+	}
+
+	if (freq == 0) {
+		fprintf(stderr, "cxd2880: --freq is required\n");
+		iqcap_usage(stderr);
+		return 2;
+	}
+	if (samples == 0) {
+		fprintf(stderr, "cxd2880: --samples is required\n");
+		iqcap_usage(stderr);
+		return 2;
+	}
+
+	if (out_path) {
+		out_fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (out_fd < 0) {
+			fprintf(stderr, "cxd2880: %s: %s\n", out_path,
+				strerror(errno));
+			return 1;
+		}
+		close_out = 1;
+	}
+
+	ret = diag_open(bus, cs, speed, &dev, path, sizeof(path));
+	if (ret)
+		goto fail;
+
+	if (!quiet)
+		fprintf(stderr, "cxd2880: iqcap on %s\n", path);
+
+	ret = cxd2880_tune(dev, freq, bw, std, (uint16_t)plp);
+	if (ret) {
+		fprintf(stderr, "cxd2880: tune: %s\n", cxd2880_strerror(ret));
+		goto fail;
+	}
+
+	ret = wait_for_lock(dev, lock_timeout, &st);
+	if (ret < 0) {
+		fprintf(stderr, "cxd2880: status: %s\n", cxd2880_strerror(ret));
+		goto fail;
+	}
+	if (!ret && !quiet)
+		fprintf(stderr, "cxd2880: no lock after %d ms, capturing anyway\n",
+			lock_timeout);
+
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	signal(SIGPIPE, on_signal);
+
+	/*
+	 * A signal that arrived before the capture started must not be lost:
+	 * cxd2880_iqcap_start() clears the device cancel flag on entry.
+	 */
+	if (stop_requested) {
+		summary.requested = samples;
+		summary.cancelled = 1;
+	} else {
+		iqcap_dev = dev;
+		capture_err = cxd2880_iqcap_start(dev, samples, &cap);
+		if (!cap) {
+			fprintf(stderr, "cxd2880: capture: %s\n",
+				cxd2880_strerror(capture_err));
+			iqcap_dev = NULL;
+			goto fail;
+		}
+		iqcap_dev = NULL;
+
+		buf = malloc(64 * 1024);
+		if (!buf) {
+			capture_err = -ENOMEM;
+			goto capture_done;
+		}
+
+		for (;;) {
+			ssize_t n = cxd2880_iqcap_read(cap, buf, 64 * 1024);
+			ssize_t written;
+
+			if (n < 0) {
+				fprintf(stderr, "cxd2880: read capture: %s\n",
+					cxd2880_strerror((int)n));
+				capture_err = (int)n;
+				break;
+			}
+			if (n == 0)
+				break;
+
+			written = write_all(out_fd, buf, (size_t)n);
+			if (written < 0) {
+				fprintf(stderr, "cxd2880: write: %s\n",
+					cxd2880_strerror((int)written));
+				capture_err = (int)written;
+				break;
+			}
+			if (written < n)
+				break;
+		}
+
+capture_done:
+		free(buf);
+		cxd2880_iqcap_stop(cap, &summary);
+	}
+
+	if (capture_err && capture_err != -ECANCELED)
+		fprintf(stderr, "cxd2880: capture stopped: %s\n",
+			cxd2880_strerror(capture_err));
+
+	if (json) {
+		char line[256];
+
+		if (!cxd2880_iqcap_format_json(line, sizeof(line), &summary))
+			fputs(line, stderr);
+	} else if (!quiet && (!capture_err || capture_err == -ECANCELED)) {
+		fprintf(stderr,
+			"cxd2880: %u of %u samples, %llu bytes%s\n",
+			summary.captured, summary.requested,
+			(unsigned long long)summary.bytes,
+			summary.cancelled ? ", cancelled" : "");
+	}
+
+	cxd2880_iqcap_free(cap);
+	cxd2880_close(dev);
+	if (close_out)
+		close(out_fd);
+	if (capture_err && capture_err != -ECANCELED)
+		return 1;
+	return summary.cancelled ? 130 : 0;
+
+fail:
+	cxd2880_iqcap_free(cap);
 	if (dev)
 		cxd2880_close(dev);
 	if (close_out)
@@ -2260,6 +2540,8 @@ int main(int argc, char **argv)
 		return lna_main(argc - 1, argv + 1);
 	if (argc > 1 && !strcmp(argv[1], "tsraw"))
 		return tsraw_main(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "iqcap"))
+		return iqcap_main(argc - 1, argv + 1);
 	if (argc > 1 && !strcmp(argv[1], "tsconfig"))
 		return tsconfig_main(argc - 1, argv + 1);
 
