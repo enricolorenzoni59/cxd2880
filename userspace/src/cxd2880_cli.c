@@ -18,6 +18,7 @@
 
 #include "cxd2880.h"
 #include "cxd2880_checkpoint.h"
+#include "cxd2880_stats.h"
 #include "cli_parse.h"
 
 #define DEFAULT_BW_HZ 8000000U
@@ -40,6 +41,8 @@ static void usage(FILE *f)
 {
 	fprintf(f,
 "usage: cxd2880 --freq 608M --bus spi0 [options]\n"
+"       cxd2880 status --freq 608M [--system t2] [--json]\n"
+"       cxd2880 scan [options]\n"
 "\n"
 "  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: scan)\n"
 "  -c, --cs N             chip select on --bus (default: scan the bus)\n"
@@ -221,6 +224,185 @@ static int scan_tuners(const char *bus)
 	if (n == 0)
 		fprintf(stderr, "cxd2880: no CXD2880 tuner found\n");
 	return n > 0 ? 0 : 1;
+}
+
+static void status_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 status [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -c, --cs N             chip select on --bus\n"
+"  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
+"  -w, --bw HZ            bandwidth, 8M by default\n"
+"  -s, --system t|t2      delivery system (default: auto)\n"
+"  -p, --plp N            DVB-T2 data PLP id (default: 0)\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --lock-timeout MS  how long to wait for a lock (default: 5000)\n"
+"      --json             print one JSON object\n"
+"  -q, --quiet            no progress output\n"
+"  -h, --help             this text\n"
+"\n"
+"Tunes, waits for a lock at most --lock-timeout, then prints one monitor\n"
+"snapshot. The snapshot is printed even when no lock was reached.\n");
+}
+
+static int status_main(int argc, char **argv)
+{
+	enum {
+		OPT_SPEED = 1000,
+		OPT_LOCK_TIMEOUT,
+		OPT_JSON,
+	};
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "freq", required_argument, NULL, 'f' },
+		{ "bw", required_argument, NULL, 'w' },
+		{ "system", required_argument, NULL, 's' },
+		{ "plp", required_argument, NULL, 'p' },
+		{ "speed", required_argument, NULL, OPT_SPEED },
+		{ "lock-timeout", required_argument, NULL, OPT_LOCK_TIMEOUT },
+		{ "json", no_argument, NULL, OPT_JSON },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	const char *bus = NULL;
+	int cs = -1;
+	uint32_t freq = 0, bw = DEFAULT_BW_HZ, speed = DEFAULT_SPEED_HZ;
+	enum cxd2880_std std = CXD2880_AUTO;
+	unsigned int plp = 0;
+	int lock_timeout = DEFAULT_LOCK_TIMEOUT_MS;
+	int json = 0, quiet = 0;
+	struct cxd2880_dev *dev = NULL;
+	struct cxd2880_status st;
+	struct cxd2880_stats stats;
+	char path[256];
+	char buf[4096];
+	int opt, ret;
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:f:w:s:p:qh", opts,
+				  NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			bus = optarg;
+			break;
+		case 'c':
+			cs = atoi(optarg);
+			break;
+		case 'f':
+			if (cxd2880_parse_freq(optarg, &freq)) {
+				fprintf(stderr, "cxd2880: bad frequency '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 'w':
+			if (cxd2880_parse_bw(optarg, &bw)) {
+				fprintf(stderr, "cxd2880: bad bandwidth '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 's':
+			if (!strcmp(optarg, "t") || !strcmp(optarg, "dvbt"))
+				std = CXD2880_DVBT;
+			else if (!strcmp(optarg, "t2") ||
+				 !strcmp(optarg, "dvbt2"))
+				std = CXD2880_DVBT2;
+			else if (!strcmp(optarg, "auto"))
+				std = CXD2880_AUTO;
+			else {
+				fprintf(stderr, "cxd2880: bad system '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 'p':
+			plp = (unsigned int)strtoul(optarg, NULL, 0);
+			break;
+		case 'q':
+			quiet = 1;
+			break;
+		case 'h':
+			status_usage(stdout);
+			return 0;
+		case OPT_SPEED:
+			speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_LOCK_TIMEOUT:
+			lock_timeout = atoi(optarg);
+			break;
+		case OPT_JSON:
+			json = 1;
+			break;
+		default:
+			status_usage(stderr);
+			return 2;
+		}
+	}
+
+	if (freq == 0) {
+		fprintf(stderr, "cxd2880: --freq is required\n");
+		status_usage(stderr);
+		return 2;
+	}
+
+	ret = resolve_bus(bus, cs, path, sizeof(path));
+	if (ret) {
+		fprintf(stderr, "cxd2880: no tuner on %s: %s\n",
+			bus ? bus : "the SPI buses", cxd2880_strerror(ret));
+		return 1;
+	}
+
+	ret = cxd2880_open(&dev, path, speed);
+	if (ret) {
+		fprintf(stderr, "cxd2880: open %s: %s\n", path,
+			cxd2880_strerror(ret));
+		return 1;
+	}
+
+	if (!quiet)
+		fprintf(stderr, "cxd2880: tuned bus %s\n", path);
+
+	ret = cxd2880_tune(dev, freq, bw, std, (uint16_t)plp);
+	if (ret) {
+		fprintf(stderr, "cxd2880: tune: %s\n", cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+
+	ret = wait_for_lock(dev, lock_timeout, &st);
+	if (ret < 0) {
+		fprintf(stderr, "cxd2880: status: %s\n", cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+	if (!ret && !quiet)
+		fprintf(stderr, "cxd2880: no lock after %d ms\n", lock_timeout);
+
+	ret = cxd2880_get_stats(dev, &stats);
+	if (ret) {
+		fprintf(stderr, "cxd2880: stats: %s\n", cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+
+	if (json)
+		ret = cxd2880_stats_format_json(&stats, buf, sizeof(buf));
+	else
+		ret = cxd2880_stats_format_table(&stats, buf, sizeof(buf));
+	if (ret) {
+		fprintf(stderr, "cxd2880: format: %s\n", cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+
+	fputs(buf, stdout);
+	cxd2880_close(dev);
+	return 0;
 }
 
 
@@ -1000,6 +1182,8 @@ int main(int argc, char **argv)
 		return scan_main(argc - 1, argv + 1);
 	if (argc > 1 && !strcmp(argv[1], "list"))
 		return scan_tuners(argc > 2 ? argv[2] : NULL);
+	if (argc > 1 && !strcmp(argv[1], "status"))
+		return status_main(argc - 1, argv + 1);
 
 
 	static const struct option options[] = {
