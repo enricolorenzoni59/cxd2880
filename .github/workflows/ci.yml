@@ -86,6 +86,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lint GitHub Actions workflows
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          asset=actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL --retry 3 -o "$tmp/$asset" \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/$asset"
+          printf '%s  %s\n' 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 \
+            "$tmp/$asset" | sha256sum -c --strict
+          tar -xzf "$tmp/$asset" -C "$tmp" actionlint
+          "$tmp/actionlint" -color=false -oneline
+
       - name: Run the build tests
         run: make check
 

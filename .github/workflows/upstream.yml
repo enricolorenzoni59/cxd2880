@@ -45,6 +45,8 @@ jobs:
 
           list="$(printf '%s' "$commits" | jq -r '.[] |
             "- [`\(.sha[0:12])`](https://github.com/torvalds/linux/commit/\(.sha)) \(.commit.author.date[0:10]) \(.commit.message | split("\n")[0])"')"
+          # The backticks belong to the Markdown issue body.
+          # shellcheck disable=SC2016
           body="$(printf 'The in-tree driver changed upstream since %s:\n\n%s\n\nWhat to do:\n\n1. compare the commits with this tree and rebase or port what applies;\n2. update `docs/upstream.md` and, if a local patch is now upstream, drop it;\n3. close this issue with the pull request that lands the result.\n\nThis issue is opened by `.github/workflows/upstream.yml` and is not reopened while it stays open.\n' "$since" "$list")"
 
           plural="s"
