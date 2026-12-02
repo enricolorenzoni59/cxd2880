@@ -111,8 +111,8 @@ def parse_args(argv):
     parser.add_argument("--packet-size", type=int, default=DEFAULT_PACKET_SIZE,
                         help="transport packet size in bytes (default: 188)")
     args = parser.parse_args(argv)
-    if args.packet_size <= 4:
-        parser.error("--packet-size must be greater than 4")
+    if args.packet_size < 6:
+        parser.error("--packet-size must be at least 6")
     return args
 
 
