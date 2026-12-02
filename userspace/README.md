@@ -1,0 +1,127 @@
+# libcxd2880 — userspace CXD2880 driver
+
+`libcxd2880.so` drives the Sony CXD2880 DVB-T/T2 demodulator straight from
+userspace over `/dev/spidevB.C`. No kernel module, no DKMS, no reboot.
+
+The register-level core is the same Sony code that is in `kmod/`, compiled
+unchanged against small userspace shims. This directory adds the device
+lifecycle, the tune sequence and the SPI transport-stream protocol that used
+to live in `spi/cxd2880-spi.c`.
+
+## Build
+
+```sh
+make -C userspace
+make -C userspace check      # parsers + core compile, no tuner
+sudo make -C userspace install
+```
+
+Output:
+
+- `userspace/libcxd2880.so`
+- `userspace/cxd2880`
+- `userspace/include/cxd2880.h`
+
+## Use
+
+```sh
+cxd2880 --scan
+cxd2880 --probe --bus spi1.0
+cxd2880 --bus spi1.0 --freq 602M --system t | ffmpeg -f mpegts -i pipe:0 ...
+cxd2880 --bus spi1.0 --freq 608M --system t2 --plp 0 | ffplay -
+```
+
+The TS stream is written to stdout, status lines to stderr, so the tool can be
+put in a pipe or started by Tvheadend's `pipe://` input unchanged.
+
+Useful options:
+
+| Option | Meaning |
+|---|---|
+| `--bus spi0` | scan every CS on SPI0 |
+| `--bus spi0 --cs 0` | force `/dev/spidev0.0` |
+| `--bus /dev/spidev1.0` | exact node |
+| `--freq 602M` | centre frequency (`M`, `MHz` and raw Hz are accepted) |
+| `--bw 8M` | bandwidth, 8 MHz by default |
+| `--system t\|t2\|auto` | delivery system; `auto` tries T2, then T |
+| `--plp N` | DVB-T2 data PLP |
+| `--pid N` | hardware PID filter, repeatable |
+| `--seconds N` | stop after N seconds |
+| `--stats` | one status line per second on stderr |
+| `--check` | tune and report, do not stream |
+
+`--scan` only probes the SPI nodes that exist, so a bus whose node is bound to
+the kernel `cxd2880` driver is invisible to the tool: the kernel driver and
+`spidev` cannot own the same SPI device at once.
+
+## Library API
+
+The public header is `include/cxd2880.h`. The shape follows a DVB frontend:
+
+```c
+struct cxd2880_dev *dev;
+struct cxd2880_status st;
+
+cxd2880_open(&dev, "/dev/spidev1.0", 50000000);
+cxd2880_tune(dev, 602000000, 8000000, CXD2880_DVBT, 0);
+cxd2880_read_status(dev, &st);
+while (cxd2880_read_ts(dev, buf, sizeof(buf), 100) > 0)
+        write(1, buf, n);
+cxd2880_close(dev);
+```
+
+- `cxd2880_discover("spi1", paths, n)` finds tuners, so a caller that only
+  knows the bus names does not have to guess the chip select.
+- `cxd2880_tune()` blocks for about a second while the AGC settles.
+  `CXD2880_AUTO` also waits up to three seconds for a DVB-T2 lock and then
+  falls back to DVB-T.
+- `cxd2880_read_ts()` returns whole 188-byte packets, 0 on timeout, or a
+  negative errno.
+- One `struct cxd2880_dev` is not thread-safe. Open one per tuner and serialise
+  calls on it.
+
+## Freeing a tuner from the kernel driver
+
+On a board with the DKMS package installed, `cxd2880` owns the SPI device.
+Hand one tuner to `spidev` temporarily with:
+
+```sh
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/cxd2880/unbind
+echo spidev | sudo tee /sys/bus/spi/devices/spi1.0/driver_override
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/spidev/bind
+```
+
+To give it back:
+
+```sh
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/spidev/unbind
+echo | sudo tee /sys/bus/spi/devices/spi1.0/driver_override
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/cxd2880/bind
+```
+
+A device-tree overlay that describes the HAT as `spidev` on the desired chip
+select is the permanent version of the same thing. Do not load the kernel
+`cxd2880` driver for a tuner that userspace owns.
+
+## Verified
+
+On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
+
+- chip ID `0x6a` read on `/dev/spidev1.0`
+- DVB-T lock at 602 MHz, sync 6, TS lock
+- 64,820 TS packets captured in five seconds, every packet starting with
+  `0x47`, `ffprobe` sees `mpegts` with H.264 and MPEG audio
+- hardware PID filter: `--pid 0` produced only PID 0 packets
+- `--system auto` fell back from DVB-T2 to DVB-T and locked
+
+## Limits and next steps
+
+- Only the SPI TS output is implemented. The `TS`/`SDIO` output modes and the
+  diversity (two-chip) mode are not.
+- `iqcap`, `cpucmd`, debugfs and sysfs diagnostics from the kernel driver are
+  not exposed yet.
+- There is no standard userspace DVB frontend ABI. For Tvheadend the easiest
+  integration is the existing `pipe://` IPTV input, which keeps the tuner in
+  a separate process.
+- Linking this GPL-2.0-only code into Tvheadend (GPL-3.0) is a licensing
+  question, not only a technical one. The process boundary avoids it.

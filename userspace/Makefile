@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Userspace CXD2880 driver.
+#
+#   make            build libcxd2880.so and the cxd2880 tool
+#   make check      parse and core tests, no tuner needed
+#   sudo make install
+
+PREFIX ?= /usr/local
+LIBDIR ?= $(PREFIX)/lib
+BINDIR ?= $(PREFIX)/bin
+INCLUDEDIR ?= $(PREFIX)/include
+BUILD ?= build
+
+CC ?= cc
+CFLAGS ?= -O2 -g
+CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fPIC
+CPPFLAGS += -Iinclude -Icompat -I../kmod -Isrc
+LDFLAGS ?=
+
+CORE_SRCS = \
+	../kmod/cxd2880_common.c \
+	../kmod/cxd2880_io.c \
+	../kmod/cxd2880_devio_spi.c \
+	../kmod/cxd2880_integ.c \
+	../kmod/cxd2880_tnrdmd.c \
+	../kmod/cxd2880_tnrdmd_mon.c \
+	../kmod/cxd2880_tnrdmd_dvbt.c \
+	../kmod/cxd2880_tnrdmd_dvbt_mon.c \
+	../kmod/cxd2880_tnrdmd_dvbt2.c \
+	../kmod/cxd2880_tnrdmd_dvbt2_mon.c
+
+CORE_OBJS = $(addprefix $(BUILD)/,$(notdir $(CORE_SRCS:.c=.o)))
+LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o $(CORE_OBJS)
+LIB = libcxd2880.so
+
+CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
+CLI = cxd2880
+
+.PHONY: all lib cli check install clean
+
+all: lib cli
+
+lib: $(LIB)
+
+$(LIB): $(LIB_OBJS)
+	$(CC) -shared -Wl,-soname,$(LIB) $(LDFLAGS) -o $@ $^
+
+cli: $(CLI)
+
+$(CLI): $(CLI_SRCS) $(LIB)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(CLI_SRCS) \
+		-L. -lcxd2880 -Wl,-rpath,'$$ORIGIN'
+
+$(BUILD):
+	mkdir -p $@
+
+$(BUILD)/%.o: src/%.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
+
+$(BUILD)/%.o: ../kmod/%.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
+
+check: $(BUILD)/test_cli_parse
+	./$(BUILD)/test_cli_parse
+	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
+
+$(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+install: all
+	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR) \
+		$(DESTDIR)$(INCLUDEDIR)
+	install -m 0755 $(LIB) $(DESTDIR)$(LIBDIR)/
+	install -m 0755 $(CLI) $(DESTDIR)$(BINDIR)/
+	install -m 0644 include/cxd2880.h $(DESTDIR)$(INCLUDEDIR)/
+
+clean:
+	rm -rf $(BUILD) $(LIB) $(CLI)
