@@ -195,8 +195,10 @@ static int cxd2880_spi_read_ts_buffer_info(struct spi_device *spi,
 
 	ret = spi_write_then_read(spi, &send_data, 1,
 				  recv_data, sizeof(recv_data));
-	if (ret)
+	if (ret) {
 		pr_err("spi_write_then_read failed\n");
+		return ret;
+	}
 
 	info->read_ready = (recv_data[0] & 0x80) ? 1 : 0;
 	info->almost_full = (recv_data[0] & 0x40) ? 1 : 0;
@@ -205,7 +207,7 @@ static int cxd2880_spi_read_ts_buffer_info(struct spi_device *spi,
 	info->underflow = (recv_data[0] & 0x08) ? 1 : 0;
 	info->pkt_num = ((recv_data[0] & 0x07) << 8) | recv_data[1];
 
-	return ret;
+	return 0;
 }
 
 static int cxd2880_spi_clear_ts_buffer(struct spi_device *spi)
