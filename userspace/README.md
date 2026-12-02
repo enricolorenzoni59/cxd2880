@@ -201,3 +201,19 @@ time, so identification is per PLP.
 
 A full UHF channel scan (21-48, DVB-T first, 500 ms dwell) found 10 muxes on
 `rpi251` in 67 seconds, each with sync 6 and TS lock.
+
+With `--identify`, the scanner also reads PAT/SDT/NIT after a lock and fills
+`cell_id`, `onid`, `tsid`, `provider` and, when the mux carries it, `network`.
+Example from `rpi251`:
+
+```json
+{"frequency_hz":602000000,"system":"DVB-T","ts_lock":1,
+ "cell_id":8152,"onid":8572,"tsid":163,"provider":"Rai"}
+```
+
+`cell_id` comes from the DVB-T TPS or the DVB-T2 L1 pre. The provider comes
+from the SDT; the NIT is used for the network name when the mux includes it.
+
+Two HATs can split the band and scan in parallel: 21-34 on one and 35-48 on
+the other found the same 10 muxes in 22 seconds, against 42 seconds for one
+tuner with identification enabled.

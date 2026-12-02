@@ -135,6 +135,8 @@ struct cxd2880_scan_params {
 	int min_snr_mdb;		/* 0 disables the check */
 	int min_signal_pct;		/* 0 disables the check */
 	int require_ts_lock;
+	int identify;			/* read PSI after a lock */
+	unsigned int identify_ms;
 	unsigned int max_seconds;	/* 0 means no limit */
 };
 
@@ -149,6 +151,11 @@ struct cxd2880_scan_result {
 	int snr_mdb;
 	int signal_pct;
 	int32_t carrier_offset_hz;
+	int cell_id;			/* -1 when not available */
+	int onid;			/* -1 when not identified */
+	int tsid;			/* -1 when not identified */
+	char provider[64];
+	char network[64];
 };
 
 typedef int (*cxd2880_scan_cb)(void *opaque,

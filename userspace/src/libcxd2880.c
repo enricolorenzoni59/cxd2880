@@ -545,6 +545,278 @@ static int cxd2880_scan_wait(struct cxd2880_dev *dev, unsigned int dwell_ms,
 	}
 }
 
+
+#define CXD_PSI_MAX 4096
+
+struct cxd_psi_buf {
+	uint8_t data[CXD_PSI_MAX];
+	size_t len;
+};
+
+struct cxd_psi_state {
+	struct cxd_psi_buf pat;
+	struct cxd_psi_buf nit;
+	struct cxd_psi_buf sdt;
+	int have_pat;
+	int have_nit;
+	int have_sdt;
+	int tsid;
+	int onid;
+	int network_id;
+	char provider[64];
+	char network[64];
+};
+
+static void cxd_psi_copy(char *dst, size_t dstlen, const uint8_t *src,
+			 size_t srclen)
+{
+	size_t n;
+
+	if (dstlen == 0)
+		return;
+	n = srclen < dstlen - 1 ? srclen : dstlen - 1;
+	memcpy(dst, src, n);
+	dst[n] = '\0';
+}
+
+static void cxd_psi_parse_nit(struct cxd_psi_state *st, const uint8_t *sec,
+			      size_t len)
+{
+	size_t dlen, p;
+
+	if (len < 12 || sec[0] != 0x40 || !(sec[5] & 1))
+		return;
+	st->network_id = (sec[3] << 8) | sec[4];
+	dlen = ((sec[8] & 0x0f) << 8) | sec[9];
+	p = 10;
+	if (p + dlen > len - 4)
+		return;
+	while (p + 2 <= 10 + dlen) {
+		uint8_t tag = sec[p];
+		uint8_t l = sec[p + 1];
+
+		p += 2;
+		if (p + l > 10 + dlen)
+			break;
+		if (tag == 0x40 && l >= 1) {
+			uint8_t n = sec[p];
+			if (n <= l - 1)
+				cxd_psi_copy(st->network, sizeof(st->network),
+					     sec + p + 1, n);
+		}
+		p += l;
+	}
+	st->have_nit = 1;
+}
+
+static void cxd_psi_parse_sdt(struct cxd_psi_state *st, const uint8_t *sec,
+			      size_t len)
+{
+	size_t p;
+
+	if (len < 12 || sec[0] != 0x42 || !(sec[5] & 1))
+		return;
+	st->tsid = (sec[3] << 8) | sec[4];
+	st->onid = (sec[8] << 8) | sec[9];
+	p = 11;
+	while (p + 5 <= len - 4) {
+		size_t dlen = ((sec[p + 3] & 0x0f) << 8) | sec[p + 4];
+		size_t dstart = p + 5;
+		size_t dend = dstart + dlen;
+		size_t q;
+
+		if (dend > len - 4)
+			break;
+		q = dstart;
+		while (q + 2 <= dend) {
+			uint8_t tag = sec[q];
+			uint8_t l = sec[q + 1];
+
+			q += 2;
+			if (q + l > dend)
+				break;
+			if (tag == 0x48 && l >= 2 && !st->provider[0]) {
+				uint8_t plen = sec[q + 1];
+				if (2 + plen <= l)
+					cxd_psi_copy(st->provider,
+						     sizeof(st->provider),
+						     sec + q + 2, plen);
+			}
+			q += l;
+		}
+		p = dend;
+	}
+	st->have_sdt = 1;
+}
+
+static void cxd_psi_parse_pat(struct cxd_psi_state *st, const uint8_t *sec,
+			      size_t len)
+{
+	size_t p;
+
+	if (len < 12 || sec[0] != 0x00 || !(sec[5] & 1))
+		return;
+	st->tsid = (sec[3] << 8) | sec[4];
+	p = 8;
+	while (p + 4 <= len - 4) {
+		uint16_t program = (sec[p] << 8) | sec[p + 1];
+		uint16_t pid = ((sec[p + 2] & 0x1f) << 8) | sec[p + 3];
+
+		(void)program;
+		(void)pid;
+		p += 4;
+	}
+	st->have_pat = 1;
+}
+
+static void cxd_psi_section(struct cxd_psi_state *st, int pid,
+			    const uint8_t *sec, size_t len)
+{
+	if (pid == 0x00)
+		cxd_psi_parse_pat(st, sec, len);
+	else if (pid == 0x10)
+		cxd_psi_parse_nit(st, sec, len);
+	else if (pid == 0x11)
+		cxd_psi_parse_sdt(st, sec, len);
+}
+
+static void cxd_psi_feed(struct cxd_psi_state *st, const uint8_t *pkt)
+{
+	struct cxd_psi_buf *b;
+	const uint8_t *payload;
+	size_t plen, need;
+	int pid, afc, pusi, offset;
+
+	if (pkt[0] != 0x47)
+		return;
+	pusi = pkt[1] & 0x40;
+	pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
+	if (pid == 0x00)
+		b = &st->pat;
+	else if (pid == 0x10)
+		b = &st->nit;
+	else if (pid == 0x11)
+		b = &st->sdt;
+	else
+		return;
+
+	afc = (pkt[3] >> 4) & 0x03;
+	offset = 4;
+	if (afc & 0x02) {
+		size_t alen = pkt[4];
+		offset = 5 + alen;
+	}
+	if (!(afc & 0x01) || offset >= 188)
+		return;
+	payload = pkt + offset;
+	plen = 188 - offset;
+
+	if (pusi) {
+		size_t pointer = payload[0];
+		size_t start = 1 + pointer;
+
+		if (start >= plen)
+			return;
+		b->len = 0;
+		payload += start;
+		plen -= start;
+	} else if (b->len == 0) {
+		return;
+	}
+
+	if (b->len + plen > sizeof(b->data))
+		b->len = 0;
+	if (b->len + plen > sizeof(b->data))
+		return;
+	memcpy(b->data + b->len, payload, plen);
+	b->len += plen;
+
+	if (b->len < 3)
+		return;
+	need = 3 + (((b->data[1] & 0x0f) << 8) | b->data[2]);
+	if (need > sizeof(b->data) || b->len < need)
+		return;
+	if (b->data[0] != 0xff)
+		cxd_psi_section(st, pid, b->data, need);
+	b->len = 0;
+}
+
+static void cxd2880_scan_cell_id(struct cxd2880_dev *dev,
+				 struct cxd2880_scan_result *r)
+{
+	r->cell_id = -1;
+	if (dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE)
+		return;
+	if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT) {
+		struct cxd2880_dvbt_tpsinfo tps;
+		int i;
+
+		for (i = 0; i < 3; i++) {
+			if (cxd2880_tnrdmd_dvbt_mon_tps_info(&dev->tnr, &tps) == 0 &&
+			    tps.cell_id_ok) {
+				r->cell_id = tps.cell_id;
+				break;
+			}
+			msleep(100);
+		}
+	} else if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT2) {
+		struct cxd2880_dvbt2_l1pre l1;
+
+		if (cxd2880_tnrdmd_dvbt2_mon_l1_pre(&dev->tnr, &l1) == 0 &&
+		    l1.cell_id != 0xffff)
+			r->cell_id = l1.cell_id;
+	}
+}
+
+static void cxd2880_scan_identify(struct cxd2880_dev *dev,
+				  struct cxd2880_scan_result *r,
+				  unsigned int identify_ms)
+{
+	struct cxd_psi_state st;
+	uint8_t *buf;
+	int64_t deadline;
+	uint16_t pids[3] = { 0x0000, 0x0010, 0x0011 };
+
+	r->onid = -1;
+	r->tsid = -1;
+	r->provider[0] = '\0';
+	r->network[0] = '\0';
+	if (!r->ts_lock || identify_ms == 0)
+		return;
+	if (cxd2880_set_pid_filter(dev, pids, 3, 0))
+		return;
+
+	memset(&st, 0, sizeof(st));
+	buf = malloc(188 * 100);
+	if (!buf) {
+		cxd2880_clear_pid_filter(dev);
+		return;
+	}
+	deadline = cxd2880_now_ms() + identify_ms;
+	while (cxd2880_now_ms() < deadline &&
+	       !(st.have_pat && st.have_sdt)) {
+		ssize_t n = cxd2880_read_ts(dev, buf, 188 * 100, 100);
+		ssize_t i;
+
+		if (n <= 0)
+			continue;
+		for (i = 0; i + 188 <= n; i += 188)
+			cxd_psi_feed(&st, buf + i);
+	}
+	free(buf);
+	cxd2880_clear_pid_filter(dev);
+
+	if (st.have_sdt) {
+		r->onid = st.onid;
+		r->tsid = st.tsid;
+		snprintf(r->provider, sizeof(r->provider), "%s", st.provider);
+	} else if (st.have_pat) {
+		r->tsid = st.tsid;
+	}
+	if (st.have_nit)
+		snprintf(r->network, sizeof(r->network), "%s", st.network);
+}
+
 static int cxd2880_scan_emit(struct cxd2880_dev *dev,
 			     const struct cxd2880_scan_params *params,
 			     cxd2880_scan_cb cb, void *opaque,
@@ -571,6 +843,9 @@ static int cxd2880_scan_emit(struct cxd2880_dev *dev,
 	cxd2880_read_carrier_offset(dev, &offset);
 
 	memset(&r, 0, sizeof(r));
+	r.cell_id = -1;
+	r.onid = -1;
+	r.tsid = -1;
 	r.frequency_hz = freq_hz;
 	r.bandwidth_hz = bw_hz;
 	r.system = std;
@@ -581,6 +856,9 @@ static int cxd2880_scan_emit(struct cxd2880_dev *dev,
 	r.snr_mdb = st->snr_mdb;
 	r.signal_pct = signal_pct;
 	r.carrier_offset_hz = offset;
+	if (params->identify)
+		cxd2880_scan_identify(dev, &r, params->identify_ms);
+	cxd2880_scan_cell_id(dev, &r);
 
 	if (cb && cb(opaque, &r))
 		*stop = 1;

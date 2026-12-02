@@ -244,6 +244,8 @@ struct scan_opts {
 	int min_snr_mdb;
 	int min_signal_pct;
 	int require_ts_lock;
+	int identify;
+	unsigned int identify_ms;
 	unsigned int max_seconds;
 	int json;
 	int csv;
@@ -449,6 +451,8 @@ static void scan_usage(FILE *f)
 "      --min-snr DB       minimum SNR to report (default: 0)\n"
 "      --min-signal PCT   minimum signal to report (default: 0)\n"
 "      --require-ts-lock  keep only candidates with a TS lock\n"
+"      --identify         read PSI for ONID/TSID/provider\n"
+"      --identify-ms MS   PSI read budget (default: 1500)\n"
 "      --max-seconds N    stop after N seconds\n"
 "      --json             one JSON object per line\n"
 "      --csv              CSV with a header\n"
@@ -458,48 +462,92 @@ static void scan_usage(FILE *f)
 "  -h, --help             this text\n");
 }
 
+static void scan_json_string(FILE *fp, const char *s)
+{
+	const unsigned char *p = (const unsigned char *)s;
+
+	fputc('"', fp);
+	for (; *p; p++) {
+		if (*p == '"' || *p == '\\')
+			fprintf(fp, "\\%c", *p);
+		else if (*p < 0x20)
+			fprintf(fp, "\\u%04x", *p);
+		else
+			fputc(*p, fp);
+	}
+	fputc('"', fp);
+}
+
+static void scan_csv_string(FILE *fp, const char *s)
+{
+	const char *p;
+
+	if (!strchr(s, ',') && !strchr(s, '"')) {
+		fputs(s, fp);
+		return;
+	}
+	fputc('"', fp);
+	for (p = s; *p; p++) {
+		if (*p == '"')
+			fputc('"', fp);
+		fputc(*p, fp);
+	}
+	fputc('"', fp);
+}
+
 static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
 {
 	struct scan_out *o = opaque;
+	const char *prof = r->system == CXD2880_DVBT ? "-" :
+			   profile_name(r->profile);
 
 	if (o->json) {
-		const char *prof = r->system == CXD2880_DVBT ? "-" :
-				   profile_name(r->profile);
-
 		fprintf(o->fp,
 			"{\"frequency_hz\":%lu,\"bandwidth_hz\":%lu,"
 			"\"system\":\"%s\",\"profile\":\"%s\",\"plp\":%d,"
 			"\"sync\":%d,\"ts_lock\":%d,\"snr_mdb\":%d,"
-			"\"signal_pct\":%d,\"carrier_offset_hz\":%ld}\n",
+			"\"signal_pct\":%d,\"carrier_offset_hz\":%ld,"
+			"\"cell_id\":%d,\"onid\":%d,\"tsid\":%d,\"provider\":",
 			(unsigned long)r->frequency_hz,
 			(unsigned long)r->bandwidth_hz, std_name(r->system),
 			prof, r->plp, r->sync,
 			r->ts_lock, r->snr_mdb, r->signal_pct,
-			(long)r->carrier_offset_hz);
+			(long)r->carrier_offset_hz,
+			r->cell_id, r->onid, r->tsid);
+		scan_json_string(o->fp, r->provider);
+		fprintf(o->fp, ",\"network\":");
+		scan_json_string(o->fp, r->network);
+		fprintf(o->fp, "}\n");
 	} else if (o->csv) {
 		if (!o->header) {
 			fprintf(o->fp, "frequency_hz,bandwidth_hz,system,profile,"
 				"plp,sync,ts_lock,snr_mdb,signal_pct,"
-				"carrier_offset_hz\n");
+				"carrier_offset_hz,cell_id,onid,tsid,provider,"
+				"network\n");
 			o->header = 1;
 		}
-		fprintf(o->fp, "%lu,%lu,%s,%s,%d,%d,%d,%d,%d,%ld\n",
+		fprintf(o->fp, "%lu,%lu,%s,%s,%d,%d,%d,%d,%d,%ld,%d,%d,%d,",
 			(unsigned long)r->frequency_hz,
 			(unsigned long)r->bandwidth_hz, std_name(r->system),
-			r->system == CXD2880_DVBT ? "-" :
-				profile_name(r->profile), r->plp, r->sync,
+			prof, r->plp, r->sync,
 			r->ts_lock, r->snr_mdb, r->signal_pct,
-			(long)r->carrier_offset_hz);
+			(long)r->carrier_offset_hz,
+			r->cell_id, r->onid, r->tsid);
+		scan_csv_string(o->fp, r->provider);
+		fputc(',', o->fp);
+		scan_csv_string(o->fp, r->network);
+		fputc('\n', o->fp);
 	} else {
+		char plp[16], snr[16], cell[16], onid[16], tsid[16], off[24];
+
 		if (!o->header) {
 			fprintf(o->fp, "%-12s %-6s %-7s %-5s %-4s %-4s "
-				"%-5s %-8s %-6s %s\n", "frequency", "bw",
-				"system", "prof", "plp", "sync", "lock",
-				"snr", "signal", "offset");
+				"%-5s %-8s %-6s %-10s %-6s %-6s %-6s %s\n",
+				"frequency", "bw", "system", "prof", "plp",
+				"sync", "lock", "snr", "signal", "offset",
+				"cell", "onid", "tsid", "provider");
 			o->header = 1;
 		}
-		char plp[16], snr[16];
-
 		if (r->plp < 0)
 			snprintf(plp, sizeof(plp), "-");
 		else
@@ -509,14 +557,27 @@ static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
 		else
 			snprintf(snr, sizeof(snr), "%.1fdB",
 				 r->snr_mdb / 1000.0);
+		if (r->cell_id < 0)
+			snprintf(cell, sizeof(cell), "-");
+		else
+			snprintf(cell, sizeof(cell), "%d", r->cell_id);
+		if (r->onid < 0)
+			snprintf(onid, sizeof(onid), "-");
+		else
+			snprintf(onid, sizeof(onid), "%d", r->onid);
+		if (r->tsid < 0)
+			snprintf(tsid, sizeof(tsid), "-");
+		else
+			snprintf(tsid, sizeof(tsid), "%d", r->tsid);
+		snprintf(off, sizeof(off), "%+ld Hz",
+			 (long)r->carrier_offset_hz);
 		fprintf(o->fp, "%9.3fMHz %-6.1f %-7s %-5s %-4s %-4d %-5d "
-			"%-8s %-6d %+ld Hz\n",
+			"%-8s %-6d %-10s %-6s %-6s %-6s %s\n",
 			r->frequency_hz / 1e6, r->bandwidth_hz / 1e6,
-			std_name(r->system),
-			r->system == CXD2880_DVBT ? "-" :
-				profile_name(r->profile),
-			plp, r->sync, r->ts_lock, snr, r->signal_pct,
-			(long)r->carrier_offset_hz);
+			std_name(r->system), prof, plp, r->sync,
+			r->ts_lock, snr, r->signal_pct, off,
+			cell, onid, tsid,
+			r->provider[0] ? r->provider : "-");
 	}
 	o->count++;
 	fflush(o->fp);
@@ -529,8 +590,9 @@ static int scan_main(int argc, char **argv)
 		OPT_SPEED = 1000, OPT_BAND, OPT_START, OPT_END, OPT_STEP,
 		OPT_CHANNELS, OPT_BW, OPT_T2_FIRST, OPT_T_FIRST, OPT_PROFILE,
 		OPT_PLP, OPT_DWELL, OPT_RETRIES, OPT_OFFSET, OPT_MIN_SNR,
-		OPT_MIN_SIGNAL, OPT_REQUIRE_TS, OPT_MAX_SECONDS, OPT_JSON,
-		OPT_CSV, OPT_OUT, OPT_DRY_RUN, OPT_VERBOSE,
+		OPT_MIN_SIGNAL, OPT_REQUIRE_TS, OPT_IDENTIFY, OPT_IDENTIFY_MS,
+		OPT_MAX_SECONDS, OPT_JSON, OPT_CSV, OPT_OUT, OPT_DRY_RUN,
+		OPT_VERBOSE,
 	};
 	static const struct option opts[] = {
 		{ "bus", required_argument, NULL, 'b' },
@@ -553,6 +615,8 @@ static int scan_main(int argc, char **argv)
 		{ "min-snr", required_argument, NULL, OPT_MIN_SNR },
 		{ "min-signal", required_argument, NULL, OPT_MIN_SIGNAL },
 		{ "require-ts-lock", no_argument, NULL, OPT_REQUIRE_TS },
+		{ "identify", no_argument, NULL, OPT_IDENTIFY },
+		{ "identify-ms", required_argument, NULL, OPT_IDENTIFY_MS },
 		{ "max-seconds", required_argument, NULL, OPT_MAX_SECONDS },
 		{ "json", no_argument, NULL, OPT_JSON },
 		{ "csv", no_argument, NULL, OPT_CSV },
@@ -584,6 +648,7 @@ static int scan_main(int argc, char **argv)
 	o.retries = 1;
 	o.offsets[0] = 0;
 	o.noffsets = 1;
+	o.identify_ms = 1500;
 	o.max_seconds = 0;
 
 	optind = 1;
@@ -700,6 +765,12 @@ static int scan_main(int argc, char **argv)
 			break;
 		case OPT_REQUIRE_TS:
 			o.require_ts_lock = 1;
+			break;
+		case OPT_IDENTIFY:
+			o.identify = 1;
+			break;
+		case OPT_IDENTIFY_MS:
+			o.identify_ms = (unsigned int)strtoul(optarg, NULL, 0);
 			break;
 		case OPT_MAX_SECONDS:
 			o.max_seconds = (unsigned int)strtoul(optarg, NULL, 0);
@@ -824,6 +895,8 @@ static int scan_main(int argc, char **argv)
 	p.min_snr_mdb = o.min_snr_mdb;
 	p.min_signal_pct = o.min_signal_pct;
 	p.require_ts_lock = o.require_ts_lock;
+	p.identify = o.identify;
+	p.identify_ms = o.identify_ms;
 	p.max_seconds = o.max_seconds;
 
 	scan_dev = dev;
