@@ -123,6 +123,10 @@ struct cxd2880_scan_params {
 	uint32_t start_hz;
 	uint32_t end_hz;
 	uint32_t step_hz;
+	const uint32_t *channels_hz;	/* explicit list, overrides the grid */
+	size_t n_channels;
+	const uint32_t *skip_hz;	/* candidates already in a checkpoint */
+	size_t n_skip_hz;
 	const uint32_t *bandwidths_hz;
 	size_t n_bandwidths;
 	enum cxd2880_std system;

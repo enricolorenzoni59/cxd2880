@@ -67,3 +67,83 @@ int cxd2880_parse_bw(const char *text, uint32_t *hz)
 {
 	return cxd2880_parse_hz(text, hz);
 }
+
+static int parse_channel_number(const char *text, int *number)
+{
+	char *end;
+	long value;
+
+	errno = 0;
+	value = strtol(text, &end, 10);
+	if (errno || end == text || *end != '\0' || value < 0 || value > 999)
+		return -EINVAL;
+	*number = (int)value;
+	return 0;
+}
+
+int cxd2880_parse_channels(const char *text, const char *band,
+			   uint32_t *out, size_t max, size_t *count)
+{
+	char *copy, *tok, *save = NULL;
+	uint32_t base, width;
+	int vhf3, cmin, cmax;
+	size_t n = 0;
+
+	if (!text || !*text || !band || !out || !count)
+		return -EINVAL;
+
+	vhf3 = !strcmp(band, "vhf3");
+	if (vhf3) {
+		cmin = 5;
+		cmax = 12;
+		base = 177500000U;
+		width = 7000000U;
+	} else if (!strcmp(band, "uhf")) {
+		cmin = 21;
+		cmax = 69;
+		base = 474000000U;
+		width = 8000000U;
+	} else {
+		return -EINVAL;
+	}
+
+	copy = strdup(text);
+	if (!copy)
+		return -ENOMEM;
+
+	for (tok = strtok_r(copy, ",", &save); tok;
+	     tok = strtok_r(NULL, ",", &save)) {
+		char *dash = strchr(tok, '-');
+		int first, last, lo, hi, c;
+
+		if (dash) {
+			*dash = '\0';
+			if (parse_channel_number(tok, &first) ||
+			    parse_channel_number(dash + 1, &last))
+				goto bad;
+		} else {
+			if (parse_channel_number(tok, &first))
+				goto bad;
+			last = first;
+		}
+		lo = first < last ? first : last;
+		hi = first < last ? last : first;
+		if (lo < cmin || hi > cmax)
+			goto bad;
+		for (c = lo; c <= hi; c++) {
+			if (n >= max) {
+				free(copy);
+				return -E2BIG;
+			}
+			out[n++] = base + (uint32_t)(c - cmin) * width;
+		}
+	}
+	free(copy);
+	if (!n)
+		return -EINVAL;
+	*count = n;
+	return 0;
+bad:
+	free(copy);
+	return -EINVAL;
+}

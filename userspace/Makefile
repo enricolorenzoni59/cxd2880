@@ -39,7 +39,8 @@ CORE_SRCS = \
 	../kmod/cxd2880_tnrdmd_dvbt2_mon.c
 
 CORE_OBJS = $(addprefix $(BUILD)/,$(notdir $(CORE_SRCS:.c=.o)))
-LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o $(CORE_OBJS)
+LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o \
+	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o $(CORE_OBJS)
 LIB = libcxd2880.so
 
 DVB_LIB = libcxd2880-dvb.so
@@ -97,11 +98,20 @@ $(BUILD)/%.o: src/%.c | $(BUILD)
 $(BUILD)/%.o: ../kmod/%.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
 
-check: $(BUILD)/test_cli_parse
+check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint
 	./$(BUILD)/test_cli_parse
+	./$(BUILD)/test_psi
+	./$(BUILD)/test_checkpoint
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/libcxd2880.c
 
 $(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_psi: tests/test_psi.c src/cxd2880_psi.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_checkpoint: tests/test_checkpoint.c src/cxd2880_checkpoint.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 install: all

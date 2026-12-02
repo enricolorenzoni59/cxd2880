@@ -32,8 +32,45 @@ static void check_bad(const char *text)
 	CHECK(cxd2880_parse_freq(text, &got) == -EINVAL);
 }
 
+static void check_channels(const char *text, const char *band,
+			   const uint32_t *want, size_t want_n)
+{
+	uint32_t got[64];
+	size_t n = 0;
+	size_t i;
+	int ret = cxd2880_parse_channels(text, band, got, 64, &n);
+
+	CHECK(ret == 0);
+	CHECK(n == want_n);
+	for (i = 0; i < n && i < want_n; i++)
+		CHECK(got[i] == want[i]);
+}
+
+static void check_channels_bad(const char *text, const char *band)
+{
+	uint32_t got[64];
+	size_t n = 0;
+
+	CHECK(cxd2880_parse_channels(text, band, got, 64, &n) < 0);
+}
+
 int main(void)
 {
+	static const uint32_t uhf_mix[] = {
+		474000000, 482000000, 490000000, 498000000,
+		546000000, 594000000, 602000000, 610000000,
+	};
+	static const uint32_t uhf_one[] = { 474000000 };
+	static const uint32_t uhf_reversed[] = {
+		474000000, 482000000, 490000000, 498000000,
+	};
+	static const uint32_t vhf[] = {
+		177500000, 184500000, 191500000,
+	};
+	static const uint32_t uhf_order[] = { 610000000, 474000000 };
+	uint32_t small[4];
+	size_t n = 0;
+
 	check_freq("608M", 608000000);
 	check_freq("608MHz", 608000000);
 	check_freq("608mhz", 608000000);
@@ -48,6 +85,25 @@ int main(void)
 	check_bad("608x");
 	check_bad("-608M");
 	check_bad("0");
+
+	check_channels("21-24,30,36-38", "uhf", uhf_mix,
+		       sizeof(uhf_mix) / sizeof(uhf_mix[0]));
+	check_channels("21", "uhf", uhf_one, 1);
+	check_channels("24-21", "uhf", uhf_reversed, 4);
+	check_channels("5-7", "vhf3", vhf, 3);
+	check_channels("38,21", "uhf", uhf_order, 2);
+
+	check_channels_bad("20", "uhf");
+	check_channels_bad("70", "uhf");
+	check_channels_bad("21-70", "uhf");
+	check_channels_bad("4", "vhf3");
+	check_channels_bad("13", "vhf3");
+	check_channels_bad("abc", "uhf");
+	check_channels_bad("", "uhf");
+	check_channels_bad("21-", "uhf");
+	check_channels_bad("-24", "uhf");
+	check_channels_bad("21", "vhf2");
+	CHECK(cxd2880_parse_channels("21-25", "uhf", small, 4, &n) == -E2BIG);
 
 	if (failures) {
 		fprintf(stderr, "%d failures\n", failures);
