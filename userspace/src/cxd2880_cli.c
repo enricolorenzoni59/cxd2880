@@ -741,16 +741,16 @@ static int scan_main(int argc, char **argv)
 	if (!o.start_hz || !o.end_hz) {
 		if (!strcmp(o.band, "vhf3")) {
 			if (!o.start_hz)
-				o.start_hz = 174000000U;
+				o.start_hz = 177500000U;
 			if (!o.end_hz)
-				o.end_hz = 230000000U;
+				o.end_hz = 226500000U;
 			if (!o.step_hz)
 				o.step_hz = 7000000U;
 		} else {
 			if (!o.start_hz)
-				o.start_hz = 470000000U;
+				o.start_hz = 474000000U;
 			if (!o.end_hz)
-				o.end_hz = 862000000U;
+				o.end_hz = 858000000U;
 			if (!o.step_hz)
 				o.step_hz = 8000000U;
 		}
