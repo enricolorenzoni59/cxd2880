@@ -162,6 +162,20 @@ static void print_status(const struct cxd2880_status *st)
 			st->sync, st->has_lock);
 }
 
+static void print_ts_stats(struct cxd2880_dev *dev)
+{
+	struct cxd2880_ts_stats st;
+
+	if (cxd2880_get_ts_stats(dev, &st))
+		return;
+	fprintf(stderr,
+		"cxd2880: ts starts=%u pkts=%llu bytes=%llu overflow=%u "
+		"underflow=%u info_err=%u read_err=%u max_backlog=%u\n",
+		st.starts, (unsigned long long)st.packets,
+		(unsigned long long)st.bytes, st.overflow, st.underflow,
+		st.info_errors, st.read_errors, st.max_backlog);
+}
+
 static int wait_for_lock(struct cxd2880_dev *dev, int timeout_ms,
 			 struct cxd2880_status *st)
 {
@@ -1110,9 +1124,11 @@ static int tsraw_main(int argc, char **argv)
 			total += n / 188;
 		}
 
-		if (!quiet && ret == 0)
+		if (!quiet && ret == 0) {
 			fprintf(stderr, "cxd2880: %lld packets, %s\n", total,
 				stop_requested ? "stopped" : "done");
+			print_ts_stats(dev);
+		}
 	}
 
 	free(buf);
@@ -2115,6 +2131,9 @@ int main(int argc, char **argv)
 		return ret ? 0 : 1;
 	}
 
+	/* wait_for_lock() returns 1 on success; from here ret is the stream error. */
+	ret = 0;
+
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 	signal(SIGPIPE, on_signal);
@@ -2181,9 +2200,11 @@ int main(int argc, char **argv)
 		}
 
 		free(buf);
-		if (!quiet && ret == 0)
+		if (!quiet && ret == 0) {
 			fprintf(stderr, "cxd2880: %lld packets, %s\n", total,
 				stop_requested ? "stopped" : "done");
+			print_ts_stats(dev);
+		}
 	}
 
 	cxd2880_close(dev);

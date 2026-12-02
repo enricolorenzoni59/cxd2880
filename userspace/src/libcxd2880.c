@@ -333,6 +333,14 @@ static int cxd2880_clear_ts_buffer(struct cxd2880_dev *dev)
 	if (ret)
 		return ret;
 	dev->ts_started = 1;
+	dev->ts_packets = 0;
+	dev->ts_bytes = 0;
+	dev->ts_info_errors = 0;
+	dev->ts_read_errors = 0;
+	dev->ts_overflow = 0;
+	dev->ts_underflow = 0;
+	dev->ts_max_backlog = 0;
+	dev->ts_starts++;
 	return 0;
 }
 
@@ -1003,10 +1011,18 @@ static int cxd2880_read_ts_info(struct cxd2880_dev *dev,
 	int ret;
 
 	ret = dev->sp.spi.write_read(&dev->sp.spi, &cmd, 1, info, 2);
-	if (ret)
+	if (ret) {
+		dev->ts_info_errors++;
 		return ret;
+	}
 
+	if (info[0] & 0x10)
+		dev->ts_overflow++;
+	if (info[0] & 0x08)
+		dev->ts_underflow++;
 	*pkt_num = ((info[0] & 0x07) << 8) | info[1];
+	if (*pkt_num > dev->ts_max_backlog)
+		dev->ts_max_backlog = *pkt_num;
 	return 0;
 }
 
@@ -1018,9 +1034,13 @@ static int cxd2880_read_ts_block(struct cxd2880_dev *dev, void *buf,
 		(u8)(pkts >> 8),
 		(u8)pkts,
 	};
+	int ret;
 
-	return dev->sp.spi.write_read(&dev->sp.spi, cmd, sizeof(cmd), buf,
-				      pkts * 188);
+	ret = dev->sp.spi.write_read(&dev->sp.spi, cmd, sizeof(cmd), buf,
+				     pkts * 188);
+	if (ret)
+		dev->ts_read_errors++;
+	return ret;
 }
 
 ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
@@ -1060,6 +1080,8 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 			ret = cxd2880_read_ts_block(dev, buf, want);
 			if (ret)
 				return ret;
+			dev->ts_packets += want;
+			dev->ts_bytes += (uint64_t)want * 188;
 			return (ssize_t)want * 188;
 		}
 
@@ -1068,6 +1090,24 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 		msleep(5);
 		waited += 5;
 	}
+}
+
+int cxd2880_get_ts_stats(struct cxd2880_dev *dev,
+			 struct cxd2880_ts_stats *stats)
+{
+	if (!dev || !stats)
+		return -EINVAL;
+
+	memset(stats, 0, sizeof(*stats));
+	stats->packets = dev->ts_packets;
+	stats->bytes = dev->ts_bytes;
+	stats->starts = dev->ts_starts;
+	stats->info_errors = dev->ts_info_errors;
+	stats->read_errors = dev->ts_read_errors;
+	stats->overflow = dev->ts_overflow;
+	stats->underflow = dev->ts_underflow;
+	stats->max_backlog = dev->ts_max_backlog;
+	return 0;
 }
 
 static int cxd2880_write_pid_filter(struct cxd2880_dev *dev,

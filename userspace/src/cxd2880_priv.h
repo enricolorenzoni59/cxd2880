@@ -29,6 +29,14 @@ struct cxd2880_dev {
 	uint32_t bw_hz;
 	enum cxd2880_std std;
 	int ts_started;
+	uint64_t ts_packets;
+	uint64_t ts_bytes;
+	uint32_t ts_starts;
+	uint32_t ts_info_errors;
+	uint32_t ts_read_errors;
+	uint32_t ts_overflow;
+	uint32_t ts_underflow;
+	uint32_t ts_max_backlog;
 	volatile int scan_cancel;
 	/* LNA threshold override, re-bound after every tuner create. */
 	struct cxd2880_tnrdmd_lna_thrs_tbl_air lna_air;

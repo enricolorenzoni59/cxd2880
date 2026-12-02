@@ -276,6 +276,21 @@ int cxd2880_read_rf_level(struct cxd2880_dev *dev, int *rf_level_mdbm);
  */
 int cxd2880_get_stats(struct cxd2880_dev *dev, struct cxd2880_stats *stats);
 
+struct cxd2880_ts_stats {
+	uint64_t packets;
+	uint64_t bytes;
+	uint32_t starts;
+	uint32_t info_errors;
+	uint32_t read_errors;
+	uint32_t overflow;
+	uint32_t underflow;
+	uint32_t max_backlog;
+};
+
+/* Counters for the TS buffer protocol; reset when a stream starts. */
+int cxd2880_get_ts_stats(struct cxd2880_dev *dev,
+			 struct cxd2880_ts_stats *stats);
+
 /* DVB-T2 profile for a tune; ignored for DVB-T. */
 enum cxd2880_scan_profile {
 	CXD2880_SCAN_PROFILE_ANY = 0,
