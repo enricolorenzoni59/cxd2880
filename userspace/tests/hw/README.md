@@ -1,0 +1,221 @@
+# Hardware validation scripts
+
+Repeatable checks for a CXD2880 on a real spidev bus. Nothing here runs as
+part of `make check` except the host-side unit test for `check_stream.py`; the
+scripts below need a tuner and an aerial.
+
+| File | Purpose |
+|---|---|
+| `check_stream.py` | validate an MPEG-TS on stdin and print a JSON summary |
+| `capture_rate.sh` | capture N seconds from one tuner and validate the TS |
+| `scan_compare.sh` | compare a scan against a reference frequency list |
+| `test_check_stream.py` | synthetic-packet unit tests, no hardware |
+
+`check_stream.py` and `scan_compare.sh` need Python 3. The shell scripts need
+bash. The demo CLI must be built and either installed or given through
+`CXD2880=/path/to/cxd2880`.
+
+## Permissions
+
+The process needs read and write access to `/dev/spidevB.C`. Preferred setup:
+
+```sh
+sudo make -C userspace install UDEVDIR=/etc/udev/rules.d
+sudo usermod -aG spi "$USER"
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=spidev
+```
+
+Log out and back in for the group change. Check the result:
+
+```sh
+ls -l /dev/spidev1.0
+# crw-rw---- 1 root spi ... /dev/spidev1.0
+```
+
+Running as root works for a one-off test but is not needed with the udev rule.
+If the node does not exist at all, spidev is not bound; see below.
+
+## Freeing a tuner from the kernel driver
+
+spidev and the kernel `cxd2880` driver cannot own the same SPI device. With the
+DKMS package loaded, the node is absent and `cxd2880 list` cannot see it. Hand
+one tuner to spidev:
+
+```sh
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/cxd2880/unbind
+echo spidev | sudo tee /sys/bus/spi/devices/spi1.0/driver_override
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/spidev/bind
+```
+
+Give it back when finished:
+
+```sh
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/spidev/unbind
+echo | sudo tee /sys/bus/spi/devices/spi1.0/driver_override
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/cxd2880/bind
+```
+
+Use the same sequence with `spi1.1` for the second tuner on a two-HAT board.
+A device-tree overlay that describes the HAT as spidev is the permanent
+version. Do not load the kernel driver for a tuner that userspace owns.
+
+Confirm the chip before capturing:
+
+```sh
+cxd2880 --probe --bus spi1.0
+# /dev/spidev1.0 chip=0x6a
+```
+
+## check_stream.py
+
+Reads MPEG-TS from stdin, validates every 188-byte packet independently of how
+the pipe splits its reads, and writes one compact JSON line to stdout. Status
+lines from the CLI stay on stderr.
+
+```sh
+cxd2880 --quiet --bus spi1.0 --freq 602M --system t --seconds 5 \
+  | python3 check_stream.py
+```
+
+Fields:
+
+| Field | Meaning |
+|---|---|
+| `packets` | whole 188-byte packets consumed |
+| `bytes` | bytes in those packets |
+| `pid_count` | distinct PIDs seen |
+| `bitrate_mbps` | `bytes * 8 / elapsed`, measured while reading stdin |
+| `elapsed_s` | wall time from the first read to EOF |
+| `sync_errors` | packets whose first byte was not `0x47` (one per resync) |
+| `cc_errors` | per-PID continuity-counter jumps |
+| `trailing_bytes` | bytes left over after the last whole packet |
+| `ok` | no sync/CC errors and at least one packet |
+
+The continuity counter is not required to advance on packets without a
+payload, and a repeated counter on a payload packet is accepted as a duplicate.
+An adaptation-field discontinuity indicator resets the expectation.
+
+Exit codes: `0` clean, `1` sync or continuity errors, `2` no packets, a read
+error or bad arguments. A capture that ends on a packet boundary with no errors
+returns `0`; `trailing_bytes` is informational and does not by itself fail the
+check.
+
+`capture_rate.sh` forwards this exit code, so a shell can use the command
+directly:
+
+```sh
+if ! ./capture_rate.sh spi1.0 602M t 5; then
+  echo "stream check failed" >&2
+fi
+```
+
+## capture_rate.sh
+
+```sh
+./capture_rate.sh BUS FREQUENCY SYSTEM SECONDS
+./capture_rate.sh spi1.0 602M t 5
+./capture_rate.sh spi1.1 610M auto 5
+```
+
+It runs `cxd2880 --quiet --bus BUS --freq FREQUENCY --system SYSTEM
+--seconds SECONDS`, pipes the stream through `check_stream.py` and prints only
+the JSON summary. `--quiet` suppresses the CLI's status lines; the CLI's error
+messages still go to stderr.
+
+Environment: `CXD2880` (CLI path), `CHECK_STREAM` (validator path), `PYTHON`
+(interpreter). With `set -o pipefail`, a CLI failure is returned even when the
+validator saw a short or empty stream.
+
+Expected output on `rpi251` with the DVB-T mux at 602 MHz for five seconds:
+
+```json
+{"packets":64820,"bytes":12186160,"pid_count":12,"bitrate_mbps":19.5,"elapsed_s":5.0,"sync_errors":0,"cc_errors":0,"trailing_bytes":0,"ok":true}
+```
+
+Packet and PID counts depend on the mux; the important part is
+`"sync_errors":0,"cc_errors":0,"ok":true` and a bitrate close to the mux rate.
+A DVB-T2 mux is typically higher; record the value and compare runs on the same
+multiplex, not across multiplexes.
+
+## scan_compare.sh
+
+Runs `cxd2880 scan --json` with the options you pass and compares the
+TS-locked frequencies with a reference file:
+
+```sh
+./scan_compare.sh expected.txt --bus spi1.0 --channels 35-38 \
+  --system auto --t2-first --bw 8M --dwell 2500 --identify \
+  --require-ts-lock
+```
+
+Reference format: one frequency per line, optionally followed by a provider.
+Blank lines and `#` comments are ignored. Frequencies accept `602M`, `602MHz`,
+`602000000`, or a bare `602` (treated as MHz).
+
+```
+# rpi251, UHF channels 35-38
+594M
+602M Rai
+610M Mediaset
+```
+
+Comparison is exact on frequency in Hz, because the scanner reports the grid
+centre. A provider is compared case-insensitively and only when it is present
+in the reference and a scan result matched that frequency. Missing, extra and
+provider-mismatch cases all fail.
+
+Output is one compact JSON line:
+
+```json
+{"ok":true,"scan_results":4,"locked_results":3,"reference":3,"matched":3,"missing_hz":[],"extra_hz":[],"provider_mismatches":[],"muxes":[{"frequency_hz":594000000,"provider":"","cell_id":8152},{"frequency_hz":602000000,"provider":"Rai","cell_id":8152},{"frequency_hz":610000000,"provider":"Mediaset","cell_id":8153}]}
+```
+
+`cell_id` comes from the TPS/L1 pre-signalling and is `-1` when it was not read.
+By default only results with `ts_lock` set are compared, so a scan without
+`--require-ts-lock` still works. Set `SCAN_COMPARE_ALL=1` to include unlocked
+candidates, for example when comparing the raw grid rather than the muxes.
+
+Exit codes: `0` match, `1` missing/extra frequency or provider mismatch, `2`
+usage, scan or reference-file error.
+
+## rpi251 reference run
+
+```sh
+# 0. build once
+make -C userspace
+
+# 1. one tuner to spidev, check the chip
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/cxd2880/unbind
+echo spidev | sudo tee /sys/bus/spi/devices/spi1.0/driver_override
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/spidev/bind
+userspace/cxd2880 --probe --bus spi1.0
+
+# 2. stream check
+CXD2880=userspace/cxd2880 ./capture_rate.sh spi1.0 602M t 5
+
+# 3. scan check
+printf '594M\n602M Rai\n610M Mediaset\n' > /tmp/rpi251-muxes.txt
+CXD2880=userspace/cxd2880 ./scan_compare.sh /tmp/rpi251-muxes.txt \
+  --bus spi1.0 --channels 35-38 --system auto --t2-first --bw 8M \
+  --dwell 2500 --identify --require-ts-lock
+
+# 4. hand the tuner back
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/spidev/unbind
+echo | sudo tee /sys/bus/spi/devices/spi1.0/driver_override
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/cxd2880/bind
+```
+
+## Limits
+
+- `bitrate_mbps` is measured from the pipe read interval, so it includes the
+  time the producer spends tuning and writing. For a steady mux it matches the
+  transport rate; it is not a timestamp-accurate measurement.
+- The validator checks framing, not PSI content. A stream can be clean at the
+  packet level and still carry broken tables.
+- `scan_compare.sh` compares the frequencies the scanner chose to report after
+  its thresholds, not the full RF spectrum. Run it with the same scanner options
+  as the reference run.
+- Identification is best effort; a provider can be empty on a locked mux when
+  the PSI read budget is too short. Use `--identify-ms` if provider mismatches
+  are frequent.
