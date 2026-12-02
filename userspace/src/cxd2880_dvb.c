@@ -220,6 +220,7 @@ cxd_scan_adapters(int force)
 		snprintf(a->spi_path, sizeof(a->spi_path), "%s", paths[i]);
 		a->dvr_rd = -1;
 		a->dvr_wr = -1;
+		a->all_pids = 1;
 		a->plp_id = 0;
 		a->bw_hz = 8000000;
 		pthread_mutex_init(&a->io_lock, NULL);
@@ -536,6 +537,7 @@ cxd_adapter_status(struct cxd_dvb_adapter *a, struct cxd2880_status *st)
 	int ret;
 
 	memset(st, 0, sizeof(*st));
+	st->snr_mdb = -1;
 	pthread_mutex_lock(&a->io_lock);
 	if (!a->dev) {
 		pthread_mutex_unlock(&a->io_lock);
