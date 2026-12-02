@@ -39,6 +39,15 @@ It exports `net_open`, `net_ioctl`, `net_close`, `net_dup`, `__net_read`,
 tuner into `frontend0`, `demux0` and `dvr0` under a logical adapter number.
 The CLI and `libcxd2880.so` do not depend on it.
 
+## Host platforms
+
+Linux is the supported hardware host: the transport opens `/dev/spidevB.C`.
+On macOS the same core and public API build as `libcxd2880.dylib`, and the
+demo CLI builds too, but the spidev transport is stubbed and returns
+`ENOTSUP`; the DVB compatibility layer and `cxd2880-dvb-probe` are Linux-only
+because they include the Linux DVB UAPI. A future USB-SPI backend can fill
+the same `struct cxd2880_spi` boundary on macOS.
+
 ## API lifecycle
 
 The public header is `include/cxd2880.h`. The intended sequence is:

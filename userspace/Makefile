@@ -2,7 +2,8 @@
 #
 # Userspace CXD2880 driver.
 #
-#   make            build libcxd2880.so, libcxd2880-dvb.so and the tools
+#   make            build the library and tools; on macOS the DVB layer
+#                   and probe are skipped and the library is a dylib
 #   make check      parse and core tests, no tuner needed
 #   sudo make install
 
@@ -19,6 +20,27 @@ BUILD ?= build
 # kernel package version.
 PC_VERSION ?= 1
 PC = cxd2880.pc
+
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+LIB = libcxd2880.dylib
+DVB_LIB = libcxd2880-dvb.so
+ALL_TARGETS = lib cli pc
+INSTALL_LIBS = $(LIB)
+INSTALL_BINS = $(CLI)
+SHARED_LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(LIB)
+RPATH = -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
+INSTALL_UDEV = 0
+else
+LIB = libcxd2880.so
+DVB_LIB = libcxd2880-dvb.so
+ALL_TARGETS = lib dvb cli probe pc
+INSTALL_LIBS = $(LIB) $(DVB_LIB)
+INSTALL_BINS = $(CLI) $(PROBE)
+SHARED_LDFLAGS = -shared -Wl,-soname,$(LIB)
+RPATH = -Wl,-rpath,'$$ORIGIN'
+INSTALL_UDEV = 1
+endif
 
 CC ?= cc
 CFLAGS ?= -O2 -g
@@ -41,9 +63,6 @@ CORE_SRCS = \
 CORE_OBJS = $(addprefix $(BUILD)/,$(notdir $(CORE_SRCS:.c=.o)))
 LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o \
 	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o $(CORE_OBJS)
-LIB = libcxd2880.so
-
-DVB_LIB = libcxd2880-dvb.so
 DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
@@ -52,30 +71,30 @@ PROBE = cxd2880-dvb-probe
 
 .PHONY: all lib dvb cli probe pc check install uninstall clean FORCE
 
-all: lib dvb cli probe pc
+all: $(ALL_TARGETS)
 
 lib: $(LIB)
 
 dvb: $(DVB_LIB)
 
 $(LIB): $(LIB_OBJS)
-	$(CC) -shared -Wl,-soname,$(LIB) $(LDFLAGS) -o $@ $^
+	$(CC) $(SHARED_LDFLAGS) $(LDFLAGS) -o $@ $^
 
 $(DVB_LIB): $(DVB_OBJS) $(LIB)
 	$(CC) -shared -Wl,-soname,$(DVB_LIB) $(LDFLAGS) -o $@ $< \
-		-L. -lcxd2880 -Wl,-rpath,'$$ORIGIN'
+		-L. -lcxd2880 $(RPATH)
 
 cli: $(CLI)
 
 $(CLI): $(CLI_SRCS) $(LIB)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(CLI_SRCS) \
-		-L. -lcxd2880 -Wl,-rpath,'$$ORIGIN'
+		-L. -lcxd2880 $(RPATH)
 
 probe: $(PROBE)
 
 $(PROBE): tests/dvb_probe.c $(DVB_LIB)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $< -ldl \
-		-L. -lcxd2880-dvb -Wl,-rpath,'$$ORIGIN'
+		-L. -lcxd2880-dvb $(RPATH)
 
 pc: $(PC)
 
@@ -117,13 +136,18 @@ $(BUILD)/test_checkpoint: tests/test_checkpoint.c src/cxd2880_checkpoint.c | $(B
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR) \
 		$(DESTDIR)$(INCLUDEDIR) $(DESTDIR)$(PCDIR) \
-		$(DESTDIR)$(MANDIR)/man1 $(DESTDIR)$(UDEVDIR)
-	install -m 0755 $(LIB) $(DVB_LIB) $(DESTDIR)$(LIBDIR)/
-	install -m 0755 $(CLI) $(PROBE) $(DESTDIR)$(BINDIR)/
+		$(DESTDIR)$(MANDIR)/man1
+	if [ "$(INSTALL_UDEV)" = 1 ]; then \
+		install -d $(DESTDIR)$(UDEVDIR); \
+	fi
+	install -m 0755 $(INSTALL_LIBS) $(DESTDIR)$(LIBDIR)/
+	install -m 0755 $(INSTALL_BINS) $(DESTDIR)$(BINDIR)/
 	install -m 0644 include/cxd2880.h $(DESTDIR)$(INCLUDEDIR)/
 	install -m 0644 $(PC) $(DESTDIR)$(PCDIR)/
 	install -m 0644 man/cxd2880.1 $(DESTDIR)$(MANDIR)/man1/
-	install -m 0644 udev/99-cxd2880.rules $(DESTDIR)$(UDEVDIR)/
+	if [ "$(INSTALL_UDEV)" = 1 ]; then \
+		install -m 0644 udev/99-cxd2880.rules $(DESTDIR)$(UDEVDIR)/; \
+	fi
 
 uninstall:
 	rm -f $(DESTDIR)$(LIBDIR)/$(LIB) $(DESTDIR)$(LIBDIR)/$(DVB_LIB)
@@ -131,7 +155,9 @@ uninstall:
 	rm -f $(DESTDIR)$(INCLUDEDIR)/cxd2880.h
 	rm -f $(DESTDIR)$(PCDIR)/$(PC)
 	rm -f $(DESTDIR)$(MANDIR)/man1/cxd2880.1
-	rm -f $(DESTDIR)$(UDEVDIR)/99-cxd2880.rules
+	if [ "$(INSTALL_UDEV)" = 1 ]; then \
+		rm -f $(DESTDIR)$(UDEVDIR)/99-cxd2880.rules; \
+	fi
 
 clean:
 	rm -rf $(BUILD) $(LIB) $(DVB_LIB) $(CLI) $(PROBE) $(PC)

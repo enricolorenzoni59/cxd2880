@@ -18,9 +18,11 @@ sudo make -C userspace install
 
 Output:
 
-- `userspace/libcxd2880.so`
+- `userspace/libcxd2880.so` on Linux, `userspace/libcxd2880.dylib` on macOS
 - `userspace/cxd2880`
 - `userspace/include/cxd2880.h`
+- `userspace/libcxd2880-dvb.so` and `userspace/cxd2880-dvb-probe` on Linux
+  only (they need the Linux DVB UAPI headers)
 
 `make install` honours `PREFIX` and `DESTDIR` (default `/usr/local`) and also
 installs the pkg-config file, the udev rule and `cxd2880(1)`. To build against
@@ -35,6 +37,15 @@ cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
 - [Design, API lifecycle, scanning and limits](docs/userspace.md)
 - [cxd2880(1) man page](man/cxd2880.1)
 - [Packaging paths and pkg-config](docs/userspace.md#packaging)
+
+## Host platforms
+
+On Linux, `make` builds the library, the demo CLI, the optional DVB
+compatibility layer and the probe. On macOS, `make` builds
+`libcxd2880.dylib` and the demo CLI; the DVB layer and the probe are skipped
+because they need the Linux DVB UAPI. The spidev transport is Linux-only, so
+on macOS the CLI builds and runs but hardware access returns `ENOTSUP` until a
+USB-SPI backend is added. `make check` runs on both.
 
 ## Use
 
