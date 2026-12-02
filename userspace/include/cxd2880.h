@@ -96,6 +96,77 @@ int cxd2880_set_pid_filter(struct cxd2880_dev *dev, const uint16_t *pids,
 			   size_t count, int negative);
 int cxd2880_clear_pid_filter(struct cxd2880_dev *dev);
 
+/* Carrier offset of the current tune, in Hz. */
+int cxd2880_read_carrier_offset(struct cxd2880_dev *dev, int32_t *offset_hz);
+
+/* DVB-T2 profile for a tune; ignored for DVB-T. */
+enum cxd2880_scan_profile {
+	CXD2880_SCAN_PROFILE_ANY = 0,
+	CXD2880_SCAN_PROFILE_BASE,
+	CXD2880_SCAN_PROFILE_LITE,
+};
+
+int cxd2880_tune_profile(struct cxd2880_dev *dev, uint32_t frequency_hz,
+			 uint32_t bandwidth_hz, enum cxd2880_std standard,
+			 uint16_t plp_id, enum cxd2880_scan_profile profile);
+
+enum cxd2880_scan_plp_mode {
+	CXD2880_SCAN_PLP_AUTO = 0,
+	CXD2880_SCAN_PLP_ALL,
+	CXD2880_SCAN_PLP_LIST,
+};
+
+struct cxd2880_scan_params {
+	uint32_t start_hz;
+	uint32_t end_hz;
+	uint32_t step_hz;
+	const uint32_t *bandwidths_hz;
+	size_t n_bandwidths;
+	enum cxd2880_std system;
+	int t2_first;
+	enum cxd2880_scan_profile profile;
+	enum cxd2880_scan_plp_mode plp_mode;
+	const uint16_t *plps;
+	size_t n_plps;
+	unsigned int dwell_ms;
+	unsigned int retries;
+	const int32_t *offsets_hz;
+	size_t n_offsets;
+	int min_snr_mdb;		/* 0 disables the check */
+	int min_signal_pct;		/* 0 disables the check */
+	int require_ts_lock;
+	unsigned int max_seconds;	/* 0 means no limit */
+};
+
+struct cxd2880_scan_result {
+	uint32_t frequency_hz;
+	uint32_t bandwidth_hz;
+	enum cxd2880_std system;
+	enum cxd2880_scan_profile profile;
+	int plp;			/* -1 for DVB-T and auto */
+	int sync;
+	int ts_lock;
+	int snr_mdb;
+	int signal_pct;
+	int32_t carrier_offset_hz;
+};
+
+typedef int (*cxd2880_scan_cb)(void *opaque,
+			       const struct cxd2880_scan_result *result);
+
+/*
+ * Tune-and-lock sweep. It is not a spectrum analyser: every candidate is
+ * tuned and polled for sync/lock. The callback runs on the calling thread
+ * and a non-zero return stops the scan. The device is busy for streaming
+ * while the scan runs.
+ */
+int cxd2880_scan(struct cxd2880_dev *dev,
+		 const struct cxd2880_scan_params *params,
+		 cxd2880_scan_cb cb, void *opaque);
+
+/* Thread-safe: sets the cancel flag checked between candidates. */
+void cxd2880_scan_cancel(struct cxd2880_dev *dev);
+
 const char *cxd2880_strerror(int err);
 
 #ifdef __cplusplus

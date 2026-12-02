@@ -165,3 +165,36 @@ In Tvheadend the backend is selected with
 `TVHEADEND_SUNDTEK_LIB`. Both can be active at the same time; the virtual
 adapters start at 8 so they do not collide with the kernel adapters or with
 the Sundtek daemon.
+
+## Blind scan
+
+`cxd2880 scan` is a tune-and-lock sweep, not a spectrum analyser: it tunes
+every candidate, waits for sync/lock and records what it finds. The CXD2880
+has no RF energy scan that avoids tuning.
+
+```sh
+# UHF 470-862 MHz in 8 MHz steps, DVB-T2 first then DVB-T
+cxd2880 scan --bus spi1.0 --band uhf --start 470M --end 862M --step 8M \
+  --system auto --t2-first --bw 8M --dwell 2500 --plp auto --json
+
+# Channel range, only report candidates with a TS lock
+cxd2880 scan --bus spi1.0 --channels 21-48 --system t2 --profile any \
+  --plp all --require-ts-lock
+```
+
+Result fields: frequency, bandwidth, system, profile, PLP, sync, TS lock,
+SNR, signal percentage and carrier offset. Output is a human table by
+default, or JSON lines / CSV with `--json` / `--csv`.
+
+The useful inputs are the grid (`--band`, `--start`, `--end`, `--step`,
+`--channels`), the bandwidth list (`--bw 8M,7M,6M`), the system order
+(`--system auto` with `--t2-first` or `--t-first`), the DVB-T2 profile and
+PLP mode (`--profile any|base|lite`, `--plp auto|all|LIST`), the per-candidate
+timing (`--dwell`, `--retries`, `--offset`), the report thresholds
+(`--min-snr`, `--min-signal`, `--require-ts-lock`), and the output/time budget
+(`--json`, `--csv`, `--out`, `--max-seconds`). `--dry-run` prints the grid
+without touching the tuner.
+
+`--plp all` reads the L1 post after a DVB-T2 acquisition, retunes each data
+PLP and keeps the ones with a TS lock. A multi-PLP mux outputs one PLP at a
+time, so identification is per PLP.

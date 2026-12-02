@@ -25,11 +25,14 @@
 #define STATUS_INTERVAL_MS 1000
 
 static volatile sig_atomic_t stop_requested;
+static struct cxd2880_dev *scan_dev;
 
 static void on_signal(int sig)
 {
 	(void)sig;
 	stop_requested = 1;
+	if (scan_dev)
+		cxd2880_scan_cancel(scan_dev);
 }
 
 static void usage(FILE *f)
@@ -219,8 +222,641 @@ static int scan_tuners(const char *bus)
 	return n > 0 ? 0 : 1;
 }
 
+
+struct scan_opts {
+	const char *bus;
+	int cs;
+	uint32_t speed;
+	const char *band;
+	uint32_t start_hz, end_hz, step_hz;
+	uint32_t bws[8];
+	size_t nbw;
+	enum cxd2880_std system;
+	int t2_first;
+	enum cxd2880_scan_profile profile;
+	enum cxd2880_scan_plp_mode plp_mode;
+	uint16_t plps[256];
+	size_t nplps;
+	unsigned int dwell_ms;
+	unsigned int retries;
+	int32_t offsets[8];
+	size_t noffsets;
+	int min_snr_mdb;
+	int min_signal_pct;
+	int require_ts_lock;
+	unsigned int max_seconds;
+	int json;
+	int csv;
+	const char *out;
+	int dry_run;
+	int quiet;
+	int verbose;
+};
+
+struct scan_out {
+	FILE *fp;
+	int json;
+	int csv;
+	int header;
+	unsigned long count;
+};
+
+static const char *profile_name(enum cxd2880_scan_profile p)
+{
+	switch (p) {
+	case CXD2880_SCAN_PROFILE_ANY:
+		return "any";
+	case CXD2880_SCAN_PROFILE_LITE:
+		return "lite";
+	default:
+		return "base";
+	}
+}
+
+static int parse_list_hz(const char *text, uint32_t *out, size_t max,
+			 size_t *count)
+{
+	char *copy, *tok, *save = NULL;
+	size_t n = 0;
+
+	copy = strdup(text);
+	if (!copy)
+		return -ENOMEM;
+	for (tok = strtok_r(copy, ",", &save); tok;
+	     tok = strtok_r(NULL, ",", &save)) {
+		if (n >= max) {
+			free(copy);
+			return -E2BIG;
+		}
+		if (cxd2880_parse_freq(tok, &out[n])) {
+			free(copy);
+			return -EINVAL;
+		}
+		n++;
+	}
+	free(copy);
+	*count = n;
+	return n ? 0 : -EINVAL;
+}
+
+static int parse_offset_hz(const char *text, int32_t *out, size_t max,
+			   size_t *count)
+{
+	char *copy, *tok, *save = NULL;
+	size_t n = 0;
+
+	copy = strdup(text);
+	if (!copy)
+		return -ENOMEM;
+	for (tok = strtok_r(copy, ",", &save); tok;
+	     tok = strtok_r(NULL, ",", &save)) {
+		char *end;
+		double v;
+		double scale = 1.0;
+
+		if (n >= max) {
+			free(copy);
+			return -E2BIG;
+		}
+		errno = 0;
+		v = strtod(tok, &end);
+		if (errno || end == tok) {
+			free(copy);
+			return -EINVAL;
+		}
+		if (*end == 'k' || *end == 'K') {
+			scale = 1e3;
+			end++;
+		} else if (*end == 'm' || *end == 'M') {
+			scale = 1e6;
+			end++;
+		}
+		if (*end)
+			goto bad;
+		out[n++] = (int32_t)(v * scale + (v < 0 ? -0.5 : 0.5));
+	}
+	free(copy);
+	*count = n;
+	return n ? 0 : -EINVAL;
+bad:
+	free(copy);
+	return -EINVAL;
+}
+
+static int parse_plps(const char *text, struct scan_opts *o)
+{
+	char *copy, *tok, *save = NULL;
+	size_t n = 0;
+
+	if (!strcmp(text, "auto")) {
+		o->plp_mode = CXD2880_SCAN_PLP_AUTO;
+		return 0;
+	}
+	if (!strcmp(text, "all")) {
+		o->plp_mode = CXD2880_SCAN_PLP_ALL;
+		return 0;
+	}
+	copy = strdup(text);
+	if (!copy)
+		return -ENOMEM;
+	for (tok = strtok_r(copy, ",", &save); tok;
+	     tok = strtok_r(NULL, ",", &save)) {
+		char *end;
+		unsigned long v;
+
+		if (n >= 256) {
+			free(copy);
+			return -E2BIG;
+		}
+		errno = 0;
+		v = strtoul(tok, &end, 0);
+		if (errno || *end || v > 0xffff) {
+			free(copy);
+			return -EINVAL;
+		}
+		o->plps[n++] = (uint16_t)v;
+	}
+	free(copy);
+	if (!n)
+		return -EINVAL;
+	o->plp_mode = CXD2880_SCAN_PLP_LIST;
+	o->nplps = n;
+	return 0;
+}
+
+static int parse_channels(const char *text, const char *band,
+			  uint32_t *start, uint32_t *end, uint32_t *step)
+{
+	int first, last, lo, hi;
+	uint32_t base;
+	uint32_t width;
+
+	if (sscanf(text, "%d-%d", &first, &last) != 2) {
+		if (sscanf(text, "%d", &first) != 1)
+			return -EINVAL;
+		last = first;
+	}
+	lo = first;
+	hi = last;
+	if (lo > hi) {
+		int t = lo;
+		lo = hi;
+		hi = t;
+	}
+	if (!strcmp(band, "vhf3")) {
+		if (lo < 5 || hi > 12)
+			return -EINVAL;
+		base = 177500000U;
+		width = 7000000U;
+		lo -= 5;
+		hi -= 5;
+	} else {
+		if (lo < 21 || hi > 69)
+			return -EINVAL;
+		base = 474000000U;
+		width = 8000000U;
+		lo -= 21;
+		hi -= 21;
+	}
+	*start = base + (uint32_t)lo * width;
+	*end = base + (uint32_t)hi * width;
+	*step = width;
+	return 0;
+}
+
+static void scan_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 scan [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -c, --cs N             chip select on --bus\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --band uhf|vhf3    band preset (default: uhf)\n"
+"      --start HZ         first centre frequency\n"
+"      --end HZ           last centre frequency\n"
+"      --step HZ          raster (default: 8M UHF, 7M VHF III)\n"
+"      --channels A-B     channel range instead of start/end/step\n"
+"      --bw LIST          bandwidth list, e.g. 8M or 8M,7M,6M\n"
+"      --system auto|t|t2 delivery system (default: auto)\n"
+"      --t2-first         try DVB-T2 before DVB-T in auto\n"
+"      --t-first          try DVB-T before DVB-T2 in auto\n"
+"      --profile any|base|lite  DVB-T2 profile (default: any)\n"
+"      --plp auto|all|LIST      DVB-T2 PLP selection (default: auto)\n"
+"      --dwell MS         lock wait per candidate (default: 2500)\n"
+"      --retries N        attempts per candidate (default: 1)\n"
+"      --offset LIST      fine offsets, e.g. 0,250k,-250k\n"
+"      --min-snr DB       minimum SNR to report (default: 0)\n"
+"      --min-signal PCT   minimum signal to report (default: 0)\n"
+"      --require-ts-lock  keep only candidates with a TS lock\n"
+"      --max-seconds N    stop after N seconds\n"
+"      --json             one JSON object per line\n"
+"      --csv              CSV with a header\n"
+"      --out FILE         write results to FILE\n"
+"      --dry-run          print the candidate grid only\n"
+"  -q, --quiet            no progress output\n"
+"  -h, --help             this text\n");
+}
+
+static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
+{
+	struct scan_out *o = opaque;
+
+	if (o->json) {
+		const char *prof = r->system == CXD2880_DVBT ? "-" :
+				   profile_name(r->profile);
+
+		fprintf(o->fp,
+			"{\"frequency_hz\":%lu,\"bandwidth_hz\":%lu,"
+			"\"system\":\"%s\",\"profile\":\"%s\",\"plp\":%d,"
+			"\"sync\":%d,\"ts_lock\":%d,\"snr_mdb\":%d,"
+			"\"signal_pct\":%d,\"carrier_offset_hz\":%ld}\n",
+			(unsigned long)r->frequency_hz,
+			(unsigned long)r->bandwidth_hz, std_name(r->system),
+			prof, r->plp, r->sync,
+			r->ts_lock, r->snr_mdb, r->signal_pct,
+			(long)r->carrier_offset_hz);
+	} else if (o->csv) {
+		if (!o->header) {
+			fprintf(o->fp, "frequency_hz,bandwidth_hz,system,profile,"
+				"plp,sync,ts_lock,snr_mdb,signal_pct,"
+				"carrier_offset_hz\n");
+			o->header = 1;
+		}
+		fprintf(o->fp, "%lu,%lu,%s,%s,%d,%d,%d,%d,%d,%ld\n",
+			(unsigned long)r->frequency_hz,
+			(unsigned long)r->bandwidth_hz, std_name(r->system),
+			r->system == CXD2880_DVBT ? "-" :
+				profile_name(r->profile), r->plp, r->sync,
+			r->ts_lock, r->snr_mdb, r->signal_pct,
+			(long)r->carrier_offset_hz);
+	} else {
+		if (!o->header) {
+			fprintf(o->fp, "%-12s %-6s %-7s %-5s %-4s %-4s "
+				"%-5s %-8s %-6s %s\n", "frequency", "bw",
+				"system", "prof", "plp", "sync", "lock",
+				"snr", "signal", "offset");
+			o->header = 1;
+		}
+		char plp[16], snr[16];
+
+		if (r->plp < 0)
+			snprintf(plp, sizeof(plp), "-");
+		else
+			snprintf(plp, sizeof(plp), "%d", r->plp);
+		if (r->snr_mdb < 0)
+			snprintf(snr, sizeof(snr), "n/a");
+		else
+			snprintf(snr, sizeof(snr), "%.1fdB",
+				 r->snr_mdb / 1000.0);
+		fprintf(o->fp, "%9.3fMHz %-6.1f %-7s %-5s %-4s %-4d %-5d "
+			"%-8s %-6d %+ld Hz\n",
+			r->frequency_hz / 1e6, r->bandwidth_hz / 1e6,
+			std_name(r->system),
+			r->system == CXD2880_DVBT ? "-" :
+				profile_name(r->profile),
+			plp, r->sync, r->ts_lock, snr, r->signal_pct,
+			(long)r->carrier_offset_hz);
+	}
+	o->count++;
+	fflush(o->fp);
+	return 0;
+}
+
+static int scan_main(int argc, char **argv)
+{
+	enum {
+		OPT_SPEED = 1000, OPT_BAND, OPT_START, OPT_END, OPT_STEP,
+		OPT_CHANNELS, OPT_BW, OPT_T2_FIRST, OPT_T_FIRST, OPT_PROFILE,
+		OPT_PLP, OPT_DWELL, OPT_RETRIES, OPT_OFFSET, OPT_MIN_SNR,
+		OPT_MIN_SIGNAL, OPT_REQUIRE_TS, OPT_MAX_SECONDS, OPT_JSON,
+		OPT_CSV, OPT_OUT, OPT_DRY_RUN, OPT_VERBOSE,
+	};
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "speed", required_argument, NULL, OPT_SPEED },
+		{ "band", required_argument, NULL, OPT_BAND },
+		{ "start", required_argument, NULL, OPT_START },
+		{ "end", required_argument, NULL, OPT_END },
+		{ "step", required_argument, NULL, OPT_STEP },
+		{ "channels", required_argument, NULL, OPT_CHANNELS },
+		{ "bw", required_argument, NULL, OPT_BW },
+		{ "system", required_argument, NULL, 's' },
+		{ "t2-first", no_argument, NULL, OPT_T2_FIRST },
+		{ "t-first", no_argument, NULL, OPT_T_FIRST },
+		{ "profile", required_argument, NULL, OPT_PROFILE },
+		{ "plp", required_argument, NULL, OPT_PLP },
+		{ "dwell", required_argument, NULL, OPT_DWELL },
+		{ "retries", required_argument, NULL, OPT_RETRIES },
+		{ "offset", required_argument, NULL, OPT_OFFSET },
+		{ "min-snr", required_argument, NULL, OPT_MIN_SNR },
+		{ "min-signal", required_argument, NULL, OPT_MIN_SIGNAL },
+		{ "require-ts-lock", no_argument, NULL, OPT_REQUIRE_TS },
+		{ "max-seconds", required_argument, NULL, OPT_MAX_SECONDS },
+		{ "json", no_argument, NULL, OPT_JSON },
+		{ "csv", no_argument, NULL, OPT_CSV },
+		{ "out", required_argument, NULL, OPT_OUT },
+		{ "dry-run", no_argument, NULL, OPT_DRY_RUN },
+		{ "verbose", no_argument, NULL, OPT_VERBOSE },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	struct scan_opts o;
+	struct cxd2880_scan_params p;
+	struct scan_out out = { 0 };
+	struct cxd2880_dev *dev = NULL;
+	char path[256];
+	char *channels = NULL;
+	uint32_t tmp_bw[8];
+	size_t tmp_n = 0;
+	int opt, ret;
+
+	memset(&o, 0, sizeof(o));
+	o.speed = DEFAULT_SPEED_HZ;
+	o.band = "uhf";
+	o.system = CXD2880_AUTO;
+	o.t2_first = 1;
+	o.profile = CXD2880_SCAN_PROFILE_ANY;
+	o.plp_mode = CXD2880_SCAN_PLP_AUTO;
+	o.dwell_ms = 2500;
+	o.retries = 1;
+	o.offsets[0] = 0;
+	o.noffsets = 1;
+	o.max_seconds = 0;
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:s:qh", opts, NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			o.bus = optarg;
+			break;
+		case 'c':
+			o.cs = atoi(optarg);
+			break;
+		case 's':
+			if (!strcmp(optarg, "t") || !strcmp(optarg, "dvbt"))
+				o.system = CXD2880_DVBT;
+			else if (!strcmp(optarg, "t2") ||
+				 !strcmp(optarg, "dvbt2"))
+				o.system = CXD2880_DVBT2;
+			else if (!strcmp(optarg, "auto"))
+				o.system = CXD2880_AUTO;
+			else {
+				fprintf(stderr, "cxd2880: bad system '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 'q':
+			o.quiet = 1;
+			break;
+		case 'h':
+			scan_usage(stdout);
+			return 0;
+		case OPT_SPEED:
+			o.speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_BAND:
+			if (strcmp(optarg, "uhf") && strcmp(optarg, "vhf3")) {
+				fprintf(stderr, "cxd2880: bad band '%s'\n", optarg);
+				return 2;
+			}
+			o.band = optarg;
+			break;
+		case OPT_START:
+			if (cxd2880_parse_freq(optarg, &o.start_hz)) {
+				fprintf(stderr, "cxd2880: bad start '%s'\n", optarg);
+				return 2;
+			}
+			break;
+		case OPT_END:
+			if (cxd2880_parse_freq(optarg, &o.end_hz)) {
+				fprintf(stderr, "cxd2880: bad end '%s'\n", optarg);
+				return 2;
+			}
+			break;
+		case OPT_STEP:
+			if (cxd2880_parse_freq(optarg, &o.step_hz)) {
+				fprintf(stderr, "cxd2880: bad step '%s'\n", optarg);
+				return 2;
+			}
+			break;
+		case OPT_CHANNELS:
+			channels = optarg;
+			break;
+		case OPT_BW:
+			if (parse_list_hz(optarg, tmp_bw, 8, &tmp_n)) {
+				fprintf(stderr, "cxd2880: bad bandwidth list\n");
+				return 2;
+			}
+			memcpy(o.bws, tmp_bw, tmp_n * sizeof(tmp_bw[0]));
+			o.nbw = tmp_n;
+			break;
+		case OPT_T2_FIRST:
+			o.t2_first = 1;
+			break;
+		case OPT_T_FIRST:
+			o.t2_first = 0;
+			break;
+		case OPT_PROFILE:
+			if (!strcmp(optarg, "any"))
+				o.profile = CXD2880_SCAN_PROFILE_ANY;
+			else if (!strcmp(optarg, "base"))
+				o.profile = CXD2880_SCAN_PROFILE_BASE;
+			else if (!strcmp(optarg, "lite"))
+				o.profile = CXD2880_SCAN_PROFILE_LITE;
+			else {
+				fprintf(stderr, "cxd2880: bad profile '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case OPT_PLP:
+			if (parse_plps(optarg, &o)) {
+				fprintf(stderr, "cxd2880: bad PLP list\n");
+				return 2;
+			}
+			break;
+		case OPT_DWELL:
+			o.dwell_ms = (unsigned int)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_RETRIES:
+			o.retries = (unsigned int)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_OFFSET:
+			if (parse_offset_hz(optarg, o.offsets, 8,
+					    &o.noffsets)) {
+				fprintf(stderr, "cxd2880: bad offset list\n");
+				return 2;
+			}
+			break;
+		case OPT_MIN_SNR:
+			o.min_snr_mdb = (int)(atof(optarg) * 1000.0);
+			break;
+		case OPT_MIN_SIGNAL:
+			o.min_signal_pct = atoi(optarg);
+			break;
+		case OPT_REQUIRE_TS:
+			o.require_ts_lock = 1;
+			break;
+		case OPT_MAX_SECONDS:
+			o.max_seconds = (unsigned int)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_JSON:
+			o.json = 1;
+			break;
+		case OPT_CSV:
+			o.csv = 1;
+			break;
+		case OPT_OUT:
+			o.out = optarg;
+			break;
+		case OPT_DRY_RUN:
+			o.dry_run = 1;
+			break;
+		case OPT_VERBOSE:
+			o.verbose = 1;
+			break;
+		default:
+			scan_usage(stderr);
+			return 2;
+		}
+	}
+
+	if (o.json && o.csv) {
+		fprintf(stderr, "cxd2880: --json and --csv are exclusive\n");
+		return 2;
+	}
+
+	if (channels) {
+		ret = parse_channels(channels, o.band, &o.start_hz, &o.end_hz,
+				     &o.step_hz);
+		if (ret) {
+			fprintf(stderr, "cxd2880: bad --channels\n");
+			return 2;
+		}
+	}
+	if (!o.start_hz || !o.end_hz) {
+		if (!strcmp(o.band, "vhf3")) {
+			if (!o.start_hz)
+				o.start_hz = 174000000U;
+			if (!o.end_hz)
+				o.end_hz = 230000000U;
+			if (!o.step_hz)
+				o.step_hz = 7000000U;
+		} else {
+			if (!o.start_hz)
+				o.start_hz = 470000000U;
+			if (!o.end_hz)
+				o.end_hz = 862000000U;
+			if (!o.step_hz)
+				o.step_hz = 8000000U;
+		}
+	}
+	if (!o.step_hz)
+		o.step_hz = !strcmp(o.band, "vhf3") ? 7000000U : 8000000U;
+	if (!o.nbw)
+		o.bws[o.nbw++] = !strcmp(o.band, "vhf3") ? 7000000U : 8000000U;
+
+	if (o.start_hz > o.end_hz) {
+		fprintf(stderr, "cxd2880: start is after end\n");
+		return 2;
+	}
+
+	if (o.dry_run) {
+		uint32_t f;
+		for (f = o.start_hz; f <= o.end_hz; f += o.step_hz) {
+			printf("%.3f MHz\n", f / 1e6);
+			if (o.end_hz - f < o.step_hz)
+				break;
+		}
+		return 0;
+	}
+
+	if (o.out) {
+		out.fp = fopen(o.out, "w");
+		if (!out.fp) {
+			fprintf(stderr, "cxd2880: %s: %s\n", o.out,
+				strerror(errno));
+			return 1;
+		}
+	} else {
+		out.fp = stdout;
+	}
+	out.json = o.json;
+	out.csv = o.csv;
+
+	ret = resolve_bus(o.bus, o.cs, path, sizeof(path));
+	if (ret) {
+		fprintf(stderr, "cxd2880: no tuner: %s\n", cxd2880_strerror(ret));
+		if (o.out)
+			fclose(out.fp);
+		return 1;
+	}
+
+	ret = cxd2880_open(&dev, path, o.speed);
+	if (ret) {
+		fprintf(stderr, "cxd2880: open %s: %s\n", path,
+			cxd2880_strerror(ret));
+		if (o.out)
+			fclose(out.fp);
+		return 1;
+	}
+
+	memset(&p, 0, sizeof(p));
+	p.start_hz = o.start_hz;
+	p.end_hz = o.end_hz;
+	p.step_hz = o.step_hz;
+	p.bandwidths_hz = o.bws;
+	p.n_bandwidths = o.nbw;
+	p.system = o.system;
+	p.t2_first = o.t2_first;
+	p.profile = o.profile;
+	p.plp_mode = o.plp_mode;
+	p.plps = o.plps;
+	p.n_plps = o.nplps;
+	p.dwell_ms = o.dwell_ms;
+	p.retries = o.retries;
+	p.offsets_hz = o.offsets;
+	p.n_offsets = o.noffsets;
+	p.min_snr_mdb = o.min_snr_mdb;
+	p.min_signal_pct = o.min_signal_pct;
+	p.require_ts_lock = o.require_ts_lock;
+	p.max_seconds = o.max_seconds;
+
+	scan_dev = dev;
+	stop_requested = 0;
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+
+	if (!o.quiet)
+		fprintf(stderr, "cxd2880: scanning %.3f-%.3f MHz, step %.3f MHz\n",
+			o.start_hz / 1e6, o.end_hz / 1e6, o.step_hz / 1e6);
+
+	ret = cxd2880_scan(dev, &p, scan_print, &out);
+	if (ret && ret != -ECANCELED)
+		fprintf(stderr, "cxd2880: scan: %s\n", cxd2880_strerror(ret));
+	if (!o.quiet)
+		fprintf(stderr, "cxd2880: %lu result(s)%s\n", out.count,
+			ret == -ECANCELED ? " (cancelled)" : "");
+
+	scan_dev = NULL;
+	cxd2880_close(dev);
+	if (o.out)
+		fclose(out.fp);
+	return ret ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "scan"))
+		return scan_main(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "list"))
+		return scan_tuners(argc > 2 ? argv[2] : NULL);
+
+
 	static const struct option options[] = {
 		{ "bus", required_argument, NULL, 'b' },
 		{ "cs", required_argument, NULL, 'c' },
