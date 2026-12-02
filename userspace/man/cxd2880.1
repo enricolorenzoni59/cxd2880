@@ -27,6 +27,9 @@ cxd2880 \- stream, scan, monitor and probe a Sony CXD2880 DVB-T/T2 tuner over sp
 .B cxd2880 tsraw
 [\fIOPTIONS\fR]
 .br
+.B cxd2880 iqcap
+[\fIOPTIONS\fR]
+.br
 .B cxd2880 \-\-scan
 .br
 .B cxd2880 \-\-probe
@@ -75,9 +78,11 @@ runs one internal-CPU mailbox command and prints its 32-byte result,
 .B lna
 reads or sets the LNA threshold pair,
 .B tsconfig
-shows or changes the TS pin/clock/buffer and PID-filter settings, and
+shows or changes the TS pin/clock/buffer and PID-filter settings,
 .B tsraw
-streams the pre-PID-filter transport stream.
+streams the pre-PID-filter transport stream, and
+.B iqcap
+captures bounded I/Q records.
 .SH OPTIONS
 .SS Common options
 .TP

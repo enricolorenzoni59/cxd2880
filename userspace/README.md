@@ -100,6 +100,7 @@ cxd2880 cpucmd --bus spi1.0 --cmd 0x1234 --json
 cxd2880 lna --bus spi1.0
 cxd2880 tsconfig --bus spi1.0 --show
 cxd2880 tsraw --bus spi1.0 --freq 602M --seconds 5 --out raw.ts
+cxd2880 iqcap --bus spi1.0 --freq 602M --samples 1000 --out iq.bin --json
 ```
 
 `regs` reads or writes (up to 16 bytes) one register bank; `cpucmd` runs one
@@ -178,8 +179,8 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
 
 - Only the SPI TS output is implemented. The `TS`/`SDIO` output modes and the
   diversity (two-chip) mode are not.
-- `regs`, `cpucmd`, `lna` and `tsraw` diagnostics are available; I/Q capture
-  and the sysfs-style diagnostics are not exposed yet.
+- `regs`, `cpucmd`, `lna`, `tsconfig`, `tsraw` and `iqcap` diagnostics are
+  available; the sysfs-style diagnostics are not exposed yet.
 - There is no standard userspace DVB frontend ABI. Keeping the tuner in a
   separate process and feeding the TS over a pipe is the simplest integration
   and avoids an ABI commitment.

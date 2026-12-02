@@ -21,7 +21,7 @@ values, the `cxd2880/` sysfs snapshot, and the debugfs files `status`,
 | MVP deliverable (library, CLI, install) | done, with CI and release gaps | active CI, release tag |
 | DVB-T monitors | partial | spectrum-sense inversion, side-by-side kernel comparison |
 | DVB-T2 monitors | partial | multi-PLP validation, L1 post/BB header/PLP error |
-| Diagnostics | partial | I/Q capture, `status_fast`, log level |
+| Diagnostics | partial | `status_fast`, log level |
 | TS output configuration | done | `cxd2880_ts_config_get/set`, `tsconfig` |
 | Performance target | blocked | local mux is 24.7 Mbit/s, 35 Mbit/s source unavailable |
 | Blind scan | done | multi-PLP and kernel-driver comparison |
@@ -83,7 +83,7 @@ local mux is 24.7 Mbit/s. A 10-minute clean run is the longest soak recorded.
 | P5. PID filter parity | `cxd2880_set_pid_filter()`, `cxd2880_clear_pid_filter()`, `cxd2880_get_pid_filter()` | `--pid`, `--negative`, `tsconfig` | partial | All 16 hardware slots, positive and negative filters, read-back and exact PID selection on hardware. A list above 16 entries returns `E2BIG`; reconfiguration during a stream is not yet tested under load, and there are no per-PID counters. |
 | P6. Power management | `cxd2880_sleep()`, `cxd2880_wake()`, close-time sleep | automatic on close | partial | Sleep, wake, re-init and close behaviour are implemented and covered by lifecycle tests. There is no idle timeout and no CLI flag for a delayed sleep. |
 | P7. Error counters and statistics | `struct cxd2880_stats`, `cxd2880_get_stats()` | `--stats`, status JSON | partial | Pre/post BER, block errors, PER, packet errors, SNR and offsets are read on demand with per-field validity. DVB-T periods use the ported kernel values; DVB-T2 uses the conservative fallback until the L1-derived periods are ported. No noisy-mux comparison against the kernel driver is recorded. |
-| P8. Diagnostics parity | `cxd2880_chip_id()`, `cxd2880_reg_read/write()`, `cxd2880_cpu_command()`, LNA calls, `struct cxd2880_ts_stats` | `regs`, `cpucmd`, `lna`, `tsraw`, `status` | partial | Chip ID, bounded register read/write (16-byte writes, 256-byte bank), CPU mailbox with 32-byte result, LNA, raw pre-filter TS and TS buffer counters exist. I/Q capture (`iqcap`), `status_fast` and log levels are missing. |
+| P8. Diagnostics parity | `cxd2880_chip_id()`, `cxd2880_reg_read/write()`, `cxd2880_cpu_command()`, LNA calls, `cxd2880_ts_config_*`, I/Q capture, `struct cxd2880_ts_stats` | `regs`, `cpucmd`, `lna`, `tsconfig`, `tsraw`, `iqcap`, `status` | partial | Chip ID, bounded register read/write, CPU mailbox, LNA, TS config, raw pre-filter TS, TS buffer counters and bounded I/Q capture exist. `status_fast` and kernel log-level controls are missing. |
 | P9. Multi-device / multi-HAT | `cxd2880_discover()` and one handle per tuner | one process per device; two processes for two HATs | partial | Every bus/CS is discovered and two HATs scanned the band in parallel on rpi251. Two parallel *streams* for an hour and an explicit open-conflict/locking policy are not recorded. |
 | P10. Robustness and recovery | negative errno, TS error counters | `--stats` counters | partial | A read/info error is reported and counted; `scan_cancel` is safe from a signal. There is no SPI retry/backoff, no cancellation of a blocking tune or TS read, and no automated fault-injection suite. Manual procedures are in `tests/hw/fault-injection.md`. |
 | P11. Performance | TS stats, `check_stream.py` | `--stats` | blocked | 19.5 Mbit/s capture and a 10-minute 24.7 Mbit/s soak were clean with no overflow/underflow. The 35 Mbit/s criterion, CPU/RSS budget and 24-hour soak cannot be measured on the local antenna; they need a higher-rate mux. |
@@ -106,8 +106,8 @@ not a parity requirement.
 
 ## Known gaps and blocked items
 
-- **I/Q capture** (`iqcap`) has no userspace API or CLI yet; it is the last
-  kernel diagnostic gap.
+- **I/Q capture** is implemented and hardware-validated; the remaining
+  diagnostic gaps are `status_fast` and kernel log-level controls.
 - **DVB-T2 multi-PLP** discovery exists but has not been validated on a
   multi-PLP mux.
 - **35 Mbit/s and 24-hour soak** are blocked on the local antenna, not by the
