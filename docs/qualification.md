@@ -49,8 +49,9 @@ its configuration directory) and tune those.
 - [ ] DVB-T2 lock on a real multiplex, including a multi-PLP one if receivable.
 - [ ] `dvb-fe-tool -m` reports plausible CNR and BER, and `status` /
   `status_fast` agree with it.
-- [ ] Ten-minute capture: expected bitrate, zero continuity errors, no PCR
-  discontinuity.
+- [ ] Ten-minute capture: expected bitrate, no PCR gap over 200 ms, no
+  movement in the driver counters, and continuity errors inside the limit the
+  tool reports (100 per capture, see [pass criteria](#pass-criteria)).
 - [ ] Every debugfs file readable as root; a `regs` read does not disturb
   streaming; no WARN or oops.
 
@@ -83,8 +84,10 @@ row for the README and [status](status.md).
 ## Pass criteria
 
 - probe, DVB-T and DVB-T2 lock;
-- zero continuity errors in the ten-minute capture;
-- 24 h soak with no kernel warning;
+- ten-minute capture with the driver counters still, no transport, sync or
+  malformed-packet errors, no PCR gap over 200 ms, and no more than 100
+  continuity errors;
+- 24 h soak with the same rule and no kernel warning;
 - a clean upgrade and rollback;
 - two HATs working independently, since that is the feature the fork adds.
 
@@ -127,8 +130,15 @@ are counted separately from continuity errors. MPEG-TS data is streamed to the
 analyser and discarded.
 
 A completed capture needs sampled TS lock, an advancing driver packet counter,
-PCR samples, and zero stream errors, driver counter increases for the TS error
-fields, and new kernel warnings. A stalled or prematurely closed stream fails.
+PCR samples, and no new kernel warnings. The stream side fails on transport,
+sync or malformed-packet errors and on a PCR gap over 200 ms; signalled
+discontinuities are reported and never fail a capture, because the multiplex
+announces the jump, and continuity errors fail only past
+`CONTINUITY_ERROR_LIMIT` (100 per capture). What proves a packet loss on our
+side still fails on its own: any increase in the TS error counters
+(`clear_err`, `info_err`, `read_err`, `overflow`, `underflow`), in the demod
+packet errors, or a capture with no packets. A stalled or prematurely closed
+stream fails.
 Kernel warnings are system-wide, so inspect the recorded messages on a shared
 board. Check the measured bitrate and delivery system against the expected
 values for each multiplex before using the report as release evidence. Attach
