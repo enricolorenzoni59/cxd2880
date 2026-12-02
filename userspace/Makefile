@@ -10,7 +10,15 @@ PREFIX ?= /usr/local
 LIBDIR ?= $(PREFIX)/lib
 BINDIR ?= $(PREFIX)/bin
 INCLUDEDIR ?= $(PREFIX)/include
+PCDIR ?= $(LIBDIR)/pkgconfig
+MANDIR ?= $(PREFIX)/share/man
+UDEVDIR ?= $(PREFIX)/lib/udev/rules.d
 BUILD ?= build
+
+# Version advertised through pkg-config. It tracks the public API, not the
+# kernel package version.
+PC_VERSION ?= 1
+PC = cxd2880.pc
 
 CC ?= cc
 CFLAGS ?= -O2 -g
@@ -41,9 +49,9 @@ CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
 CLI = cxd2880
 PROBE = cxd2880-dvb-probe
 
-.PHONY: all lib dvb cli probe check install clean
+.PHONY: all lib dvb cli probe pc check install uninstall clean FORCE
 
-all: lib dvb cli probe
+all: lib dvb cli probe pc
 
 lib: $(LIB)
 
@@ -68,6 +76,18 @@ $(PROBE): tests/dvb_probe.c $(DVB_LIB)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $< -ldl \
 		-L. -lcxd2880-dvb -Wl,-rpath,'$$ORIGIN'
 
+pc: $(PC)
+
+$(PC): cxd2880.pc.in Makefile FORCE
+	sed -e 's|@PREFIX@|$(PREFIX)|g' \
+		-e 's|@LIBDIR@|$(LIBDIR)|g' \
+		-e 's|@INCLUDEDIR@|$(INCLUDEDIR)|g' \
+		-e 's|@VERSION@|$(PC_VERSION)|g' $< > $@
+
+# The pkg-config file embeds make variables, so it must be regenerated even
+# when the template has not changed.
+FORCE:
+
 $(BUILD):
 	mkdir -p $@
 
@@ -86,10 +106,22 @@ $(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR) \
-		$(DESTDIR)$(INCLUDEDIR)
+		$(DESTDIR)$(INCLUDEDIR) $(DESTDIR)$(PCDIR) \
+		$(DESTDIR)$(MANDIR)/man1 $(DESTDIR)$(UDEVDIR)
 	install -m 0755 $(LIB) $(DVB_LIB) $(DESTDIR)$(LIBDIR)/
 	install -m 0755 $(CLI) $(PROBE) $(DESTDIR)$(BINDIR)/
 	install -m 0644 include/cxd2880.h $(DESTDIR)$(INCLUDEDIR)/
+	install -m 0644 $(PC) $(DESTDIR)$(PCDIR)/
+	install -m 0644 man/cxd2880.1 $(DESTDIR)$(MANDIR)/man1/
+	install -m 0644 udev/99-cxd2880.rules $(DESTDIR)$(UDEVDIR)/
+
+uninstall:
+	rm -f $(DESTDIR)$(LIBDIR)/$(LIB) $(DESTDIR)$(LIBDIR)/$(DVB_LIB)
+	rm -f $(DESTDIR)$(BINDIR)/$(CLI) $(DESTDIR)$(BINDIR)/$(PROBE)
+	rm -f $(DESTDIR)$(INCLUDEDIR)/cxd2880.h
+	rm -f $(DESTDIR)$(PCDIR)/$(PC)
+	rm -f $(DESTDIR)$(MANDIR)/man1/cxd2880.1
+	rm -f $(DESTDIR)$(UDEVDIR)/99-cxd2880.rules
 
 clean:
-	rm -rf $(BUILD) $(LIB) $(DVB_LIB) $(CLI) $(PROBE)
+	rm -rf $(BUILD) $(LIB) $(DVB_LIB) $(CLI) $(PROBE) $(PC)

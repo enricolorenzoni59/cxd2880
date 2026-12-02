@@ -1,0 +1,330 @@
+.\" SPDX-License-Identifier: GPL-2.0
+.TH CXD2880 1 "2026-12-02" "libcxd2880" "User Commands"
+.SH NAME
+cxd2880 \- stream, scan and probe a Sony CXD2880 DVB-T/T2 tuner over spidev
+.SH SYNOPSIS
+.B cxd2880
+\fB\-\-freq\fR \fIHZ\fR [\fB\-\-bus\fR \fITOKEN\fR] [\fIOPTIONS\fR]
+.br
+.B cxd2880 scan
+[\fIOPTIONS\fR]
+.br
+.B cxd2880 \-\-scan
+.br
+.B cxd2880 \-\-probe
+[\fB\-\-bus\fR \fITOKEN\fR] [\fB\-\-cs\fR \fIN\fR]
+.SH DESCRIPTION
+.B cxd2880
+is the demonstration command-line client for
+.BR libcxd2880 .
+It drives a Sony CXD2880 DVB-T/T2 demodulator directly through
+.IR /dev/spidevB.C ,
+with no kernel module involved.
+.PP
+It has four modes:
+.TP
+.B Stream mode
+Tune to one frequency, wait for a lock and copy the MPEG-TS packets to
+standard output. Status and diagnostics go to standard error, so the
+stream can be piped into any recorder or media tool.
+.TP
+.B Scan mode
+Run a tune-and-lock sweep over a frequency grid and report the candidates.
+This is a blind scan of the tuning grid, not a spectrum analyser: every
+candidate is tuned and polled for sync and lock.
+.TP
+.B List mode
+Probe the SPI nodes that exist and print the paths of the CXD2880 tuners
+found.
+.TP
+.B Probe mode
+Read and print the chip ID of one tuner, then exit.
+.SH OPTIONS
+.SS Common options
+.TP
+.BR \-b ", " \-\-bus " " \fITOKEN\fR
+SPI bus to use: a bus name such as
+.BR spi0 ,
+a bus and chip select such as
+.BR spi0.1 ,
+or an exact device node such as
+.IR /dev/spidev0.1 .
+Without it, the client probes the buses and uses the first tuner found.
+.TP
+.BR \-c ", " \-\-cs " " \fIN\fR
+Chip select on the bus selected with
+.BR \-\-bus .
+.TP
+.BR \-s ", " \-\-system " " \fISYS\fR
+Delivery system:
+.BR auto ,
+.B t
+or
+.BR t2 .
+The default is
+.BR auto ,
+which tries DVB-T2 first and falls back to DVB-T when nothing locks.
+.TP
+.BR \-w ", " \-\-bw " " \fIHZ\fR
+Channel bandwidth. The default is 8 MHz. The same suffixes as
+.B \-\-freq
+are accepted, so
+.BR 8M ,
+.B 8MHz
+and
+.B 8000000
+are equivalent.
+.TP
+.B \-\-speed \fIHZ\fR
+SPI clock in Hz. The default is 50 MHz, which is the limit of the part.
+.TP
+.BR \-q ", " \-\-quiet
+Suppress progress and status output on standard error.
+.TP
+.BR \-h ", " \-\-help
+Print a usage summary and exit.
+.SS Stream mode options
+.TP
+.BR \-f ", " \-\-freq " " \fIHZ\fR
+Centre frequency. The forms
+.BR 602M ", " 602MHz
+and
+.B 602000000
+are equivalent. Required in stream mode.
+.TP
+.BR \-p ", " \-\-plp " " \fIN\fR
+DVB-T2 data PLP id. The default is 0.
+.TP
+.B \-\-lock\-timeout \fIMS\fR
+How long to wait for a lock before giving up. The default is 5000 ms.
+.TP
+.B \-\-pid \fIN\fR
+Pass only this PID through the hardware PID filter. The option is
+repeatable up to 16 PIDs.
+.TP
+.B \-\-negative
+With
+.BR \-\-pid ,
+drop the listed PIDs instead of passing them.
+.TP
+.BR \-t ", " \-\-seconds " " \fIN\fR
+Stop after
+.I N
+seconds. Without it, the client streams until SIGINT.
+.TP
+.BR \-n ", " \-\-packets " " \fIN\fR
+Stop after
+.I N
+TS packets.
+.TP
+.B \-\-stats
+Print one status line per second on standard error.
+.TP
+.B \-\-check
+Tune and report the lock status, but do not stream.
+.TP
+.B \-\-scan
+List the CXD2880 tuners found on the SPI buses and exit.
+.TP
+.B \-\-probe
+Read the chip ID of the selected tuner and exit.
+.SS Scan mode options
+.TP
+.B \-\-band \fBuhf\fR|\fBvhf3\fR
+Use a channel-plan preset. The default is
+.BR uhf .
+.TP
+.B \-\-start \fIHZ\fR
+First centre frequency of the grid.
+.TP
+.B \-\-end \fIHZ\fR
+Last centre frequency of the grid.
+.TP
+.B \-\-step \fIHZ\fR
+Grid raster. The default is 8 MHz in UHF and 7 MHz in VHF III.
+.TP
+.B \-\-channels \fIA\fR\-\fIB\fR
+Use the channel range
+.I A
+to
+.I B
+instead of an explicit start, end and step.
+.TP
+.B \-\-bw \fILIST\fR
+Comma-separated bandwidth list, for example
+.BR 8M ", " 8M,7M,6M .
+.TP
+.B \-\-t2-first
+Try DVB-T2 before DVB-T when
+.B \-\-system auto
+is used.
+.TP
+.B \-\-t-first
+Try DVB-T before DVB-T2 when
+.B \-\-system auto
+is used.
+.TP
+.B \-\-profile \fBany\fR|\fBbase\fR|\fBlite\fR
+DVB-T2 profile. The default is
+.BR any .
+.TP
+.B \-\-plp \fBauto\fR|\fBall\fR|\fILIST\fR
+DVB-T2 PLP selection. The default is
+.BR auto .
+.B all
+retunes each data PLP after an acquisition.
+.TP
+.B \-\-dwell \fIMS\fR
+Lock wait per candidate. The default is 2500 ms.
+.TP
+.B \-\-retries \fIN\fR
+Attempts per candidate. The default is 1.
+.TP
+.B \-\-offset \fILIST\fR
+Fine offsets to try, for example
+.BR 0,250k,\-250k .
+.TP
+.B \-\-min-snr \fIDB\fR
+Report only candidates at or above this SNR.
+.TP
+.B \-\-min-signal \fIPCT\fR
+Report only candidates at or above this signal percentage.
+.TP
+.B \-\-require-ts-lock
+Keep only candidates with a TS lock.
+.TP
+.B \-\-rf-level
+Report the RF level for every candidate.
+.TP
+.B \-\-min-rf \fIDBM\fR
+Skip the lock dwell when the RF level is below this gate. This saves time
+on empty channels but cannot avoid the tune itself.
+.TP
+.B \-\-identify
+Read PAT, SDT and NIT after a lock and fill in the cell id, ONID, TSID,
+provider and network name.
+.TP
+.B \-\-identify-ms \fIMS\fR
+PSI read budget per locked candidate. The default is 1500 ms.
+.TP
+.B \-\-max-seconds \fIN\fR
+Stop the sweep after
+.I N
+seconds.
+.TP
+.B \-\-json
+Write one JSON object per result.
+.TP
+.B \-\-csv
+Write CSV with a header line.
+.TP
+.B \-\-out \fIFILE\fR
+Write results to
+.I FILE
+instead of standard output.
+.TP
+.B \-\-dry-run
+Print the candidate grid without touching the tuner.
+.SH EXAMPLES
+List the tuners on the SPI buses:
+.PP
+.nf
+.RS
+cxd2880 \-\-scan
+.RE
+.fi
+.PP
+Check that a tuner answers and print its chip ID:
+.PP
+.nf
+.RS
+cxd2880 \-\-probe \-\-bus spi1.0
+.RE
+.fi
+.PP
+Stream a DVB-T mux at 602 MHz for ten seconds and copy it to a file:
+.PP
+.nf
+.RS
+cxd2880 \-\-bus spi1.0 \-\-freq 602M \-\-system t \-\-seconds 10 > mux.ts
+.RE
+.fi
+.PP
+Transcode the stream with
+.BR ffmpeg (1)
+while it is being received:
+.PP
+.nf
+.RS
+cxd2880 \-\-bus spi1.0 \-\-freq 602M \-\-system t \-\-pid 0 \\
+    | ffmpeg \-f mpegts \-i pipe:0 \-map 0:v \-map 0:a \-c copy out.ts
+.RE
+.fi
+.PP
+Scan UHF channels 21 to 48, identify the muxes and emit JSON lines:
+.PP
+.nf
+.RS
+cxd2880 scan \-\-bus spi1.0 \-\-channels 21\-48 \-\-system auto \\
+    \-\-t2\-first \-\-identify \-\-require\-ts\-lock \-\-json
+.RE
+.fi
+.PP
+Inspect the grid that a scan would use, without tuning:
+.PP
+.nf
+.RS
+cxd2880 scan \-\-band uhf \-\-start 474M \-\-end 858M \-\-step 8M \-\-dry\-run
+.RE
+.fi
+.SH FILES
+.TP
+.I /dev/spidevB.C
+SPI bus and chip-select node used by the driver.
+.TP
+.I /usr/local/lib/libcxd2880.so
+The shared library.
+.TP
+.I /usr/local/include/cxd2880.h
+The public header.
+.TP
+.I /usr/local/lib/pkgconfig/cxd2880.pc
+pkg-config metadata.
+.TP
+.I /usr/local/lib/udev/rules.d/99\-cxd2880.rules
+Optional rule that gives the
+.B spi
+group access to the SPI nodes. Some distributions read rules from
+.I /usr/lib/udev/rules.d
+or
+.I /etc/udev/rules.d
+instead; install it there with
+.B UDEVDIR
+when needed.
+.SH PERMISSIONS
+The driver needs read and write access to the spidev node. Either run the
+client as root, or add the user to the
+.B spi
+group and install the supplied udev rule, which sets the group and mode of
+.IR /dev/spidev* .
+.PP
+The kernel CXD2880 driver and
+.B spidev
+cannot own the same SPI device at once. If a tuner is bound to the kernel
+driver, unbind it or use a device-tree overlay that describes it as
+.BR spidev .
+.SH NOTES
+The scanner is a tune-and-lock sweep, not a spectrum analyser. It cannot
+detect energy without tuning the demodulator, so a scan costs at least one
+tune per candidate. The RF-level gate skips the lock dwell on weak
+candidates, but not the tune.
+.PP
+One
+.B struct cxd2880_dev
+is not thread-safe. See the userspace design notes for the API lifecycle.
+.SH SEE ALSO
+.BR ffmpeg (1)
+.PP
+The project documentation, including the design notes in
+.I docs/userspace.md
+and this page, is in the source tree.

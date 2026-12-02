@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Let the "spi" group open the SPI nodes without resorting to root.
+# The driver itself opens /dev/spidevB.C; this rule only changes the
+# ownership and mode of the nodes that the spidev driver creates.
+#
+# Install this file in the udev rules directory and reload the rules:
+#
+#   sudo install -m 0644 99-cxd2880.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger --subsystem-match=spidev
+#
+# The rule matches only the spidev class and does not touch any other
+# device, so it can coexist with distribution-supplied rules.
+
+SUBSYSTEM=="spidev", KERNEL=="spidev*", GROUP="spi", MODE="0660"
