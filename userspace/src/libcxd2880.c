@@ -627,6 +627,10 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 		if (n <= 0)
 			continue;
 		cxd2880_psi_feed_ts(&psi, buf, (size_t)n);
+		if (psi.nit_pid != pids[1]) {
+			pids[1] = (uint16_t)psi.nit_pid;
+			cxd2880_set_pid_filter(dev, pids, 3, 0);
+		}
 	}
 	free(buf);
 	cxd2880_clear_pid_filter(dev);
