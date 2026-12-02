@@ -1120,7 +1120,7 @@ static int cxd2880_write_pid_filter(struct cxd2880_dev *dev,
 	int ret;
 
 	if (count > CXD2880_HW_PID_SLOTS)
-		return -EINVAL;
+		return -E2BIG;
 
 	ret = dev->io.write_reg(&dev->io, CXD2880_IO_TGT_DMD, 0x00, zero);
 	if (ret)
@@ -1141,8 +1141,16 @@ static int cxd2880_write_pid_filter(struct cxd2880_dev *dev,
 int cxd2880_set_pid_filter(struct cxd2880_dev *dev, const uint16_t *pids,
 			   size_t count, int negative)
 {
-	if (!dev || !pids)
+	size_t i;
+
+	if (!dev || (!pids && count))
 		return -EINVAL;
+	if (count > CXD2880_HW_PID_SLOTS)
+		return -E2BIG;
+	for (i = 0; i < count; i++) {
+		if (pids[i] > 0x1fff)
+			return -ERANGE;
+	}
 	return cxd2880_write_pid_filter(dev, pids, count, negative);
 }
 
@@ -1154,4 +1162,40 @@ int cxd2880_clear_pid_filter(struct cxd2880_dev *dev)
 		return -EINVAL;
 	/* Negative filter on the null PID: everything else reaches the host. */
 	return cxd2880_write_pid_filter(dev, &null_pid, 1, 1);
+}
+
+int cxd2880_get_pid_filter(struct cxd2880_dev *dev,
+			   struct cxd2880_ts_pid_filter *filter)
+{
+	u8 data[1 + CXD2880_HW_PID_SLOTS * 2];
+	size_t i;
+	int ret;
+
+	if (!dev || !filter)
+		return -EINVAL;
+
+	memset(filter, 0, sizeof(*filter));
+
+	ret = dev->io.write_reg(&dev->io, CXD2880_IO_TGT_DMD, 0x00, 0x00);
+	if (ret)
+		return ret;
+	ret = dev->io.read_regs(&dev->io, CXD2880_IO_TGT_DMD, 0x50, data,
+				sizeof(data));
+	if (ret)
+		return ret;
+
+	filter->negative = !!(data[0] & 0x01);
+	for (i = 0; i < CXD2880_HW_PID_SLOTS; i++) {
+		u8 hi = data[1 + i * 2];
+		u8 lo = data[2 + i * 2];
+
+		if (!(hi & 0x20))
+			continue;
+		filter->pid[filter->count].pid =
+			(uint16_t)(((uint16_t)(hi & 0x1f) << 8) | lo);
+		filter->pid[filter->count].enabled = 1;
+		filter->count++;
+	}
+
+	return 0;
 }

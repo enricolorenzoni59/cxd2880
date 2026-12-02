@@ -254,10 +254,132 @@ int cxd2880_read_signal(struct cxd2880_dev *dev, int *strength_percent);
 ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 			int timeout_ms);
 
+/*
+ * PID filter.
+ *
+ * The demodulator has 16 filter slots. Each slot is either disabled or holds
+ * one 13-bit PID. A positive filter passes only the listed PIDs; a negative
+ * filter passes everything except them. Slots can be reprogrammed at any time
+ * with cxd2880_set_pid_filter(). A request for more than
+ * CXD2880_TS_PID_SLOTS entries fails with -E2BIG instead of being truncated.
+ */
+#define CXD2880_TS_PID_SLOTS 16
+
+struct cxd2880_ts_pid {
+	uint16_t pid;
+	int enabled;
+};
+
+struct cxd2880_ts_pid_filter {
+	int negative;
+	size_t count;				/* enabled entries in @pid */
+	struct cxd2880_ts_pid pid[CXD2880_TS_PID_SLOTS];
+};
+
 /* Optional: pass through only the listed PIDs, or drop them if @negative. */
 int cxd2880_set_pid_filter(struct cxd2880_dev *dev, const uint16_t *pids,
 			   size_t count, int negative);
 int cxd2880_clear_pid_filter(struct cxd2880_dev *dev);
+
+/*
+ * cxd2880_get_pid_filter - read the filter the demodulator currently holds.
+ *
+ * @filter receives the negative flag and the enabled slots, compacted in
+ * hardware order. Disabled slots are not reported. This reads the chip, so it
+ * also sees a filter installed by a previous process.
+ *
+ * Return: 0, or a negative errno.
+ */
+int cxd2880_get_pid_filter(struct cxd2880_dev *dev,
+			   struct cxd2880_ts_pid_filter *filter);
+
+/*
+ * TS output configuration.
+ *
+ * The fields mirror the tuner's TS output knobs. A struct is used both for
+ * reading the current configuration and for applying a partial update: on a
+ * set only the fields named in @fields are written, on a get @fields names
+ * the values that were filled.
+ *
+ * The TS pin level knob only exists when the chip drives a parallel TS bus.
+ * On this SPI interface cxd2880_ts_config_set() reports -ENOTTY for it rather
+ * than pretending the write happened.
+ */
+enum cxd2880_ts_field {
+	CXD2880_TS_FIELD_PIN_CURRENT		= 1u << 0,
+	CXD2880_TS_FIELD_PIN_PULLUP_MANUAL	= 1u << 1,
+	CXD2880_TS_FIELD_PIN_PULLUP		= 1u << 2,
+	CXD2880_TS_FIELD_PIN_LEVEL		= 1u << 3,
+	CXD2880_TS_FIELD_CLOCK_MODE		= 1u << 4,
+	CXD2880_TS_FIELD_BYTE_CLOCK		= 1u << 5,
+	CXD2880_TS_FIELD_PACKET_GAP		= 1u << 6,
+	CXD2880_TS_FIELD_BACKWARDS_COMPATIBLE	= 1u << 7,
+	CXD2880_TS_FIELD_PWM			= 1u << 8,
+	CXD2880_TS_FIELD_INTERRUPT		= 1u << 9,
+	CXD2880_TS_FIELD_BUF_ALMOST_EMPTY	= 1u << 10,
+	CXD2880_TS_FIELD_BUF_ALMOST_FULL	= 1u << 11,
+	CXD2880_TS_FIELD_BUF_READ_READY		= 1u << 12,
+	CXD2880_TS_FIELD_PID_FILTER		= 1u << 13,
+	CXD2880_TS_FIELD_ALL			= (1u << 14) - 1,
+};
+
+enum cxd2880_ts_clock_mode {
+	CXD2880_TS_CLOCK_FULL = 0,
+	CXD2880_TS_CLOCK_HALF = 1,
+};
+
+/* Nominal rates used to name the two serial clock selections. */
+#define CXD2880_TS_CLOCK_FULL_HZ 27000000U
+#define CXD2880_TS_CLOCK_HALF_HZ 13500000U
+
+struct cxd2880_ts_config {
+	uint32_t fields;			/* CXD2880_TS_FIELD_* */
+
+	/* TS pin. */
+	unsigned int pin_current;		/* 0..0x3f */
+	int pin_pullup_manual;			/* 0 or 1 */
+	unsigned int pin_pullup;		/* 0..0x3f */
+	int pin_output_enable;			/* drive the TS pin explicitly */
+	int pin_high;				/* 0 low, 1 high */
+
+	/* Clocks. */
+	enum cxd2880_ts_clock_mode clock_mode;
+	unsigned int byte_clock_manual;		/* 0..0xff */
+
+	/* Packet formatting and host signalling. */
+	unsigned int packet_gap;		/* 0..7 */
+	int backwards_compatible;		/* 0 or 1 */
+	unsigned int pwm;			/* 0..0x1000 */
+	uint16_t interrupt;			/* interrupt mask */
+
+	/* TS buffer thresholds, 11 bits each. */
+	unsigned int buf_almost_empty;
+	unsigned int buf_almost_full;
+	unsigned int buf_read_ready;
+
+	struct cxd2880_ts_pid_filter pid_filter;
+};
+
+/*
+ * cxd2880_ts_config_get - read the current TS output configuration.
+ *
+ * Register-backed knobs are read back from the chip; the clock selectors and
+ * backwards-compatible mode come from the tuner state. @cfg->fields is set to
+ * CXD2880_TS_FIELD_ALL on success.
+ */
+int cxd2880_ts_config_get(struct cxd2880_dev *dev,
+			  struct cxd2880_ts_config *cfg);
+
+/*
+ * cxd2880_ts_config_set - apply the fields named in @cfg->fields.
+ *
+ * All values are range-checked before the first register is written, so a bad
+ * value leaves the chip untouched. Fields that the current interface cannot
+ * program (for example the parallel TS pin level on SPI) return -ENOTTY.
+ * Unknown field bits return -EINVAL. Setting an empty field set is an error.
+ */
+int cxd2880_ts_config_set(struct cxd2880_dev *dev,
+			  const struct cxd2880_ts_config *cfg);
 
 /* Carrier offset of the current tune, in Hz. */
 int cxd2880_read_carrier_offset(struct cxd2880_dev *dev, int32_t *offset_hz);

@@ -21,6 +21,7 @@
 #include "cxd2880_checkpoint.h"
 #include "cxd2880_diag.h"
 #include "cxd2880_stats.h"
+#include "cxd2880_tscfg.h"
 #include "cli_parse.h"
 
 #define DEFAULT_BW_HZ 8000000U
@@ -49,6 +50,7 @@ static void usage(FILE *f)
 "       cxd2880 cpucmd --cmd HEX [--json]\n"
 "       cxd2880 lna [--off-on N --on-off N | --default]\n"
 "       cxd2880 tsraw --freq HZ [--seconds N] [--out FILE]\n"
+"       cxd2880 tsconfig [--show] [--pid N ...] [options]\n"
 "\n"
 "  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: scan)\n"
 "  -c, --cs N             chip select on --bus (default: scan the bus)\n"
@@ -1146,6 +1148,332 @@ fail:
 	return 1;
 }
 
+static void tsconfig_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 tsconfig [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -c, --cs N             chip select on --bus\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --show             print the current configuration (default)\n"
+"      --pin-current N    TS pin current, 0..0x3f\n"
+"      --pin-pullup N     TS pin pull-up, 0..0x3f\n"
+"      --pin-pullup-manual / --no-pin-pullup-manual\n"
+"      --pin-high / --pin-low\n"
+"                         drive the parallel TS pin (not on SPI)\n"
+"      --tsclock-hz HZ    full/half, 27000000 or 13500000\n"
+"      --byte-clock N     manual byte clock, 0..0xff\n"
+"      --packet-gap N     TS packet gap, 0..7\n"
+"      --backwards / --no-backwards\n"
+"      --pwm N            PWM value, 0..0x1000\n"
+"      --interrupt MASK   interrupt mask, 0..0xffff\n"
+"      --buf-almost-empty N   TS buffer threshold, 0..0x7ff\n"
+"      --buf-almost-full N    TS buffer threshold, 0..0x7ff\n"
+"      --buf-read-ready N     TS buffer threshold, 0..0x7ff\n"
+"      --pid N            add a PID to the filter (repeatable, max 16)\n"
+"      --negative         drop the listed PIDs instead of passing them\n"
+"      --json             print one JSON object\n"
+"  -q, --quiet            no status output\n"
+"  -h, --help             this text\n"
+"\n"
+"Applies the requested knobs, then reads the chip back and prints the\n"
+"resulting configuration. A PID list longer than 16 entries is an error, not\n"
+"a silent truncation. The parallel TS pin level is not programmable over SPI.\n");
+}
+
+static int tsconfig_range(const char *name, const char *text, uint32_t min,
+			  uint32_t max, uint32_t *out)
+{
+	int ret = cxd2880_tscfg_parse_u32(text, min, max, out);
+
+	if (ret) {
+		if (ret == -ERANGE)
+			fprintf(stderr, "cxd2880: %s out of range: '%s'\n",
+				name, text);
+		else
+			fprintf(stderr, "cxd2880: bad %s '%s'\n", name, text);
+	}
+	return ret;
+}
+
+static int tsconfig_main(int argc, char **argv)
+{
+	enum {
+		OPT_SPEED = 1000,
+		OPT_JSON,
+		OPT_SHOW,
+		OPT_PIN_CURRENT,
+		OPT_PIN_PULLUP,
+		OPT_PIN_PULLUP_MANUAL,
+		OPT_NO_PIN_PULLUP_MANUAL,
+		OPT_PIN_HIGH,
+		OPT_PIN_LOW,
+		OPT_TSCLOCK,
+		OPT_BYTE_CLOCK,
+		OPT_PACKET_GAP,
+		OPT_BACKWARDS,
+		OPT_NO_BACKWARDS,
+		OPT_PWM,
+		OPT_INTERRUPT,
+		OPT_BUF_EMPTY,
+		OPT_BUF_FULL,
+		OPT_BUF_RRDY,
+		OPT_PID,
+		OPT_NEGATIVE,
+	};
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "speed", required_argument, NULL, OPT_SPEED },
+		{ "json", no_argument, NULL, OPT_JSON },
+		{ "show", no_argument, NULL, OPT_SHOW },
+		{ "pin-current", required_argument, NULL, OPT_PIN_CURRENT },
+		{ "pin-pullup", required_argument, NULL, OPT_PIN_PULLUP },
+		{ "pin-pullup-manual", no_argument, NULL, OPT_PIN_PULLUP_MANUAL },
+		{ "no-pin-pullup-manual", no_argument, NULL,
+		  OPT_NO_PIN_PULLUP_MANUAL },
+		{ "pin-high", no_argument, NULL, OPT_PIN_HIGH },
+		{ "pin-low", no_argument, NULL, OPT_PIN_LOW },
+		{ "tsclock-hz", required_argument, NULL, OPT_TSCLOCK },
+		{ "byte-clock", required_argument, NULL, OPT_BYTE_CLOCK },
+		{ "packet-gap", required_argument, NULL, OPT_PACKET_GAP },
+		{ "backwards", no_argument, NULL, OPT_BACKWARDS },
+		{ "no-backwards", no_argument, NULL, OPT_NO_BACKWARDS },
+		{ "pwm", required_argument, NULL, OPT_PWM },
+		{ "interrupt", required_argument, NULL, OPT_INTERRUPT },
+		{ "buf-almost-empty", required_argument, NULL, OPT_BUF_EMPTY },
+		{ "buf-almost-full", required_argument, NULL, OPT_BUF_FULL },
+		{ "buf-read-ready", required_argument, NULL, OPT_BUF_RRDY },
+		{ "pid", required_argument, NULL, OPT_PID },
+		{ "negative", no_argument, NULL, OPT_NEGATIVE },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	const char *bus = NULL;
+	int cs = -1, quiet = 0, json = 0, show = 0, negative = 0;
+	int have_negative = 0;
+	uint32_t speed = DEFAULT_SPEED_HZ, value;
+	uint16_t pids[CXD2880_TS_PID_SLOTS];
+	size_t npids = 0;
+	struct cxd2880_ts_config cfg;
+	struct cxd2880_dev *dev = NULL;
+	char path[256];
+	char out[4096];
+	int opt, ret;
+
+	memset(&cfg, 0, sizeof(cfg));
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:qh", opts, NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			bus = optarg;
+			break;
+		case 'c':
+			cs = atoi(optarg);
+			break;
+		case 'q':
+			quiet = 1;
+			break;
+		case 'h':
+			tsconfig_usage(stdout);
+			return 0;
+		case OPT_SPEED:
+			speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case OPT_JSON:
+			json = 1;
+			break;
+		case OPT_SHOW:
+			show = 1;
+			break;
+		case OPT_PIN_CURRENT:
+			if (tsconfig_range("--pin-current", optarg, 0, 0x3f,
+					   &value))
+				return 2;
+			cfg.pin_current = value;
+			cfg.fields |= CXD2880_TS_FIELD_PIN_CURRENT;
+			break;
+		case OPT_PIN_PULLUP:
+			if (tsconfig_range("--pin-pullup", optarg, 0, 0x3f,
+					   &value))
+				return 2;
+			cfg.pin_pullup = value;
+			cfg.fields |= CXD2880_TS_FIELD_PIN_PULLUP;
+			break;
+		case OPT_PIN_PULLUP_MANUAL:
+			cfg.pin_pullup_manual = 1;
+			cfg.fields |= CXD2880_TS_FIELD_PIN_PULLUP_MANUAL;
+			break;
+		case OPT_NO_PIN_PULLUP_MANUAL:
+			cfg.pin_pullup_manual = 0;
+			cfg.fields |= CXD2880_TS_FIELD_PIN_PULLUP_MANUAL;
+			break;
+		case OPT_PIN_HIGH:
+			cfg.pin_output_enable = 1;
+			cfg.pin_high = 1;
+			cfg.fields |= CXD2880_TS_FIELD_PIN_LEVEL;
+			break;
+		case OPT_PIN_LOW:
+			cfg.pin_output_enable = 1;
+			cfg.pin_high = 0;
+			cfg.fields |= CXD2880_TS_FIELD_PIN_LEVEL;
+			break;
+		case OPT_TSCLOCK:
+			ret = cxd2880_tscfg_parse_clock(optarg, &cfg.clock_mode);
+			if (ret) {
+				fprintf(stderr,
+					"cxd2880: bad --tsclock-hz '%s' (use full, half, 27000000 or 13500000)\n",
+					optarg);
+				return 2;
+			}
+			cfg.fields |= CXD2880_TS_FIELD_CLOCK_MODE;
+			break;
+		case OPT_BYTE_CLOCK:
+			if (tsconfig_range("--byte-clock", optarg, 0, 0xff,
+					   &value))
+				return 2;
+			cfg.byte_clock_manual = value;
+			cfg.fields |= CXD2880_TS_FIELD_BYTE_CLOCK;
+			break;
+		case OPT_PACKET_GAP:
+			if (tsconfig_range("--packet-gap", optarg, 0, 7,
+					   &value))
+				return 2;
+			cfg.packet_gap = value;
+			cfg.fields |= CXD2880_TS_FIELD_PACKET_GAP;
+			break;
+		case OPT_BACKWARDS:
+			cfg.backwards_compatible = 1;
+			cfg.fields |= CXD2880_TS_FIELD_BACKWARDS_COMPATIBLE;
+			break;
+		case OPT_NO_BACKWARDS:
+			cfg.backwards_compatible = 0;
+			cfg.fields |= CXD2880_TS_FIELD_BACKWARDS_COMPATIBLE;
+			break;
+		case OPT_PWM:
+			if (tsconfig_range("--pwm", optarg, 0, 0x1000, &value))
+				return 2;
+			cfg.pwm = value;
+			cfg.fields |= CXD2880_TS_FIELD_PWM;
+			break;
+		case OPT_INTERRUPT:
+			if (tsconfig_range("--interrupt", optarg, 0, 0xffff,
+					   &value))
+				return 2;
+			cfg.interrupt = (uint16_t)value;
+			cfg.fields |= CXD2880_TS_FIELD_INTERRUPT;
+			break;
+		case OPT_BUF_EMPTY:
+			if (tsconfig_range("--buf-almost-empty", optarg, 0,
+					   0x7ff, &value))
+				return 2;
+			cfg.buf_almost_empty = value;
+			cfg.fields |= CXD2880_TS_FIELD_BUF_ALMOST_EMPTY;
+			break;
+		case OPT_BUF_FULL:
+			if (tsconfig_range("--buf-almost-full", optarg, 0,
+					   0x7ff, &value))
+				return 2;
+			cfg.buf_almost_full = value;
+			cfg.fields |= CXD2880_TS_FIELD_BUF_ALMOST_FULL;
+			break;
+		case OPT_BUF_RRDY:
+			if (tsconfig_range("--buf-read-ready", optarg, 0,
+					   0x7ff, &value))
+				return 2;
+			cfg.buf_read_ready = value;
+			cfg.fields |= CXD2880_TS_FIELD_BUF_READ_READY;
+			break;
+		case OPT_PID:
+			if (npids >= CXD2880_TS_PID_SLOTS) {
+				fprintf(stderr,
+					"cxd2880: at most %d PIDs fit in the hardware filter\n",
+					CXD2880_TS_PID_SLOTS);
+				return 2;
+			}
+			if (cxd2880_tscfg_parse_pid(optarg, &pids[npids])) {
+				fprintf(stderr, "cxd2880: bad --pid '%s'\n",
+					optarg);
+				return 2;
+			}
+			npids++;
+			break;
+		case OPT_NEGATIVE:
+			negative = 1;
+			have_negative = 1;
+			break;
+		default:
+			tsconfig_usage(stderr);
+			return 2;
+		}
+	}
+
+	if (have_negative && npids == 0) {
+		fprintf(stderr,
+			"cxd2880: --negative needs at least one --pid\n");
+		return 2;
+	}
+
+	if (npids) {
+		size_t i;
+
+		cfg.pid_filter.negative = negative;
+		cfg.pid_filter.count = npids;
+		for (i = 0; i < npids; i++) {
+			cfg.pid_filter.pid[i].pid = pids[i];
+			cfg.pid_filter.pid[i].enabled = 1;
+		}
+		cfg.fields |= CXD2880_TS_FIELD_PID_FILTER;
+	}
+
+	/* Nothing to change means show the current configuration. */
+	if (!cfg.fields)
+		show = 1;
+
+	ret = diag_open(bus, cs, speed, &dev, path, sizeof(path));
+	if (ret)
+		return 1;
+
+	if (!quiet)
+		fprintf(stderr, "cxd2880: tsconfig on %s%s\n", path,
+			show ? " (show)" : "");
+
+	if (cfg.fields) {
+		ret = cxd2880_ts_config_set(dev, &cfg);
+		if (ret) {
+			fprintf(stderr, "cxd2880: tsconfig: %s\n",
+				cxd2880_strerror(ret));
+			cxd2880_close(dev);
+			return 1;
+		}
+	}
+
+	ret = cxd2880_ts_config_get(dev, &cfg);
+	if (ret) {
+		fprintf(stderr, "cxd2880: tsconfig read: %s\n",
+			cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+
+	if (json)
+		ret = cxd2880_tscfg_format_json(&cfg, out, sizeof(out));
+	else
+		ret = cxd2880_tscfg_format_table(&cfg, out, sizeof(out));
+	if (ret) {
+		fprintf(stderr, "cxd2880: format: %s\n", cxd2880_strerror(ret));
+		cxd2880_close(dev);
+		return 1;
+	}
+
+	fputs(out, stdout);
+	cxd2880_close(dev);
+	return 0;
+}
+
 struct scan_opts {
 	const char *bus;
 	int cs;
@@ -1932,6 +2260,8 @@ int main(int argc, char **argv)
 		return lna_main(argc - 1, argv + 1);
 	if (argc > 1 && !strcmp(argv[1], "tsraw"))
 		return tsraw_main(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "tsconfig"))
+		return tsconfig_main(argc - 1, argv + 1);
 
 
 	static const struct option options[] = {
