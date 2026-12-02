@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * cxd2880_stats.h - internal statistics helpers.
+ *
+ * cxd2880_get_stats() is declared in the public header. The formatters are
+ * internal to the library and the CLI, and are pure functions so they can be
+ * unit-tested without a tuner.
+ */
+
+#ifndef CXD2880_STATS_H
+#define CXD2880_STATS_H
+
+#include <stddef.h>
+
+#include "cxd2880.h"
+
+/*
+ * cxd2880_stats_format_json - render @stats as one compact JSON object.
+ * @buf: destination, always NUL-terminated on success.
+ * @len: size of @buf.
+ *
+ * Return: 0 on success, -EINVAL on a bad argument, -ENOSPC when @buf is too
+ * small.
+ */
+int cxd2880_stats_format_json(const struct cxd2880_stats *stats,
+			      char *buf, size_t len);
+
+/*
+ * cxd2880_stats_format_table - render @stats as human-readable key/value
+ * lines, one field per line, newline terminated.
+ *
+ * Return: 0 on success, -EINVAL on a bad argument, -ENOSPC when @buf is too
+ * small.
+ */
+int cxd2880_stats_format_table(const struct cxd2880_stats *stats,
+			       char *buf, size_t len);
+
+#endif /* CXD2880_STATS_H */

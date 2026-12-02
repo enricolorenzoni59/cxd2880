@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * cxd2880_priv.h - private device state shared by the library modules.
+ *
+ * The public header only forward-declares struct cxd2880_dev. The modules
+ * that need the tuner handle (the device lifecycle, the stats snapshot and
+ * the scan engine) include this header instead.
+ */
+
+#ifndef CXD2880_PRIV_H
+#define CXD2880_PRIV_H
+
+#include <stdint.h>
+
+#include "cxd2880.h"
+#include "cxd2880_io.h"
+#include "cxd2880_spidev.h"
+#include "cxd2880_tnrdmd.h"
+#include "cxd2880_tnrdmd_dvbt.h"
+#include "cxd2880_tnrdmd_dvbt2.h"
+
+struct cxd2880_dev {
+	struct cxd2880_spidev sp;
+	struct cxd2880_io io;
+	struct cxd2880_tnrdmd tnr;
+	struct cxd2880_dvbt_tune_param dvbt;
+	struct cxd2880_dvbt2_tune_param dvbt2;
+	uint32_t freq_hz;
+	uint32_t bw_hz;
+	enum cxd2880_std std;
+	int ts_started;
+	volatile int scan_cancel;
+};
+
+#endif /* CXD2880_PRIV_H */

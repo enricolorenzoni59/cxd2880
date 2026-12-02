@@ -62,7 +62,8 @@ CORE_SRCS = \
 
 CORE_OBJS = $(addprefix $(BUILD)/,$(notdir $(CORE_SRCS:.c=.o)))
 LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o \
-	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o $(CORE_OBJS)
+	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o \
+	$(BUILD)/cxd2880_stats.o $(CORE_OBJS)
 DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
@@ -117,12 +118,15 @@ $(BUILD)/%.o: src/%.c | $(BUILD)
 $(BUILD)/%.o: ../kmod/%.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
 
-check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint
+check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
+	$(BUILD)/test_stats
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_checkpoint
+	./$(BUILD)/test_stats
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/libcxd2880.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_stats.c
 
 $(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
@@ -132,6 +136,9 @@ $(BUILD)/test_psi: tests/test_psi.c src/cxd2880_psi.c | $(BUILD)
 
 $(BUILD)/test_checkpoint: tests/test_checkpoint.c src/cxd2880_checkpoint.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_stats: tests/test_stats.c src/cxd2880_stats.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -DCXD2880_STATS_FORMAT_ONLY -o $@ $^
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR) \
