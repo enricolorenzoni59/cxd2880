@@ -22,7 +22,7 @@ values, the `cxd2880/` sysfs snapshot, and the debugfs files `status`,
 | DVB-T monitors | partial | spectrum-sense inversion, side-by-side kernel comparison |
 | DVB-T2 monitors | partial | multi-PLP validation, L1 post/BB header/PLP error |
 | Diagnostics | partial | I/Q capture, `status_fast`, log level |
-| TS output configuration | blocked | depends on `userspace-tscfg`, not this branch |
+| TS output configuration | done | `cxd2880_ts_config_get/set`, `tsconfig` |
 | Performance target | blocked | local mux is 24.7 Mbit/s, 35 Mbit/s source unavailable |
 | Blind scan | done | multi-PLP and kernel-driver comparison |
 | Robustness and CI | partial | automated fault injection, active workflow |
@@ -79,8 +79,8 @@ local mux is 24.7 Mbit/s. A 10-minute clean run is the longest soak recorded.
 | P1. DVB-T monitors | `cxd2880_read_status()`, `cxd2880_get_stats()`, `cxd2880_read_signal()`, `cxd2880_read_carrier_offset()` | status, `--stats`, `--json` | partial | Sync, TS lock, mode/guard, TPS/cell ID, carrier offset, SNR, signal percentage, sampling offset, packet errors and pre/post BER are present. Spectrum-sense inversion is not exposed and there is no recorded side-by-side kernel comparison. |
 | P2. DVB-T2 monitors | `cxd2880_get_stats()` with the DVB-T2 block | status, `--json` | partial | L1 pre (cell/network ID), version, OFDM mode/guard, data PLPs, active PLP, QAM, code rate, profile, in-band TS rate and L1-change flag are read. L1 post, BB header and PLP error counters are not; multi-PLP operation is not validated on hardware. |
 | P3. RF, signal and LNA | `cxd2880_read_rf_level()`, `cxd2880_read_signal()`, `cxd2880_set_lna_thresholds()`, `cxd2880_reset_lna_thresholds()` | `lna`, `--rf-level`, `--min-rf` | partial | RF level in 0.001 dBm after tune2, SSI percentage and the LNA air-table override/read/reset match the kernel debugfs intent. RF compensation is not exposed; the RSSI gate is a userspace extension. |
-| P4. TS output configuration | none on this branch | none | blocked | TS pin level, clock mode/frequency, byte clock, packet gap and buffer thresholds come from `cxd2880_tnrdmd` in the kernel core but are not wired into the userspace API here. The work is on the separate `userspace-tscfg` branch. |
-| P5. PID filter parity | `cxd2880_set_pid_filter()`, `cxd2880_clear_pid_filter()` | `--pid`, `--negative` | partial | All 16 hardware slots, positive and negative filters, and exact PID selection on hardware (`--pid 0`). Reconfiguration during a stream works through the same call but is not tested under load; there are no per-PID counters and no software fallback above 16 entries. |
+| P4. TS output configuration | `cxd2880_ts_config_get/set()` | `tsconfig` | done | Pin current/pull-up/level, clock mode/frequency, byte clock, packet gap, backwards-compatible mode, PWM, interrupt and buffer thresholds are wired. Parallel pin level returns `ENOTTY` over SPI. |
+| P5. PID filter parity | `cxd2880_set_pid_filter()`, `cxd2880_clear_pid_filter()`, `cxd2880_get_pid_filter()` | `--pid`, `--negative`, `tsconfig` | partial | All 16 hardware slots, positive and negative filters, read-back and exact PID selection on hardware. A list above 16 entries returns `E2BIG`; reconfiguration during a stream is not yet tested under load, and there are no per-PID counters. |
 | P6. Power management | `cxd2880_sleep()`, `cxd2880_wake()`, close-time sleep | automatic on close | partial | Sleep, wake, re-init and close behaviour are implemented and covered by lifecycle tests. There is no idle timeout and no CLI flag for a delayed sleep. |
 | P7. Error counters and statistics | `struct cxd2880_stats`, `cxd2880_get_stats()` | `--stats`, status JSON | partial | Pre/post BER, block errors, PER, packet errors, SNR and offsets are read on demand with per-field validity. DVB-T periods use the ported kernel values; DVB-T2 uses the conservative fallback until the L1-derived periods are ported. No noisy-mux comparison against the kernel driver is recorded. |
 | P8. Diagnostics parity | `cxd2880_chip_id()`, `cxd2880_reg_read/write()`, `cxd2880_cpu_command()`, LNA calls, `struct cxd2880_ts_stats` | `regs`, `cpucmd`, `lna`, `tsraw`, `status` | partial | Chip ID, bounded register read/write (16-byte writes, 256-byte bank), CPU mailbox with 32-byte result, LNA, raw pre-filter TS and TS buffer counters exist. I/Q capture (`iqcap`), `status_fast` and log levels are missing. |
@@ -106,8 +106,8 @@ not a parity requirement.
 
 ## Known gaps and blocked items
 
-- **I/Q capture** (`iqcap`) has no userspace API or CLI.
-- **TS output configuration** (P4) is on `userspace-tscfg`, not this branch.
+- **I/Q capture** (`iqcap`) has no userspace API or CLI yet; it is the last
+  kernel diagnostic gap.
 - **DVB-T2 multi-PLP** discovery exists but has not been validated on a
   multi-PLP mux.
 - **35 Mbit/s and 24-hour soak** are blocked on the local antenna, not by the

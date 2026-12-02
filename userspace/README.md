@@ -98,12 +98,14 @@ from `cxd2880_get_stats()` in the library.
 cxd2880 regs --bus spi1.0 --target sys --bank 0 --addr 0xfd --len 1
 cxd2880 cpucmd --bus spi1.0 --cmd 0x1234 --json
 cxd2880 lna --bus spi1.0
+cxd2880 tsconfig --bus spi1.0 --show
 cxd2880 tsraw --bus spi1.0 --freq 602M --seconds 5 --out raw.ts
 ```
 
 `regs` reads or writes (up to 16 bytes) one register bank; `cpucmd` runs one
 internal-CPU mailbox command and prints the 32-byte result; `lna` reads or
-sets the LNA threshold pair; `tsraw` streams the pre-PID-filter TS. The stream
+sets the LNA threshold pair; `tsconfig` shows or changes TS pin/clock/buffer
+and PID-filter settings; `tsraw` streams the pre-PID-filter TS. The stream
 and `tsraw` summaries also report the TS buffer counters: starts, packets,
 overflow, underflow, info/read errors and maximum backlog.
 
