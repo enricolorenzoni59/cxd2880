@@ -229,5 +229,62 @@ for offset in range(0, len(data), 188 * 16):
         self.assertTrue(kmsg.lost)
 
 
+
+class CaptureCriteriaTests(unittest.TestCase):
+    def clean(self, **transport):
+        counts = {key: 0 for key in ("sync_errors", "malformed_packets",
+                                     "transport_errors", "continuity_errors",
+                                     "pcr_gaps_over_200ms",
+                                     "signalled_discontinuities")}
+        counts["pcr_samples"] = 1
+        counts.update(transport)
+        return counts
+
+    def delta(self, **counters):
+        counts = {key: 0 for key in qualify.TS_ERRORS}
+        counts["pkts"] = 1000
+        counts.update(counters)
+        return counts
+
+    def test_upstream_discontinuities_do_not_fail_the_capture(self):
+        # A 24 h soak: the mux announced nine discontinuities and the CC
+        # jumped fifteen times, with nothing on our side moving.
+        transport = self.clean(continuity_errors=15,
+                               signalled_discontinuities=9)
+        failures = qualify.capture_failures(
+            transport, self.delta(), lock_samples=1000, unlocked_samples=0,
+            error=None)
+        self.assertEqual(failures, [])
+
+    def test_continuity_errors_past_the_limit_fail(self):
+        transport = self.clean(
+            continuity_errors=qualify.CONTINUITY_ERROR_LIMIT + 1)
+        failures = qualify.capture_failures(
+            transport, self.delta(), lock_samples=1000, unlocked_samples=0,
+            error=None)
+        self.assertTrue(any("continuity_errors" in f for f in failures),
+                        failures)
+
+    def test_continuity_errors_at_the_limit_pass(self):
+        transport = self.clean(
+            continuity_errors=qualify.CONTINUITY_ERROR_LIMIT)
+        failures = qualify.capture_failures(
+            transport, self.delta(), lock_samples=1000, unlocked_samples=0,
+            error=None)
+        self.assertEqual(failures, [])
+
+    def test_transport_stream_drops_still_fail(self):
+        failures = qualify.capture_failures(
+            self.clean(), self.delta(overflow=1), lock_samples=1000,
+            unlocked_samples=0, error=None)
+        self.assertTrue(any("overflow" in f for f in failures), failures)
+
+    def test_pcr_gaps_still_fail(self):
+        failures = qualify.capture_failures(
+            self.clean(pcr_gaps_over_200ms=1), self.delta(),
+            lock_samples=1000, unlocked_samples=0, error=None)
+        self.assertTrue(any("pcr_gaps" in f for f in failures), failures)
+
 if __name__ == "__main__":
     unittest.main()
+

@@ -21,6 +21,8 @@ TS_SIZE = 188
 PCR_HZ = 27_000_000
 PCR_WRAP = (1 << 33) * 300
 TS_ERRORS = ("clear_err", "info_err", "read_err", "overflow", "underflow")
+# Continuity jumps are bounded, not forbidden: the multiplex makes them.
+CONTINUITY_ERROR_LIMIT = 100
 TS_COUNTERS = ("starts", "pkts", *TS_ERRORS)
 
 
@@ -227,6 +229,42 @@ def capture_stream(command_for_output):
                 stop_capture(process)
 
 
+def capture_failures(transport, ts_delta, lock_samples, unlocked_samples,
+                     error):
+    """What makes a capture fail: our losses, or a stream too broken to use.
+
+    A multiplex can announce a discontinuity in the adaptation field, or jump
+    the continuity counter without announcing it: neither proves that the
+    receiver lost a packet, and a 24 h capture of 1.12 billion packets with
+    fifteen of them is a broadcaster-side event. Signalled discontinuities
+    are informational; continuity errors are bounded instead, so a stream
+    that is falling apart still fails. What does prove a loss on our side is
+    checked on its own: the demod packet errors and the TS ring's drops.
+    """
+    failures = []
+    if error:
+        failures.append(error)
+    if not lock_samples or unlocked_samples:
+        failures.append("transport lock was unavailable during capture")
+    if not transport["pcr_samples"]:
+        failures.append("no PCR timestamps observed")
+    for counter in ("sync_errors", "malformed_packets", "transport_errors",
+                    "pcr_gaps_over_200ms"):
+        if transport[counter]:
+            failures.append(f"{counter}={transport[counter]}")
+    if transport["continuity_errors"] > CONTINUITY_ERROR_LIMIT:
+        failures.append(
+            f"continuity_errors={transport['continuity_errors']}"
+            f" > {CONTINUITY_ERROR_LIMIT}")
+    for counter in TS_ERRORS:
+        if ts_delta[counter]:
+            failures.append(f"TS {counter} increased by {ts_delta[counter]}")
+    if ts_delta["pkts"] == 0:
+        failures.append("TS packet counter did not advance")
+
+    return failures
+
+
 def capture(command_for_output, seconds, ts_file, status_file, sample_kernel):
     analyzer = TransportStats()
     before = read_fields(ts_file)
@@ -272,23 +310,8 @@ def capture(command_for_output, seconds, ts_file, status_file, sample_kernel):
 
     transport = analyzer.result(elapsed)
     ts_delta = ts_counter_delta(before, after)
-    failures = []
-    if error:
-        failures.append(error)
-    if not lock_samples or unlocked_samples:
-        failures.append("transport lock was unavailable during capture")
-    if not transport["pcr_samples"]:
-        failures.append("no PCR timestamps observed")
-    for counter in ("sync_errors", "malformed_packets", "transport_errors",
-                    "continuity_errors", "pcr_gaps_over_200ms",
-                    "signalled_discontinuities"):
-        if transport[counter]:
-            failures.append(f"{counter}={transport[counter]}")
-    for counter in TS_ERRORS:
-        if ts_delta[counter]:
-            failures.append(f"TS {counter} increased by {ts_delta[counter]}")
-    if ts_delta["pkts"] == 0:
-        failures.append("TS packet counter did not advance")
+    failures = capture_failures(transport, ts_delta, lock_samples,
+                               unlocked_samples, error)
 
     return {
         "passed": not failures,
@@ -296,6 +319,7 @@ def capture(command_for_output, seconds, ts_file, status_file, sample_kernel):
         "error": error,
         "failures": failures,
         "seconds": round(elapsed, 3),
+        "continuity_error_limit": CONTINUITY_ERROR_LIMIT,
         "transport": transport,
         "lock_samples": lock_samples,
         "unlocked_samples": unlocked_samples,
