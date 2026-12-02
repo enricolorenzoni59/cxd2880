@@ -16,6 +16,7 @@
 
 #include "cxd2880_dvbt.h"
 #include "cxd2880_dvbt2.h"
+#include "cxd2880_err.h"
 #include "cxd2880_stats.h"
 
 #ifndef CXD2880_STATS_FORMAT_ONLY
@@ -347,6 +348,26 @@ int cxd2880_stats_format_json(const struct cxd2880_stats *stats,
 	sb_printf(&sb, ",\"packet_errors_valid\":%d",
 		  stats->packet_errors_valid ? 1 : 0);
 
+	sb_puts(&sb, ",\"errors\":{\"pre_bit_errors\":");
+	json_opt_u32(&sb, stats->pre_bit_errors, stats->pre_bit_valid);
+	sb_puts(&sb, ",\"pre_bit_total\":");
+	json_opt_u32(&sb, stats->pre_bit_total, stats->pre_bit_valid);
+	sb_puts(&sb, ",\"post_bit_errors\":");
+	json_opt_u32(&sb, stats->post_bit_errors, stats->post_bit_valid);
+	sb_puts(&sb, ",\"post_bit_total\":");
+	json_opt_u32(&sb, stats->post_bit_total, stats->post_bit_valid);
+	sb_puts(&sb, ",\"block_errors\":");
+	json_opt_u32(&sb, stats->block_errors, stats->block_valid);
+	sb_puts(&sb, ",\"block_total\":");
+	json_opt_u32(&sb, stats->block_total, stats->block_valid);
+	sb_puts(&sb, ",\"pre_ber_ppb\":");
+	json_opt_u32(&sb, stats->pre_ber_ppb, stats->pre_ber_valid);
+	sb_puts(&sb, ",\"post_ber_ppb\":");
+	json_opt_u32(&sb, stats->post_ber_ppb, stats->post_ber_valid);
+	sb_puts(&sb, ",\"per_ppb\":");
+	json_opt_u32(&sb, stats->per_ppb, stats->per_valid);
+	sb_puts(&sb, "}");
+
 	if (stats->system == CXD2880_DVBT) {
 		sb_puts(&sb, ",\"dvbt\":{\"cell_id\":");
 		json_opt_int(&sb, stats->dvbt_cell_id);
@@ -414,6 +435,29 @@ static void table_int(struct sbuf *sb, const char *key, int v)
 		sb_printf(sb, "%-20s %d\n", key, v);
 }
 
+static void table_ratio(struct sbuf *sb, const char *key, uint32_t errors,
+			uint32_t total, int valid)
+{
+	if (valid)
+		sb_printf(sb, "%-20s %lu / %lu\n", key,
+			  (unsigned long)errors, (unsigned long)total);
+	else
+		table_line(sb, key, "n/a");
+}
+
+static void table_ber(struct sbuf *sb, const char *key, uint32_t ppb,
+		      int valid)
+{
+	char tmp[64];
+
+	if (valid) {
+		snprintf(tmp, sizeof(tmp), "%.3e", ppb / 1e9);
+		table_line(sb, key, tmp);
+	} else {
+		table_line(sb, key, "n/a");
+	}
+}
+
 static void table_name(struct sbuf *sb, const char *key, const char *name)
 {
 	table_line(sb, key, name ? name : "n/a");
@@ -463,6 +507,17 @@ int cxd2880_stats_format_table(const struct cxd2880_stats *stats,
 	} else {
 		table_line(&sb, "Packet errors", "n/a");
 	}
+	table_ratio(&sb, "Pre-bit errors", stats->pre_bit_errors,
+		    stats->pre_bit_total, stats->pre_bit_valid);
+	table_ber(&sb, "Pre-bit BER", stats->pre_ber_ppb,
+		  stats->pre_ber_valid);
+	table_ratio(&sb, "Post-bit errors", stats->post_bit_errors,
+		    stats->post_bit_total, stats->post_bit_valid);
+	table_ber(&sb, "Post-bit BER", stats->post_ber_ppb,
+		  stats->post_ber_valid);
+	table_ratio(&sb, "Block errors", stats->block_errors,
+		    stats->block_total, stats->block_valid);
+	table_ber(&sb, "PER", stats->per_ppb, stats->per_valid);
 
 	if (stats->system == CXD2880_DVBT) {
 		table_int(&sb, "Cell ID", stats->dvbt_cell_id);
@@ -612,6 +667,57 @@ static int stats_read_packet_errors(struct cxd2880_dev *dev,
 	return 0;
 }
 
+/* errors / total as parts per billion, rounded. */
+static uint32_t stats_ratio_ppb(uint32_t errors, uint32_t total)
+{
+	return (uint32_t)(((uint64_t)errors * 1000000000ULL + total / 2) /
+			  total);
+}
+
+/*
+ * One measurement period of error counters. A counter that is not ready
+ * leaves its fields invalid instead of failing the snapshot.
+ */
+static void stats_read_error_counters(struct cxd2880_dev *dev,
+				      struct cxd2880_stats *s)
+{
+	struct cxd2880_err_counters c;
+
+	if (cxd2880_err_read(dev, &c))
+		return;
+
+	if (c.pre_bit_valid) {
+		s->pre_bit_errors = c.pre_bit_errors;
+		s->pre_bit_total = c.pre_bit_total;
+		s->pre_bit_valid = 1;
+		if (c.pre_bit_total) {
+			s->pre_ber_ppb = stats_ratio_ppb(c.pre_bit_errors,
+							 c.pre_bit_total);
+			s->pre_ber_valid = 1;
+		}
+	}
+	if (c.post_bit_valid) {
+		s->post_bit_errors = c.post_bit_errors;
+		s->post_bit_total = c.post_bit_total;
+		s->post_bit_valid = 1;
+		if (c.post_bit_total) {
+			s->post_ber_ppb = stats_ratio_ppb(c.post_bit_errors,
+							  c.post_bit_total);
+			s->post_ber_valid = 1;
+		}
+	}
+	if (c.block_valid) {
+		s->block_errors = c.block_errors;
+		s->block_total = c.block_total;
+		s->block_valid = 1;
+		if (c.block_total) {
+			s->per_ppb = stats_ratio_ppb(c.block_errors,
+						     c.block_total);
+			s->per_valid = 1;
+		}
+	}
+}
+
 static int stats_read_dvbt(struct cxd2880_dev *dev, struct cxd2880_stats *s)
 {
 	struct cxd2880_dvbt_tpsinfo tps;
@@ -643,7 +749,11 @@ static int stats_read_dvbt(struct cxd2880_dev *dev, struct cxd2880_stats *s)
 	ret = stats_read_sampling(dev, s);
 	if (ret)
 		return ret;
-	return stats_read_packet_errors(dev, s);
+	ret = stats_read_packet_errors(dev, s);
+	if (ret)
+		return ret;
+	stats_read_error_counters(dev, s);
+	return 0;
 }
 
 static int stats_read_dvbt2(struct cxd2880_dev *dev, struct cxd2880_stats *s)
@@ -731,7 +841,11 @@ static int stats_read_dvbt2(struct cxd2880_dev *dev, struct cxd2880_stats *s)
 	ret = stats_read_sampling(dev, s);
 	if (ret)
 		return ret;
-	return stats_read_packet_errors(dev, s);
+	ret = stats_read_packet_errors(dev, s);
+	if (ret)
+		return ret;
+	stats_read_error_counters(dev, s);
+	return 0;
 }
 
 int cxd2880_get_stats(struct cxd2880_dev *dev, struct cxd2880_stats *stats)

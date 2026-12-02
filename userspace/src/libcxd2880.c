@@ -17,6 +17,7 @@
 
 #include "cxd2880.h"
 #include "cxd2880_checkpoint.h"
+#include "cxd2880_err.h"
 #include "cxd2880_priv.h"
 #include "cxd2880_psi.h"
 #include "cxd2880_fe_status.h"
@@ -183,11 +184,35 @@ int cxd2880_discover(const char *bus, char **paths, size_t max)
 	return found;
 }
 
+static int cxd2880_init_tuner(struct cxd2880_dev *dev)
+{
+	struct cxd2880_tnrdmd_create_param create;
+	int ret;
+
+	memset(&create, 0, sizeof(create));
+	create.ts_output_if = CXD2880_TNRDMD_TSOUT_IF_SPI;
+	create.xtal_share_type = CXD2880_TNRDMD_XTAL_SHARE_NONE;
+	create.en_internal_ldo = 1;
+	create.xosc_cap = 18;
+	create.xosc_i = 8;
+	create.stationary_use = 1;
+
+	ret = cxd2880_tnrdmd_create(&dev->tnr, &dev->io, &create);
+	if (ret)
+		return ret;
+
+	ret = cxd2880_integ_init(&dev->tnr);
+	if (ret)
+		return ret;
+
+	return cxd2880_tnrdmd_set_cfg(&dev->tnr,
+				      CXD2880_TNRDMD_CFG_TSPIN_CURRENT, 0x00);
+}
+
 int cxd2880_open(struct cxd2880_dev **devp, const char *spi_path,
 		 uint32_t speed_hz)
 {
 	struct cxd2880_dev *dev;
-	struct cxd2880_tnrdmd_create_param create;
 	u8 id = 0;
 	int ret;
 	u8 bank_zero = 0;
@@ -220,24 +245,7 @@ int cxd2880_open(struct cxd2880_dev **devp, const char *spi_path,
 		goto err_close;
 	}
 
-	memset(&create, 0, sizeof(create));
-	create.ts_output_if = CXD2880_TNRDMD_TSOUT_IF_SPI;
-	create.xtal_share_type = CXD2880_TNRDMD_XTAL_SHARE_NONE;
-	create.en_internal_ldo = 1;
-	create.xosc_cap = 18;
-	create.xosc_i = 8;
-	create.stationary_use = 1;
-
-	ret = cxd2880_tnrdmd_create(&dev->tnr, &dev->io, &create);
-	if (ret)
-		goto err_close;
-
-	ret = cxd2880_integ_init(&dev->tnr);
-	if (ret)
-		goto err_close;
-
-	ret = cxd2880_tnrdmd_set_cfg(&dev->tnr,
-				     CXD2880_TNRDMD_CFG_TSPIN_CURRENT, 0x00);
+	ret = cxd2880_init_tuner(dev);
 	if (ret)
 		goto err_close;
 
@@ -251,10 +259,48 @@ err_free:
 	return ret;
 }
 
+int cxd2880_sleep(struct cxd2880_dev *dev)
+{
+	int ret;
+
+	if (!dev)
+		return -EINVAL;
+
+	ret = cxd2880_tnrdmd_sleep(&dev->tnr);
+	if (ret)
+		return ret;
+
+	dev->freq_hz = 0;
+	dev->bw_hz = 0;
+	dev->std = CXD2880_AUTO;
+	dev->ts_started = 0;
+	return 0;
+}
+
+int cxd2880_wake(struct cxd2880_dev *dev)
+{
+	int ret;
+
+	if (!dev)
+		return -EINVAL;
+
+	ret = cxd2880_init_tuner(dev);
+	if (ret)
+		return ret;
+
+	dev->freq_hz = 0;
+	dev->bw_hz = 0;
+	dev->std = CXD2880_AUTO;
+	dev->ts_started = 0;
+	return 0;
+}
+
 void cxd2880_close(struct cxd2880_dev *dev)
 {
 	if (!dev)
 		return;
+	/* Power the tuner down, but never keep the handle open for it. */
+	(void)cxd2880_sleep(dev);
 	cxd2880_spidev_close(&dev->sp);
 	free(dev);
 }
@@ -334,6 +380,9 @@ static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 		ret = cxd2880_tnrdmd_dvbt_tune2(&dev->tnr, &dev->dvbt);
 	if (ret)
 		return ret;
+
+	/* Pick the measurement periods the kernel would use for BER/PER. */
+	(void)cxd2880_err_setup(dev);
 
 	dev->std = std;
 	dev->ts_started = 0;

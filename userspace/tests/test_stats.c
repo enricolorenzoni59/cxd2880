@@ -65,6 +65,21 @@ static void fill_dvbt2(struct cxd2880_stats *s)
 	s->sampling_offset_valid = 1;
 	s->packet_errors = 0;
 	s->packet_errors_valid = 1;
+	s->pre_bit_errors = 12;
+	s->pre_bit_total = 4000000;
+	s->pre_bit_valid = 1;
+	s->post_bit_errors = 3;
+	s->post_bit_total = 2000000;
+	s->post_bit_valid = 1;
+	s->block_errors = 1;
+	s->block_total = 1000;
+	s->block_valid = 1;
+	s->pre_ber_ppb = 3000;
+	s->pre_ber_valid = 1;
+	s->post_ber_ppb = 1500;
+	s->post_ber_valid = 1;
+	s->per_ppb = 1000000;
+	s->per_valid = 1;
 	s->dvbt2_cell_id = 1234;
 	s->dvbt2_network_id = 5678;
 	s->dvbt2_profile = CXD2880_DVBT2_PROFILE_BASE;
@@ -122,6 +137,15 @@ static void check_dvbt2_json(void)
 	CHECK(contains(buf, "\"sampling_offset_valid\":1"));
 	CHECK(contains(buf, "\"packet_errors\":0"));
 	CHECK(contains(buf, "\"packet_errors_valid\":1"));
+	CHECK(contains(buf, "\"errors\":{\"pre_bit_errors\":12"));
+	CHECK(contains(buf, "\"pre_bit_total\":4000000"));
+	CHECK(contains(buf, "\"post_bit_errors\":3"));
+	CHECK(contains(buf, "\"post_bit_total\":2000000"));
+	CHECK(contains(buf, "\"block_errors\":1"));
+	CHECK(contains(buf, "\"block_total\":1000"));
+	CHECK(contains(buf, "\"pre_ber_ppb\":3000"));
+	CHECK(contains(buf, "\"post_ber_ppb\":1500"));
+	CHECK(contains(buf, "\"per_ppb\":1000000"));
 	CHECK(contains(buf, "\"dvbt2\":{\"cell_id\":1234"));
 	CHECK(contains(buf, "\"network_id\":5678"));
 	CHECK(contains(buf, "\"profile\":\"base\""));
@@ -154,6 +178,12 @@ static void check_dvbt2_table(void)
 	CHECK(contains(buf, "RF level             -45.0 dBm"));
 	CHECK(contains(buf, "Carrier offset       +125 Hz"));
 	CHECK(contains(buf, "Sampling offset      -3 ppm"));
+	CHECK(contains(buf, "Pre-bit errors       12 / 4000000"));
+	CHECK(contains(buf, "Pre-bit BER          3.000e-06"));
+	CHECK(contains(buf, "Post-bit errors      3 / 2000000"));
+	CHECK(contains(buf, "Post-bit BER         1.500e-06"));
+	CHECK(contains(buf, "Block errors         1 / 1000"));
+	CHECK(contains(buf, "PER                  1.000e-03"));
 	CHECK(contains(buf, "Cell ID              1234"));
 	CHECK(contains(buf, "Network ID           5678"));
 	CHECK(contains(buf, "Profile              base"));
@@ -217,6 +247,13 @@ static void check_unavailable(void)
 	CHECK(contains(json, "\"snr_mdb\":null"));
 	CHECK(contains(json, "\"sampling_offset_ppm\":null"));
 	CHECK(contains(json, "\"packet_errors\":null"));
+	CHECK(contains(json, "\"pre_bit_errors\":null"));
+	CHECK(contains(json, "\"pre_bit_total\":null"));
+	CHECK(contains(json, "\"post_bit_errors\":null"));
+	CHECK(contains(json, "\"block_errors\":null"));
+	CHECK(contains(json, "\"pre_ber_ppb\":null"));
+	CHECK(contains(json, "\"post_ber_ppb\":null"));
+	CHECK(contains(json, "\"per_ppb\":null"));
 	CHECK(contains(json, "\"dvbt2\":{\"cell_id\":null"));
 	CHECK(contains(json, "\"profile\":null"));
 	CHECK(contains(json, "\"mode\":null"));
@@ -226,6 +263,11 @@ static void check_unavailable(void)
 	CHECK(contains(table, "SNR                  n/a"));
 	CHECK(contains(table, "Sampling offset      n/a"));
 	CHECK(contains(table, "Packet errors        n/a"));
+	CHECK(contains(table, "Pre-bit errors       n/a"));
+	CHECK(contains(table, "Pre-bit BER          n/a"));
+	CHECK(contains(table, "Post-bit errors      n/a"));
+	CHECK(contains(table, "Block errors         n/a"));
+	CHECK(contains(table, "PER                  n/a"));
 	CHECK(contains(table, "L1 change            n/a"));
 }
 

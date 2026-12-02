@@ -66,6 +66,30 @@ struct cxd2880_stats {
 	uint32_t packet_errors;		/* raw TS packet error counter */
 	int packet_errors_valid;	/* packet_errors is valid */
 
+	/*
+	 * Bit and block error counters, for the measurement period that just
+	 * elapsed. Unlike the kernel frontend cache these are not accumulated
+	 * across snapshots: a snapshot reports what the demodulator latched
+	 * for the last period. Counters are zero and *_valid is 0 when the
+	 * period was not ready. BER and PER are integer parts per billion
+	 * (errors * 1e9 / total), rounded, so 1e-6 is 1000.
+	 */
+	uint32_t pre_bit_errors;
+	uint32_t pre_bit_total;
+	int pre_bit_valid;		/* both pre_bit_* are valid */
+	uint32_t post_bit_errors;
+	uint32_t post_bit_total;
+	int post_bit_valid;		/* both post_bit_* are valid */
+	uint32_t block_errors;
+	uint32_t block_total;
+	int block_valid;		/* both block_* are valid */
+	uint32_t pre_ber_ppb;		/* pre-Viterbi BER, parts per billion */
+	int pre_ber_valid;		/* pre_ber_ppb is valid */
+	uint32_t post_ber_ppb;		/* post-Viterbi BER, parts per billion */
+	int post_ber_valid;		/* post_ber_ppb is valid */
+	uint32_t per_ppb;		/* block error rate, parts per billion */
+	int per_valid;			/* per_ppb is valid */
+
 	/* DVB-T physical layer, -1 when unavailable. */
 	int dvbt_cell_id;
 	int dvbt_mode;			/* enum cxd2880_dvbt_mode */
@@ -116,7 +140,41 @@ struct cxd2880_dev;
 
 int cxd2880_open(struct cxd2880_dev **dev, const char *spi_path,
 		 uint32_t speed_hz);
+
+/*
+ * cxd2880_close - release the handle.
+ *
+ * If the tuner is still active it is put to sleep first. A failed sleep does
+ * not stop the handle from being released: the SPI descriptor is closed and
+ * the device is freed either way.
+ */
 void cxd2880_close(struct cxd2880_dev *dev);
+
+/*
+ * cxd2880_sleep - power the demodulator down.
+ *
+ * Stops TS output and runs the core sleep sequence. After a successful call
+ * the device is inactive: status and stats report no tuned system and a
+ * later cxd2880_tune() re-initialises the chip. Sleeping an already sleeping
+ * device is a no-op. A device that has only been opened is sleeping already.
+ *
+ * Return: 0 on success, or a negative errno. On failure the device state is
+ * whatever the core sequence left behind.
+ */
+int cxd2880_sleep(struct cxd2880_dev *dev);
+
+/*
+ * cxd2880_wake - re-initialise a sleeping demodulator.
+ *
+ * Runs the same chip reset and init sequence as cxd2880_open(), so any
+ * previous tune and its counters are discarded. The device is ready for a
+ * new cxd2880_tune() when the call returns. Waking an active device is safe
+ * and reinitialises it too.
+ *
+ * Return: 0 on success, or a negative errno.
+ */
+int cxd2880_wake(struct cxd2880_dev *dev);
+
 int cxd2880_chip_id(struct cxd2880_dev *dev, uint8_t *chip_id);
 
 /*
