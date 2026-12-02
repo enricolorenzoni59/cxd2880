@@ -82,6 +82,9 @@ else
 		fail "image-digests.yml does not ask a registry"
 fi
 
+grep -Fxq '          "$tmp/actionlint" -color=false -oneline' "$repo/.github/workflows/ci.yml" ||
+	fail "ci.yml: run actionlint against the repository workflows"
+
 # A tagged package may publish only after its own compatibility matrix runs.
 package_workflow="$repo/.github/workflows/package.yml"
 matrix_workflow="$repo/.github/workflows/kernel-matrix.yml"
