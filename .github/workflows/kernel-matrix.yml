@@ -97,3 +97,25 @@ jobs:
           done
           echo "linux $release (rpi-2712): both modules build and carry the stamp"
 
+
+  rpi-v7l:
+    name: Raspberry Pi OS 32-bit headers (v7l)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Enable ARM user-mode emulation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-arm
+
+      - name: Build and verify both armhf modules
+        run: |
+          docker run --rm --platform linux/arm/v7 \
+            -v "$GITHUB_WORKSPACE:/work" -w /work \
+            debian:bookworm@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75 \
+            bash tests/kernel-rpi-v7l.sh
