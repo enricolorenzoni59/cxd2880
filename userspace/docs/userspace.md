@@ -69,7 +69,8 @@ The public header is `include/cxd2880.h`. The intended sequence is:
    `cxd2880_tune_profile()` is the same call with an explicit DVB-T2 profile.
 4. **Read state.** `cxd2880_read_status()` fills `struct cxd2880_status`;
    `cxd2880_get_stats()` fills `struct cxd2880_stats` with the common and
-   DVB-T/T2 monitor fields:
+   DVB-T/T2 monitor fields, including pre/post BER, block errors and PER
+   (integer parts per billion, per measurement period):
    frequency, bandwidth, the system actually tuned, raw sync state, TS lock,
    signal/carrier/lock flags, SNR in millidecibels and chip ID.
    `cxd2880_read_signal()` returns a percentage for a DVBv5-style signal
@@ -156,6 +157,15 @@ PLP.
 `--checkpoint FILE` appends every result as a JSON line with a temp-file and
 rename, and `--resume FILE` skips the frequencies already present in that
 file. Resume currently keys on frequency only.
+
+## Power and error counters
+
+`cxd2880_sleep()` puts the tuner to sleep through the portable core and
+`cxd2880_wake()` re-runs the create/init path; `cxd2880_close()` sleeps the
+tuner before closing the SPI descriptor. The BER/PER registers are read as a
+snapshot after a successful tune, not accumulated into a frontend-style cache.
+DVB-T measurement periods are ported from the kernel driver; DVB-T2 uses the
+conservative fallback until the L1-derived periods are ported.
 
 ## RSSI gate
 

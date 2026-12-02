@@ -87,10 +87,10 @@ cxd2880 status --bus spi1.0 --freq 602M --system t --json
 
 `status` tunes once, waits for a lock (bounded by `--lock-timeout`) and prints
 one snapshot: sync, TS lock, SNR, signal, RF level, carrier and sampling
-offset, packet errors, and the DVB-T or DVB-T2 monitor fields that are
-available. Fields that the monitor cannot read yet are `null`/`n/a` rather
-than failing the whole snapshot. The same data is available from
-`cxd2880_get_stats()` in the library.
+offset, packet errors, pre/post BER, block errors, PER and the DVB-T or DVB-T2
+monitor fields that are available. Fields that the monitor cannot read yet are
+`null`/`n/a` rather than failing the whole snapshot. The same data is available
+from `cxd2880_get_stats()` in the library.
 
 ## Library API
 
@@ -115,6 +115,11 @@ cxd2880_close(dev);
   falls back to DVB-T.
 - `cxd2880_read_ts()` returns whole 188-byte packets, 0 on timeout, or a
   negative errno.
+- `cxd2880_get_stats()` returns SNR, signal, RF, carrier/sampling offset and
+  the available DVB-T/T2 monitor fields. Pre/post BER, block errors and PER
+  are integer parts per billion, per measurement period.
+- `cxd2880_sleep()` and `cxd2880_wake()` control the tuner; `cxd2880_close()`
+  sleeps it before closing the SPI descriptor.
 - One `struct cxd2880_dev` is not thread-safe. Open one per tuner and serialise
   calls on it.
 
