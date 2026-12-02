@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [v1.4.1-rebuild.7] - 2026-12-02
+
+### Added
+
+- The transport stream counters are in sysfs, in `cxd2880_ts/` on the SPI
+  device: `feed_count`, `pkts`, `starts`, `clear_err`, `info_err`, `read_err`,
+  `overflow`, `underflow`, `max_backlog`. Same shape as `cxd2880/`, no debugfs
+  mount needed.
+
+### Changed
+
+- `set_frontend` yields the frontend thread during the AGC settling sleep, and
+  a retune queued while a tune runs keeps the parameters it was asked for.
+- Sampling offsets use the kernel's signed division.
+
+### Fixed
+
+- The SPI driver stops decoding the TS buffer status after a failed read.
+- The sysfs snapshot publishes its own sequence on a tune transition.
+
 ### Fixed
 
 - The v1.4.1-rebuild.4 notes, `docs/status.md` and `docs/troubleshooting.md`
@@ -16,6 +36,14 @@ All notable changes to this project are documented here. The format follows
   `set_frontend`, and every frontend ioctl takes that semaphore first, so
   `FE_READ_STATUS` still waits about a second during a CXD2880 tune. The
   driver's guards on those ops stay as defensive code.
+
+## [v1.4.1-rebuild.6] - 2026-12-01
+
+### Added
+
+- `status` reports the SFN echo spread and the DVB-T2 L1-pre signalling
+  fields next to the echo delay, so a single-frequency network can be read
+  without a second tool.
 
 ## [v1.4.1-rebuild.5] - 2026-11-30
 
