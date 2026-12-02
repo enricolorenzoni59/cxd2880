@@ -216,10 +216,10 @@ tuning=1
 ```
 
 The first four keys describe the tune in progress; `tuning=1` appears only
-in this case. A tune keeps the SPI lock for about a second, and the read
-would otherwise wait for it. Such a read does not claim the 200 ms slot
-either: it sends nothing over SPI, so there is no rate to limit and two reads
-during the same tune both answer.
+in this case. During AGC settling, status reads use the snapshot, leaving the
+SPI bus free and the 200 ms monitor slot available. Writes that change tuner
+registers through `regs`, `lna_thrs`, or `cpucmd` return `EBUSY` while
+a tune is in progress.
 
 ## I/Q capture
 

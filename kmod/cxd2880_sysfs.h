@@ -175,7 +175,7 @@ static inline void cxd2880_sysfs_set(struct cxd2880_sysfs_snap *snap,
 /*
  * cxd2880_sysfs_set_tuning - a tune starts or ends
  * @snap: snapshot of the device
- * @tuning: true from before set_frontend takes the SPI lock
+ * @tuning: true from before tune1 through completion of tune2
  *
  * While a tune runs the measurements belong to the mux that is being left:
  * they read "na" and the lock fields read 0, so a consumer cannot mistake the

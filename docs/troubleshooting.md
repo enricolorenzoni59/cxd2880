@@ -109,22 +109,20 @@ is the only switch. Leave it off on a scanning host.
 
 ## Tvheadend freezes for a second when a CXD2880 tunes
 
-A tune holds the SPI lock for about a second while the AGC settles. Every
-status read queued behind it, and Tvheadend reads the frontend status under
-its global lock, so the whole server paused on each tune: with the idle
-scan, about once every 15 s.
+Older builds held the frontend semaphore during the roughly one-second
+AGC settling wait. Tvheadend polls frontend status under its global lock, so
+a poll queued on that semaphore could pause the server.
 
-The driver answers the debugfs `status` and `status_fast` reads during a
-tune without waiting (`tuning=1` and the parameters being tuned). This does
-not apply to frontend ioctls: dvb-core's frontend thread holds `fepriv->sem`
-across `set_frontend`, and `FE_READ_STATUS`, `FE_GET_PROPERTY` and the legacy
-reads take that semaphore before they reach the driver, so they still wait
-for the tune, about a second, in dvb-core. Timing `FE_READ_STATUS` across a
-tune therefore shows that second whatever the driver build; the driver's
-guards on those ops are defensive only. To check the driver side, time
-`cat status_fast` in debugfs across a few tunes: it should answer within a
-few milliseconds. `modinfo -F cxd2880_kmod_git cxd2880` tells which build is
-loaded.
+The current driver schedules the second hardware phase through the DVB
+frontend thread. During the settling interval, `FE_READ_STATUS` reports no
+lock, `FE_GET_PROPERTY` reports unavailable statistics, and debugfs
+`status_fast` reports `tuning=1`. The hardware still gets its settling time.
+A new request arriving in that interval is queued, and only the most recent
+request runs once the current hardware sequence completes.
+
+If the server still stalls, measure `FE_READ_STATUS` and `FE_GET_PROPERTY`
+while changing muxes. Identify the installed version using
+`modinfo -F cxd2880_kmod_git cxd2880`.
 
 ## Lock but no picture
 

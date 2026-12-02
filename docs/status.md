@@ -13,7 +13,7 @@ code contains, not what was measured.
 | Multi-PLP streams | not verified | the API selects the active PLP; no test on `main` covers a multi-PLP mux |
 | SFN echo diagnostics | works | `status` reports the strongest echo for DVB-T and DVB-T2, DVB-T path spread and DVB-T2 L1-pre cell, network, system and TX-ID availability. Individual transmitter identity is unavailable |
 | DVBv5 statistics refresh | works | `get_frontend()` refreshes the counters, so clients that only poll `FE_GET_PROPERTY` see live values |
-| Status reads during a tune | debugfs only | the debugfs `status`/`status_fast` files answer at once instead of waiting for the ~1 s AGC settling, with `tuning=1`. Frontend ioctls (`FE_READ_STATUS`, `FE_GET_PROPERTY`, legacy reads) still wait for the tune in dvb-core, which holds `fepriv->sem` across `set_frontend` |
+| Status reads during a tune | works | the frontend thread releases its semaphore between the two tune phases. `FE_READ_STATUS` reports no lock, `FE_GET_PROPERTY` reports statistics unavailable, and debugfs reports `tuning=1` during the ~1 s AGC settling |
 | `tune_log` module parameter | works | per-tune, per-lock and status-race messages at info level on demand, off by default |
 | Per-attach state, several HATs | works | one driver instance per SPI device |
 | SPI clock from the device tree | works | `spi-max-frequency`, clamped to what the controller allows |

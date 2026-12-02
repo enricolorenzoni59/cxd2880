@@ -10,6 +10,7 @@
 
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/jiffies.h>
 #include <linux/ktime.h>
 #include <linux/math64.h>
 #include <linux/property.h>
@@ -84,8 +85,10 @@ struct cxd2880_priv {
 	struct mutex iqcap_lock;	/* serialises a capture and its read */
 	struct cxd2880_dbg_cpucmd_state cpucmd;
 	struct mutex cpucmd_lock;	/* serialises a command and its read */
-	seqlock_t tune_lock;	/* set_frontend writes tune, readers copy it */
+	seqlock_t tune_lock;	/* publishes the tune snapshot */
 	struct cxd2880_tune_snap tune;
+	unsigned long tune_deadline;	/* protected by spi_mutex */
+	bool tune_requested;	/* protected by spi_mutex */
 	seqlock_t sysfs_lock;	/* publishes the sysfs snapshot */
 	struct cxd2880_sysfs_snap sysfs;
 	s64 sysfs_last_ms;	/* the 200 ms slot shared with debugfs */
@@ -95,7 +98,7 @@ struct cxd2880_priv {
 	bool sysfs_group_created;
 };
 
-/* Copy the tune snapshot; true while a tune holds spi_mutex. */
+/* Copy the tune snapshot; true from phase one through phase two. */
 static bool cxd2880_tune_peek(struct cxd2880_priv *priv,
 			      struct cxd2880_tune_snap *snap)
 {
@@ -109,18 +112,6 @@ static bool cxd2880_tune_peek(struct cxd2880_priv *priv,
 	return cxd2880_tune_busy(snap);
 }
 
-/*
- * A status read that finds a tune running answers without spi_mutex: the
- * tune keeps it for about a second. The check is made before the read
- * queues on the mutex; a read that checked just before set_frontend set the
- * flag can still wait once, everything after it does not.
- *
- * Only the debugfs status path (cxd2880_tune_peek directly) ever sees a tune
- * running. The frontend ops that call this (read_status, get_frontend, the
- * legacy signal/SNR/UCB reads) are defensive: dvb-core's frontend thread holds fepriv->sem across
- * set_frontend, and every frontend ioctl takes that semaphore first, so a
- * dvb-core caller waits for the tune in dvb-core and never sees it running.
- */
 static bool cxd2880_tuning(struct cxd2880_priv *priv)
 {
 	struct cxd2880_tune_snap snap;
@@ -143,6 +134,27 @@ static void cxd2880_sysfs_tuning(struct cxd2880_priv *priv, bool tuning)
 	cxd2880_sysfs_set_tuning(&priv->sysfs, tuning);
 	write_sequnlock(&priv->sysfs_lock);
 }
+
+/* Frontend tuning and lifecycle callbacks update this under spi_mutex. */
+static void cxd2880_end_tune(struct cxd2880_priv *priv)
+{
+	if (!priv->tune.tuning)
+		return;
+
+	cxd2880_sysfs_tuning(priv, false);
+	write_seqlock(&priv->tune_lock);
+	cxd2880_tune_end(&priv->tune);
+	write_sequnlock(&priv->tune_lock);
+}
+
+static unsigned int cxd2880_tune_wait(struct cxd2880_priv *priv)
+{
+	unsigned long now = jiffies;
+
+	return time_before(now, priv->tune_deadline) ? priv->tune_deadline - now : 0;
+}
+
+static int cxd2880_finish_tune(struct cxd2880_priv *priv);
 
 /* The DVBv5 counters are only meaningful once the path has read them. */
 static void cxd2880_sysfs_set_counter(struct cxd2880_sysfs_snap *snap,
@@ -786,6 +798,9 @@ static int cxd2880_init(struct dvb_frontend *fe)
 	create_param.stationary_use = 1;
 
 	mutex_lock(priv->spi_mutex);
+	/* A frontend reinitialization resets the chip and discards the old tune. */
+	priv->tune_requested = false;
+	cxd2880_end_tune(priv);
 	if (priv->tnrdmd.io != &priv->regio) {
 		ret = cxd2880_tnrdmd_create(&priv->tnrdmd,
 					    &priv->regio, &create_param);
@@ -821,7 +836,8 @@ static int cxd2880_init(struct dvb_frontend *fe)
 
 static int cxd2880_sleep(struct dvb_frontend *fe)
 {
-	int ret;
+	unsigned int delay;
+	int ret, tune_ret = 0;
 	struct cxd2880_priv *priv = NULL;
 
 	if (!fe) {
@@ -831,13 +847,30 @@ static int cxd2880_sleep(struct dvb_frontend *fe)
 
 	priv = fe->demodulator_priv;
 
+	/*
+	 * Finish setup before powering down: tune1 leaves the chip partly
+	 * configured, and the low-level sleep is a no-op in that state.
+	 * Drop any queued retune and wait without the SPI mutex.
+	 */
 	mutex_lock(priv->spi_mutex);
+	while (priv->tune.tuning) {
+		delay = cxd2880_tune_wait(priv);
+		if (!delay) {
+			tune_ret = cxd2880_finish_tune(priv);
+			break;
+		}
+
+		mutex_unlock(priv->spi_mutex);
+		msleep(jiffies_to_msecs(delay));
+		mutex_lock(priv->spi_mutex);
+	}
+	priv->tune_requested = false;
 	ret = cxd2880_tnrdmd_sleep(&priv->tnrdmd);
 	mutex_unlock(priv->spi_mutex);
 
 	pr_debug("tnrdmd_sleep ret %d\n", ret);
 
-	return ret;
+	return ret ? ret : tune_ret;
 }
 
 static int cxd2880_read_signal_strength(struct dvb_frontend *fe,
@@ -858,7 +891,6 @@ static int cxd2880_read_signal_strength(struct dvb_frontend *fe,
 
 	/*
 	 * No signal yet. An error would make Tvheadend drop the ioctl.
-	 * Defensive: unreachable during a dvb-core tune (see cxd2880_tuning).
 	 */
 	if (cxd2880_tuning(priv)) {
 		*strength = 0;
@@ -907,7 +939,6 @@ static int cxd2880_read_snr(struct dvb_frontend *fe, u16 *snr)
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
 
-	/* Defensive: unreachable during a dvb-core tune (see cxd2880_tuning). */
 	if (cxd2880_tuning(priv)) {
 		*snr = 0;
 		return 0;
@@ -951,7 +982,6 @@ static int cxd2880_read_ucblocks(struct dvb_frontend *fe, u32 *ucblocks)
 	priv = fe->demodulator_priv;
 	c = &fe->dtv_property_cache;
 
-	/* Defensive: unreachable during a dvb-core tune (see cxd2880_tuning). */
 	if (cxd2880_tuning(priv)) {
 		*ucblocks = 0;
 		return 0;
@@ -1305,118 +1335,39 @@ error_ucblock_setting:
 	return 0;
 }
 
-static int cxd2880_dvbt_tune(struct cxd2880_tnrdmd *tnr_dmd,
-			     struct cxd2880_dvbt_tune_param
-			     *tune_param)
+static void cxd2880_stat_unavailable(struct dtv_fe_stats *stats)
 {
-	int ret;
-
-	if (!tnr_dmd || !tune_param)
-		return -EINVAL;
-
-	if (tnr_dmd->diver_mode == CXD2880_TNRDMD_DIVERMODE_SUB)
-		return -EINVAL;
-
-	if (tnr_dmd->state != CXD2880_TNRDMD_STATE_SLEEP &&
-	    tnr_dmd->state != CXD2880_TNRDMD_STATE_ACTIVE)
-		return -EINVAL;
-
-	atomic_set(&tnr_dmd->cancel, 0);
-
-	if (tune_param->bandwidth != CXD2880_DTV_BW_5_MHZ &&
-	    tune_param->bandwidth != CXD2880_DTV_BW_6_MHZ &&
-	    tune_param->bandwidth != CXD2880_DTV_BW_7_MHZ &&
-	    tune_param->bandwidth != CXD2880_DTV_BW_8_MHZ) {
-		return -ENOTTY;
-	}
-
-	ret = cxd2880_tnrdmd_dvbt_tune1(tnr_dmd, tune_param);
-	if (ret)
-		return ret;
-
-	usleep_range(CXD2880_TNRDMD_WAIT_AGC_STABLE * 10000,
-		     CXD2880_TNRDMD_WAIT_AGC_STABLE * 10000 + 1000);
-
-	return cxd2880_tnrdmd_dvbt_tune2(tnr_dmd, tune_param);
+	stats->len = 1;
+	stats->stat[0].scale = FE_SCALE_NOT_AVAILABLE;
+	stats->stat[0].uvalue = 0;
 }
 
-static int cxd2880_dvbt2_tune(struct cxd2880_tnrdmd *tnr_dmd,
-			      struct cxd2880_dvbt2_tune_param
-			      *tune_param)
+static void cxd2880_tune_stats_unavailable(struct dtv_frontend_properties *c)
 {
-	int ret;
-
-	if (!tnr_dmd || !tune_param)
-		return -EINVAL;
-
-	if (tnr_dmd->diver_mode == CXD2880_TNRDMD_DIVERMODE_SUB)
-		return -EINVAL;
-
-	if (tnr_dmd->state != CXD2880_TNRDMD_STATE_SLEEP &&
-	    tnr_dmd->state != CXD2880_TNRDMD_STATE_ACTIVE)
-		return -EINVAL;
-
-	atomic_set(&tnr_dmd->cancel, 0);
-
-	if (tune_param->bandwidth != CXD2880_DTV_BW_1_7_MHZ &&
-	    tune_param->bandwidth != CXD2880_DTV_BW_5_MHZ &&
-	    tune_param->bandwidth != CXD2880_DTV_BW_6_MHZ &&
-	    tune_param->bandwidth != CXD2880_DTV_BW_7_MHZ &&
-	    tune_param->bandwidth != CXD2880_DTV_BW_8_MHZ) {
-		return -ENOTTY;
-	}
-
-	if (tune_param->profile != CXD2880_DVBT2_PROFILE_BASE &&
-	    tune_param->profile != CXD2880_DVBT2_PROFILE_LITE)
-		return -EINVAL;
-
-	ret = cxd2880_tnrdmd_dvbt2_tune1(tnr_dmd, tune_param);
-	if (ret)
-		return ret;
-
-	usleep_range(CXD2880_TNRDMD_WAIT_AGC_STABLE * 10000,
-		     CXD2880_TNRDMD_WAIT_AGC_STABLE * 10000 + 1000);
-
-	return cxd2880_tnrdmd_dvbt2_tune2(tnr_dmd, tune_param);
+	cxd2880_stat_unavailable(&c->strength);
+	cxd2880_stat_unavailable(&c->cnr);
+	cxd2880_stat_unavailable(&c->pre_bit_error);
+	cxd2880_stat_unavailable(&c->pre_bit_count);
+	cxd2880_stat_unavailable(&c->post_bit_error);
+	cxd2880_stat_unavailable(&c->post_bit_count);
+	cxd2880_stat_unavailable(&c->block_error);
+	cxd2880_stat_unavailable(&c->block_count);
 }
 
-static int cxd2880_set_frontend(struct dvb_frontend *fe)
+static int cxd2880_start_tune(struct dvb_frontend *fe)
 {
-	int ret;
-	struct dtv_frontend_properties *c;
-	struct cxd2880_priv *priv;
-	enum cxd2880_dtv_bandwidth bw = CXD2880_DTV_BW_1_7_MHZ;
+	struct dtv_frontend_properties *c = &fe->dtv_property_cache;
+	struct cxd2880_priv *priv = fe->demodulator_priv;
+	enum cxd2880_dtv_bandwidth bw;
 	enum cxd2880_dtv_sys sys;
+	int ret;
 
-	if (!fe) {
-		pr_err("invalid arg\n");
-		return -EINVAL;
-	}
-
-	priv = fe->demodulator_priv;
-	c = &fe->dtv_property_cache;
-
-	c->pre_bit_error.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
-	c->pre_bit_error.stat[0].uvalue = 0;
-	c->pre_bit_error.len = 1;
-	c->pre_bit_count.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
-	c->pre_bit_count.stat[0].uvalue = 0;
-	c->pre_bit_count.len = 1;
-	c->post_bit_error.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
-	c->post_bit_error.stat[0].uvalue = 0;
-	c->post_bit_error.len = 1;
-	c->post_bit_count.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
-	c->post_bit_count.stat[0].uvalue = 0;
-	c->post_bit_count.len = 1;
-	c->block_error.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
-	c->block_error.stat[0].uvalue = 0;
-	c->block_error.len = 1;
-	c->block_count.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
-	c->block_count.stat[0].uvalue = 0;
-	c->block_count.len = 1;
+	cxd2880_tune_stats_unavailable(c);
 
 	switch (c->bandwidth_hz) {
 	case 1712000:
+		if (c->delivery_system == SYS_DVBT)
+			return -ENOTTY;
 		bw = CXD2880_DTV_BW_1_7_MHZ;
 		break;
 	case 5000000:
@@ -1449,48 +1400,59 @@ static int cxd2880_set_frontend(struct dvb_frontend *fe)
 		return -EINVAL;
 	}
 
-	/*
-	 * Status readers stop queueing on spi_mutex from here: the tune keeps
-	 * it for the AGC settling time. set_frontend runs only in the frontend
-	 * thread, so it is the only writer of priv->tune.
-	 */
 	write_seqlock(&priv->tune_lock);
 	cxd2880_tune_begin(&priv->tune, priv->tnrdmd.state, sys,
 			   c->frequency / 1000, bw);
 	write_sequnlock(&priv->tune_lock);
 
-	mutex_lock(priv->spi_mutex);
 	cxd2880_sysfs_tuning(priv, true);
+	atomic_set(&priv->tnrdmd.cancel, 0);
 	if (sys == CXD2880_DTV_SYS_DVBT) {
-		priv->tnrdmd.sys = CXD2880_DTV_SYS_DVBT;
 		priv->dvbt_tune_param.center_freq_khz = c->frequency / 1000;
 		priv->dvbt_tune_param.bandwidth = bw;
 		priv->dvbt_tune_param.profile = CXD2880_DVBT_PROFILE_HP;
-		ret = cxd2880_dvbt_tune(&priv->tnrdmd,
-					&priv->dvbt_tune_param);
+		ret = cxd2880_tnrdmd_dvbt_tune1(&priv->tnrdmd,
+					       &priv->dvbt_tune_param);
 	} else {
-		priv->tnrdmd.sys = CXD2880_DTV_SYS_DVBT2;
 		priv->dvbt2_tune_param.center_freq_khz = c->frequency / 1000;
 		priv->dvbt2_tune_param.bandwidth = bw;
 		priv->dvbt2_tune_param.data_plp_id = (u16)c->stream_id;
 		priv->dvbt2_tune_param.profile = CXD2880_DVBT2_PROFILE_BASE;
-		ret = cxd2880_dvbt2_tune(&priv->tnrdmd,
-					 &priv->dvbt2_tune_param);
+		ret = cxd2880_tnrdmd_dvbt2_tune1(&priv->tnrdmd,
+						&priv->dvbt2_tune_param);
 	}
-	cxd2880_sysfs_tuning(priv, false);
-	mutex_unlock(priv->spi_mutex);
+	if (ret) {
+		cxd2880_end_tune(priv);
+		dev_err(&priv->spi->dev,
+			"tune1 failed %d, sys:%d freq:%u bw:%d\n",
+			ret, c->delivery_system, c->frequency, bw);
+	} else {
+		/* The extra tick covers the partial tick at the end of tune1. */
+		priv->tune_deadline = jiffies + 1 +
+			msecs_to_jiffies(CXD2880_TNRDMD_WAIT_AGC_STABLE * 10);
+	}
+	return ret;
+}
 
-	write_seqlock(&priv->tune_lock);
-	cxd2880_tune_end(&priv->tune);
-	write_sequnlock(&priv->tune_lock);
+/* Use the parameters from tune1. The DVB property cache can change meanwhile. */
+static int cxd2880_finish_tune(struct cxd2880_priv *priv)
+{
+	int ret;
+
+	if (priv->tune.sys == CXD2880_DTV_SYS_DVBT)
+		ret = cxd2880_tnrdmd_dvbt_tune2(&priv->tnrdmd,
+					       &priv->dvbt_tune_param);
+	else
+		ret = cxd2880_tnrdmd_dvbt2_tune2(&priv->tnrdmd,
+						&priv->dvbt2_tune_param);
+	cxd2880_end_tune(priv);
 
 	if (ret)
 		dev_err(&priv->spi->dev,
-			"tune failed %d, sys:%d freq:%u bw:%d\n",
-			ret, c->delivery_system, c->frequency, bw);
+			"tune2 failed %d, sys:%d freq_khz:%u bw:%d\n",
+			ret, priv->tune.sys, priv->tune.freq_khz, priv->tune.bw_mhz);
 	else
-		cxd2880_op_log(tune_log, &priv->spi->dev,
-			"tune result %d\n", ret);
+		cxd2880_op_log(tune_log, &priv->spi->dev, "tune result 0\n");
 
 	return ret;
 }
@@ -1697,9 +1659,8 @@ static int cxd2880_read_status(struct dvb_frontend *fe,
 	*status = 0;
 
 	/*
-	 * No lock while tuning. set_frontend has already reset the error
+	 * No lock while tuning. Phase one has already reset the error
 	 * counters to FE_SCALE_NOT_AVAILABLE, so get_stats has nothing to do.
-	 * Defensive: unreachable during a dvb-core tune (see cxd2880_tuning).
 	 */
 	if (cxd2880_tuning(priv))
 		return 0;
@@ -1778,24 +1739,49 @@ static int cxd2880_tune(struct dvb_frontend *fe,
 			unsigned int *delay,
 			enum fe_status *status)
 {
-	int ret;
+	struct cxd2880_priv *priv;
+	unsigned int agc_delay;
+	int ret = 0;
 
 	if (!fe || !delay || !status) {
 		pr_err("invalid arg.");
 		return -EINVAL;
 	}
 
-	if (retune) {
-		ret = cxd2880_set_frontend(fe);
-		if (ret) {
-			pr_err("cxd2880_set_frontend failed %d\n", ret);
-			return ret;
+	priv = fe->demodulator_priv;
+	*status = 0;
+	*delay = HZ / 5;
+	mutex_lock(priv->spi_mutex);
+	priv->tune_requested |= retune;
+
+	if (priv->tune.tuning) {
+		agc_delay = cxd2880_tune_wait(priv);
+		if (agc_delay) {
+			*delay = agc_delay;
+			goto unlock;
 		}
+
+		ret = cxd2880_finish_tune(priv);
 	}
 
-	*delay = HZ / 5;
+	/*
+	 * A new request may wake us early. Let the previous hardware sequence
+	 * complete before starting the latest request, with no old lock event.
+	 */
+	if (priv->tune_requested) {
+		priv->tune_requested = false;
+		ret = cxd2880_start_tune(fe);
+		if (!ret)
+			*delay = max(1U, cxd2880_tune_wait(priv));
+		goto unlock;
+	}
 
-	return cxd2880_read_status(fe, status);
+	mutex_unlock(priv->spi_mutex);
+	return ret ?: cxd2880_read_status(fe, status);
+
+unlock:
+	mutex_unlock(priv->spi_mutex);
+	return ret;
 }
 
 static int cxd2880_get_frontend_t(struct dvb_frontend *fe,
@@ -2208,13 +2194,9 @@ static int cxd2880_get_frontend(struct dvb_frontend *fe,
 	 * While tuning there is nothing to read: keep the requested
 	 * parameters, and say the signal measures are not available. Leaving
 	 * len at 0 would make Tvheadend fall back to the legacy ioctls.
-	 * Defensive: unreachable during a dvb-core tune (see cxd2880_tuning).
 	 */
 	if (cxd2880_tuning(fe->demodulator_priv)) {
-		props->strength.len = 1;
-		props->strength.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
-		props->cnr.len = 1;
-		props->cnr.stat[0].scale = FE_SCALE_NOT_AVAILABLE;
+		cxd2880_tune_stats_unavailable(props);
 		return 0;
 	}
 
@@ -2281,7 +2263,6 @@ static struct dvb_frontend_ops cxd2880_dvbt_t2_ops = {
 	.init = cxd2880_init,
 	.sleep = cxd2880_sleep,
 	.tune = cxd2880_tune,
-	.set_frontend = cxd2880_set_frontend,
 	.get_frontend = cxd2880_get_frontend,
 	.read_status = cxd2880_read_status,
 	.read_ber = cxd2880_read_ber,
@@ -2338,6 +2319,10 @@ static int cxd2880_dbg_regs_poke(struct cxd2880_priv *priv,
 
 	if (mutex_lock_interruptible(priv->spi_mutex))
 		return -EINTR;
+	if (cxd2880_tuning(priv)) {
+		mutex_unlock(priv->spi_mutex);
+		return -EBUSY;
+	}
 	ret = priv->regio.write_reg(&priv->regio, req->tgt, 0x00, req->bank);
 	if (!ret)
 		ret = priv->regio.write_regs(&priv->regio, req->tgt, req->addr,
@@ -2761,9 +2746,8 @@ static int cxd2880_dbg_status_emit(struct seq_file *m, void *v, bool fast)
 	/*
 	 * Rate limit: the slot is claimed under spi_mutex so concurrent
 	 * readers cannot both see an expired deadline, and the sleep happens
-	 * with the lock released. A tune keeps the mutex for about a second:
-	 * then the snapshot says what is being tuned and "tuning=1", without
-	 * waiting for it and without the monitors.
+	 * with the lock released. During tuning, report the pending mux and
+	 * "tuning=1" without reading the monitors.
 	 */
 	for (;;) {
 		if (cxd2880_tune_peek(priv, &tune)) {
@@ -2776,6 +2760,10 @@ static int cxd2880_dbg_status_emit(struct seq_file *m, void *v, bool fast)
 		}
 		if (mutex_lock_interruptible(priv->spi_mutex))
 			return -EINTR;
+		if (cxd2880_tuning(priv)) {
+			mutex_unlock(priv->spi_mutex);
+			continue;
+		}
 		wait_ms = cxd2880_dbg_status_claim(ktime_to_ms(ktime_get()),
 						   &priv->dbg_last_ms,
 						   CXD2880_DBG_MIN_INTERVAL_MS);
@@ -2867,6 +2855,10 @@ static ssize_t cxd2880_dbg_lna_write(struct file *file,
 
 	if (mutex_lock_interruptible(priv->spi_mutex))
 		return -EINTR;
+	if (cxd2880_tuning(priv)) {
+		mutex_unlock(priv->spi_mutex);
+		return -EBUSY;
+	}
 	cxd2880_dbg_lna_apply(&priv->lna, &values, is_default);
 	cxd2880_dbg_lna_bind(&priv->lna, t);
 	ret = 0;
@@ -3000,6 +2992,10 @@ static ssize_t cxd2880_dbg_cpucmd_write(struct file *file,
 	bytes[1] = cmd.b5c;
 	if (mutex_lock_interruptible(priv->spi_mutex))
 		return -EINTR;
+	if (cxd2880_tuning(priv)) {
+		mutex_unlock(priv->spi_mutex);
+		return -EBUSY;
+	}
 	ret = priv->regio.write_reg(&priv->regio, CXD2880_IO_TGT_SYS, 0x00,
 				    0x10);
 	if (!ret)

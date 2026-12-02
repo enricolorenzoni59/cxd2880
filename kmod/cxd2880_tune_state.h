@@ -1,14 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * cxd2880_tune_state.h
- * What the status paths answer while a tune holds spi_mutex.
- *
- * A tune keeps spi_mutex for about a second (the AGC settling sleep between
- * tune1 and tune2 is CXD2880_TNRDMD_WAIT_AGC_STABLE * 10 ms). Status reads
- * that waited for it stalled their caller for the same time, and Tvheadend
- * reads status under its global lock. cxd2880_set_frontend records the tune
- * here before it takes the mutex; a status path that finds a tune running
- * answers "no lock" from this snapshot instead of waiting.
+ * The frontend and debugfs answers between the two hardware tune phases.
  */
 
 #ifndef CXD2880_TUNE_STATE_H
@@ -22,15 +15,14 @@
 
 /*
  * struct cxd2880_tune_snap - the tune in progress, or the last one
- * @tuning: set from before set_frontend takes spi_mutex until it drops it
+ * @tuning: true until the hardware sequence finishes
  * @state: demodulator state when the tune started
  * @sys: demodulator system being tuned (enum cxd2880_dtv_sys)
  * @freq_khz: centre frequency being tuned
  * @bw_mhz: bandwidth being tuned (enum cxd2880_dtv_bandwidth)
  *
- * The driver keeps it behind a seqlock: set_frontend is the only writer, and
- * readers copy it whole, so they never see half of one tune and half of the
- * next.
+ * The frontend callbacks publish this behind a seqlock so each reader sees
+ * one complete snapshot.
  */
 struct cxd2880_tune_snap {
 	bool tuning;
