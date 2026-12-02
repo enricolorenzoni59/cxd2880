@@ -79,6 +79,19 @@ Useful options:
 the kernel `cxd2880` driver is invisible to the tool: the kernel driver and
 `spidev` cannot own the same SPI device at once.
 
+## Status snapshot
+
+```sh
+cxd2880 status --bus spi1.0 --freq 602M --system t --json
+```
+
+`status` tunes once, waits for a lock (bounded by `--lock-timeout`) and prints
+one snapshot: sync, TS lock, SNR, signal, RF level, carrier and sampling
+offset, packet errors, and the DVB-T or DVB-T2 monitor fields that are
+available. Fields that the monitor cannot read yet are `null`/`n/a` rather
+than failing the whole snapshot. The same data is available from
+`cxd2880_get_stats()` in the library.
+
 ## Library API
 
 The public header is `include/cxd2880.h`. The shape follows a DVB frontend:

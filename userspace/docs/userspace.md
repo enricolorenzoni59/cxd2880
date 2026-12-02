@@ -67,7 +67,9 @@ The public header is `include/cxd2880.h`. The intended sequence is:
    second while the AGC settles. `CXD2880_AUTO` tries DVB-T2 first and falls
    back to DVB-T after up to three seconds without a lock.
    `cxd2880_tune_profile()` is the same call with an explicit DVB-T2 profile.
-4. **Read state.** `cxd2880_read_status()` fills `struct cxd2880_status`:
+4. **Read state.** `cxd2880_read_status()` fills `struct cxd2880_status`;
+   `cxd2880_get_stats()` fills `struct cxd2880_stats` with the common and
+   DVB-T/T2 monitor fields:
    frequency, bandwidth, the system actually tuned, raw sync state, TS lock,
    signal/carrier/lock flags, SNR in millidecibels and chip ID.
    `cxd2880_read_signal()` returns a percentage for a DVBv5-style signal

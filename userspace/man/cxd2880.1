@@ -1,13 +1,16 @@
 .\" SPDX-License-Identifier: GPL-2.0
 .TH CXD2880 1 "2026-12-02" "libcxd2880" "User Commands"
 .SH NAME
-cxd2880 \- stream, scan and probe a Sony CXD2880 DVB-T/T2 tuner over spidev
+cxd2880 \- stream, scan, monitor and probe a Sony CXD2880 DVB-T/T2 tuner over spidev
 .SH SYNOPSIS
 .B cxd2880
 \fB\-\-freq\fR \fIHZ\fR [\fB\-\-bus\fR \fITOKEN\fR] [\fIOPTIONS\fR]
 .br
 .B cxd2880 scan
 [\fIOPTIONS\fR]
+.br
+.B cxd2880 status
+[\fB\-\-bus\fR \fITOKEN\fR] [\fB\-\-freq\fR \fIHZ\fR] [\fIOPTIONS\fR]
 .br
 .B cxd2880 \-\-scan
 .br
@@ -21,7 +24,7 @@ It drives a Sony CXD2880 DVB-T/T2 demodulator directly through
 .IR /dev/spidevB.C ,
 with no kernel module involved.
 .PP
-It has four modes:
+It has five modes:
 .TP
 .B Stream mode
 Tune to one frequency, wait for a lock and copy the MPEG-TS packets to
@@ -39,6 +42,15 @@ found.
 .TP
 .B Probe mode
 Read and print the chip ID of one tuner, then exit.
+.TP
+.B Status mode
+Tune one frequency, wait for a lock at most
+.BR \-\-lock-timeout ,
+then print one statistics snapshot as a table or with
+.BR \-\-json .
+The snapshot includes sync and TS lock, SNR, signal, RF level, carrier and
+sampling offset, packet errors and the DVB-T/T2 monitor fields that are
+available from the current tune.
 .SH OPTIONS
 .SS Common options
 .TP
