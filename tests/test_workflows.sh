@@ -104,6 +104,11 @@ job_config publish |
 	grep -Fxq 'kernel-compatibility' ||
 	fail "publish must depend on kernel compatibility"
 
+grep -Eq '^  rpi-v7l:$' "$matrix_workflow" ||
+	fail "kernel-matrix.yml: include a Raspberry Pi ARMv7 build"
+grep -Fq -- '--platform linux/arm/v7' "$matrix_workflow" ||
+	fail "kernel-matrix.yml: run the v7l build in a 32-bit armhf userland"
+
 if [ "$failures" -ne 0 ]; then
 	printf '%d workflow check(s) failed\n' "$failures" >&2
 	exit 1
