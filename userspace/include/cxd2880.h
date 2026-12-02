@@ -178,6 +178,57 @@ int cxd2880_wake(struct cxd2880_dev *dev);
 int cxd2880_chip_id(struct cxd2880_dev *dev, uint8_t *chip_id);
 
 /*
+ * Register-level diagnostics.
+ *
+ * These calls access one register bank through the same SPI transport as the
+ * tuner. The device must be open but need not be tuned. A bank holds 256
+ * bytes, an access must stay inside the bank, and a write is limited to 16
+ * bytes, matching the kernel debugfs interface. Diagnostics are not
+ * serialised against a tune or a running stream.
+ */
+enum cxd2880_reg_target {
+	CXD2880_REG_SYS = 0,
+	CXD2880_REG_DMD = 1,
+};
+
+int cxd2880_reg_read(struct cxd2880_dev *dev, enum cxd2880_reg_target target,
+		     uint8_t bank, uint8_t address, uint8_t *buf, size_t len);
+int cxd2880_reg_write(struct cxd2880_dev *dev, enum cxd2880_reg_target target,
+		      uint8_t bank, uint8_t address, const uint8_t *buf,
+		      size_t len);
+
+/* Bytes returned by the internal-CPU mailbox after a command. */
+#define CXD2880_CPU_RESULT_SIZE 32
+
+/*
+ * cxd2880_cpu_command - run one internal-CPU mailbox command.
+ * @command: the two command bytes, high byte first (b5b, then b5c).
+ * @result: receives CXD2880_CPU_RESULT_SIZE bytes.
+ * @result_len: size of @result, at least CXD2880_CPU_RESULT_SIZE.
+ *
+ * The call writes the command to bank 0x10, waits for the CPU and reads the
+ * mailbox back from bank 0x1a, like the kernel cpucmd debugfs file.
+ *
+ * Return: 0 on success, or a negative errno. @result is only meaningful when
+ * the call succeeds.
+ */
+int cxd2880_cpu_command(struct cxd2880_dev *dev, uint16_t command,
+			uint8_t *result, size_t result_len);
+
+/*
+ * LNA threshold override. Mirrors the kernel lna_thrs file: one pair of
+ * off-to-on and on-to-off thresholds is applied to every air-table entry.
+ * The override is kept across cxd2880_wake() and is written again by chip
+ * initialisation. cxd2880_reset_lna_thresholds() drops the override and puts
+ * the SDK defaults back.
+ *
+ * Return: 0 on success, or a negative errno.
+ */
+int cxd2880_set_lna_thresholds(struct cxd2880_dev *dev, unsigned int off_on,
+			       unsigned int on_off);
+int cxd2880_reset_lna_thresholds(struct cxd2880_dev *dev);
+
+/*
  * cxd2880_tune - run the two-phase tune and leave the TS flowing.
  * @standard: CXD2880_DVBT2, CXD2880_DVBT or CXD2880_AUTO. AUTO tries
  *            DVB-T2 first and falls back to DVB-T when nothing locks.

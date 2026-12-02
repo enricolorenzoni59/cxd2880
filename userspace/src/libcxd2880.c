@@ -201,6 +201,10 @@ static int cxd2880_init_tuner(struct cxd2880_dev *dev)
 	if (ret)
 		return ret;
 
+	/* create() zeroes the tuner, so re-install a diagnostic LNA override. */
+	if (dev->lna_override)
+		dev->tnr.lna_thrs_tbl_air = &dev->lna_air;
+
 	ret = cxd2880_integ_init(&dev->tnr);
 	if (ret)
 		return ret;
