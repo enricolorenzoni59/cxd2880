@@ -19,6 +19,7 @@ struct ts_fixture {
 	unsigned int attempts;
 	unsigned int delivered_packets;
 	bool block_sent;
+	bool fail_buffer_status;
 	u8 packet[TS_PACKET_SIZE];
 	u8 received[TS_PACKET_SIZE];
 };
@@ -80,6 +81,11 @@ static int fake_spi_message(struct spi_controller *controller,
 		break;
 	case 0x20:	/* read TS buffer status */
 		if (tx->len == 1 && rx && rx->rx_buf && rx->len == 2) {
+			if (fixture->fail_buffer_status) {
+				fixture->fail_buffer_status = false;
+				ret = -EIO;
+				break;
+			}
 			fake_ts_status(fixture, rx->rx_buf);
 			ret = 0;
 		}
@@ -117,14 +123,53 @@ KUNIT_DEFINE_ACTION_WRAPPER(unregister_test_spi, spi_unregister_device,
 KUNIT_DEFINE_ACTION_WRAPPER(release_test_demux, dvb_dmx_release,
 			    struct dvb_demux *);
 
+struct ts_counter_reader {
+	struct device *dev;
+	char *buf;
+	struct completion active;
+	struct completion idle;
+	bool invalid;
+};
+
+static int poll_ts_counters(void *arg)
+{
+	struct ts_counter_reader *reader = arg;
+	u64 pkts, last = 0;
+	int feeds;
+
+	while (!kthread_should_stop()) {
+		if (feed_count_show(reader->dev, &dev_attr_feed_count, reader->buf) <= 0 ||
+		    kstrtoint(reader->buf, 10, &feeds) || feeds < 0 || feeds > 1 ||
+		    pkts_show(reader->dev, &dev_attr_pkts, reader->buf) <= 0 ||
+		    kstrtou64(reader->buf, 10, &pkts) || pkts < last ||
+		    pkts > MAX_TRANS_PKT) {
+			reader->invalid = true;
+			goto wait;
+		}
+
+		last = pkts;
+		if (feeds)
+			complete(&reader->active);
+		else if (pkts == MAX_TRANS_PKT)
+			complete(&reader->idle);
+wait:
+		usleep_range(100, 200);
+	}
+
+	return 0;
+}
+
 static void test_ts_read_recovery(struct kunit *test)
 {
 	struct spi_board_info info = {
 		.modalias = "cxd2880-kunit",
 		.max_speed_hz = 1000000,
 	};
+	struct cxd2880_ts_buf_info buffer_info = { .pkt_num = U16_MAX };
+	struct ts_counter_reader reader;
 	struct spi_controller *controller;
-	struct task_struct *thread;
+	struct task_struct *thread, *poller;
+	void *storage;
 	struct dmx_ts_feed *feed;
 	struct ts_fixture *fixture;
 	struct dvb_demux *demux;
@@ -155,6 +200,23 @@ static void test_ts_read_recovery(struct kunit *test)
 	mutex_init(&fixture->adapter.raw_lock);
 	spin_lock_init(&fixture->adapter.ts_stats_lock);
 
+	/* A failed status transfer must leave the output untouched. */
+	fixture->fail_buffer_status = true;
+	KUNIT_EXPECT_EQ(test, cxd2880_spi_read_ts_buffer_info(fixture->adapter.spi,
+							     &buffer_info), -EIO);
+	KUNIT_EXPECT_EQ(test, buffer_info.pkt_num, U16_MAX);
+	fixture->fail_buffer_status = true;
+
+	storage = kunit_kzalloc(test, 2 * PAGE_SIZE, GFP_KERNEL);
+	KUNIT_ASSERT_NOT_NULL(test, storage);
+	reader.dev = &fixture->adapter.spi->dev;
+	reader.buf = PTR_ALIGN(storage, PAGE_SIZE);
+	reader.invalid = false;
+	init_completion(&reader.active);
+	init_completion(&reader.idle);
+	spi_set_drvdata(fixture->adapter.spi, &fixture->adapter);
+
+
 	demux = &fixture->adapter.demux;
 	demux->dmx.capabilities = DMX_TS_FILTERING;
 	demux->priv = &fixture->adapter;
@@ -179,9 +241,21 @@ static void test_ts_read_recovery(struct kunit *test)
 	/* Publish input only after the demux has enabled its callback. */
 	thread = fixture->adapter.cxd2880_ts_read_thread;
 	get_task_struct(thread);
+	poller = kthread_run(poll_ts_counters, &reader, "cxd2880-kunit-poll");
+	KUNIT_EXPECT_FALSE(test, IS_ERR(poller));
+	if (!IS_ERR(poller))
+		KUNIT_EXPECT_NE(test, wait_for_completion_timeout(&reader.active,
+								 msecs_to_jiffies(2000)), 0UL);
 	atomic_set(&fixture->feed_ready, 1);
 	received = wait_for_completion_timeout(&fixture->delivered, msecs_to_jiffies(2000));
 	KUNIT_EXPECT_EQ(test, feed->stop_filtering(feed), 0);
+	if (!IS_ERR(poller)) {
+		KUNIT_EXPECT_NE(test, wait_for_completion_timeout(&reader.idle,
+								 msecs_to_jiffies(2000)), 0UL);
+		kthread_stop(poller);
+		KUNIT_EXPECT_FALSE(test, reader.invalid);
+	}
+
 
 	/* Hold a task reference while checking the last feed joined the reader. */
 	thread_exited = READ_ONCE(thread->flags) & PF_EXITING;
@@ -192,6 +266,7 @@ static void test_ts_read_recovery(struct kunit *test)
 
 	KUNIT_EXPECT_NE(test, received, 0UL);
 	KUNIT_EXPECT_EQ(test, fixture->attempts, 2U);
+	KUNIT_EXPECT_EQ(test, fixture->adapter.ts_stats.info_err, 1U);
 	KUNIT_EXPECT_EQ(test, fixture->adapter.ts_stats.read_err, 1U);
 	KUNIT_EXPECT_EQ(test, fixture->adapter.ts_stats.pkts, (u64)MAX_TRANS_PKT);
 	KUNIT_EXPECT_EQ(test, fixture->delivered_packets, 1U);
