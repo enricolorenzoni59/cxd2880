@@ -22,6 +22,20 @@ Output:
 - `userspace/cxd2880`
 - `userspace/include/cxd2880.h`
 
+`make install` honours `PREFIX` and `DESTDIR` (default `/usr/local`) and also
+installs the pkg-config file, the udev rule and `cxd2880(1)`. To build against
+the library:
+
+```sh
+cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
+```
+
+## Documentation
+
+- [Design, API lifecycle, scanning and limits](docs/userspace.md)
+- [cxd2880(1) man page](man/cxd2880.1)
+- [Packaging paths and pkg-config](docs/userspace.md#packaging)
+
 ## Use
 
 ```sh
@@ -31,8 +45,8 @@ cxd2880 --bus spi1.0 --freq 602M --system t | ffmpeg -f mpegts -i pipe:0 ...
 cxd2880 --bus spi1.0 --freq 608M --system t2 --plp 0 | ffplay -
 ```
 
-The TS stream is written to stdout, status lines to stderr, so the tool can be
-put in a pipe or started by Tvheadend's `pipe://` input unchanged.
+The TS stream is written to stdout, status lines to stderr, so the tool composes
+with any recorder or media tool that reads MPEG-TS from a pipe.
 
 Useful options:
 
@@ -120,16 +134,16 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
   diversity (two-chip) mode are not.
 - `iqcap`, `cpucmd`, debugfs and sysfs diagnostics from the kernel driver are
   not exposed yet.
-- There is no standard userspace DVB frontend ABI. For Tvheadend the easiest
-  integration is the existing `pipe://` IPTV input, which keeps the tuner in
-  a separate process.
-- Linking this GPL-2.0-only code into Tvheadend (GPL-3.0) is a licensing
-  question, not only a technical one. The process boundary avoids it.
+- There is no standard userspace DVB frontend ABI. Keeping the tuner in a
+  separate process and feeding the TS over a pipe is the simplest integration
+  and avoids an ABI commitment.
+- Linking this GPL-2.0-only code into GPL-3.0 software is a licensing question,
+  not only a technical one. The process boundary avoids it.
 
 ## DVB frontend/demux/dvr backend
 
-`libcxd2880-dvb.so` exports the same small interface Tvheadend already uses
-for Sundtek's `libmcsimple.so`:
+`libcxd2880-dvb.so` exports the same small interface used by Sundtek's
+`libmcsimple.so`:
 
 ```c
 net_open, net_ioctl, net_close, net_dup, __net_read,
@@ -137,12 +151,12 @@ net_connect, net_device_enum, media_build_version
 ```
 
 It turns one SPI tuner into a logical DVB adapter (`/dev/dvb/adapter8`,
-`adapter9`, ...): `frontend0`, `demux0` and `dvr0`. Tvheadend's LinuxDVB
-input sends the normal `FE_*` and `DMX_*` ioctls and reads the TS from
-`dvr0`, so no input module or kernel driver is involved.
+`adapter9`, ...): `frontend0`, `demux0` and `dvr0`. The consumer sends the
+normal `FE_*` and `DMX_*` ioctls and reads the TS from `dvr0`, so no input
+module or kernel driver is involved.
 
-`cxd2880-dvb-probe` loads the backend the same way Tvheadend does and walks
-the whole path: enumerate, `FE_GET_INFO`, `DTV_ENUM_DELSYS`, tune,
+`cxd2880-dvb-probe` loads the backend through that interface and walks the
+whole path: enumerate, `FE_GET_INFO`, `DTV_ENUM_DELSYS`, tune,
 `FE_READ_STATUS`, `DMX_SET_PES_FILTER` on `0x2000`, `__net_read` from
 `dvr0`. It reports sync and continuity-counter errors.
 
@@ -159,12 +173,9 @@ status: 0x1f lock=1
 ts: 12186348 bytes, 64821 packets, 0 bad sync, 0 CC errors (19.50 Mbit/s)
 ```
 
-In Tvheadend the backend is selected with
-`TVHEADEND_CXD2880_LIB=/path/to/libcxd2880-dvb.so` (default
-`/usr/local/lib/libcxd2880-dvb.so`). Sundtek keeps using
-`TVHEADEND_SUNDTEK_LIB`. Both can be active at the same time; the virtual
-adapters start at 8 so they do not collide with the kernel adapters or with
-the Sundtek daemon.
+The backend is selected by library path in the consumer's environment
+(default `/usr/local/lib/libcxd2880-dvb.so`). The virtual adapters start at 8,
+so they do not collide with kernel adapters or with the Sundtek daemon.
 
 ## Blind scan
 

@@ -1,0 +1,245 @@
+# Userspace CXD2880 driver
+
+`userspace/` builds a userspace driver for the Sony CXD2880 DVB-T/T2
+demodulator. It talks to the chip over `/dev/spidevB.C` and needs no kernel
+module, no DKMS build and no reboot. This page describes the design, the API
+lifecycle and the limits. Build and hardware results are in the
+[userspace README](../README.md); the command-line reference is
+[cxd2880(1)](../man/cxd2880.1).
+
+## Architecture
+
+The code is split so that the register-level tuner logic is shared with the
+kernel driver and does not fork:
+
+| Layer | Location | Role |
+|---|---|---|
+| Portable Sony core | `../kmod/cxd2880_*.c` | Register access, integration init, DVB-T/T2 tune and monitor logic. The same files the kernel module compiles. |
+| Userspace shims | `compat/`, `src/cxd2880_spidev.c` | Minimal kernel API shims and the SPI transport over spidev. |
+| `libcxd2880.so` | `src/libcxd2880.c` | Device lifecycle, tune sequence, TS buffer protocol, PID filter and scan engine. Public header `include/cxd2880.h`. |
+| Optional DVB compatibility layer | `src/cxd2880_dvb.c` → `libcxd2880-dvb.so` | Presents tuners as logical DVB adapters through a small `net_*` backend interface. |
+| Demo CLI | `src/cxd2880_cli.c`, `src/cli_parse.c` → `cxd2880` | Stream, scan, list and probe modes. Also the reference user of the library. |
+| Backend probe | `tests/dvb_probe.c` → `cxd2880-dvb-probe` | Loads the DVB compatibility layer and walks enumerate, tune, status and TS read. |
+
+The portable core is compiled unchanged against the shims. All hardware
+knowledge stays in the shared files; the userspace layer only supplies a
+transport and a lifecycle. Keeping the core identical makes a fix in `kmod/`
+apply to both builds and keeps the two frontends behaviourally comparable.
+
+The SPI transport uses mode 0, 8 bits per word and a 50 MHz clock. A register
+read is a command/address write followed immediately by a data read with chip
+select held low across both transfers. The TS path uses the demodulator's SPI
+TS buffer: the host polls the packet count, reads whole 188-byte packets and
+never splits a packet.
+
+`libcxd2880-dvb.so` is optional. It does not add a kernel driver; it maps the
+library onto the logical DVB adapter interface understood by some recorders.
+It exports `net_open`, `net_ioctl`, `net_close`, `net_dup`, `__net_read`,
+`net_connect`, `net_device_enum` and `media_build_version`, and turns one SPI
+tuner into `frontend0`, `demux0` and `dvr0` under a logical adapter number.
+The CLI and `libcxd2880.so` do not depend on it.
+
+## API lifecycle
+
+The public header is `include/cxd2880.h`. The intended sequence is:
+
+1. **Find a tuner.** `cxd2880_discover(bus, paths, max)` probes the existing
+   `/dev/spidev*` nodes and returns those that answer with a CXD2880 chip ID.
+   `bus` may be `NULL` for every node, a bus token such as `spi1`, or an exact
+   path. `cxd2880_probe(path, &chip_id)` checks one node without opening a
+   device. A node owned by the kernel `cxd2880` driver does not appear,
+   because spidev cannot bind the same SPI device.
+2. **Open.** `cxd2880_open(&dev, path, speed_hz)` opens the node, verifies the
+   chip ID, creates the tuner context and runs the integration init. Pass 0
+   for the default 50 MHz SPI clock. The call can fail with `-ENODEV` when the
+   bus answers but the ID is not a CXD2880.
+3. **Tune.** `cxd2880_tune(dev, frequency_hz, bandwidth_hz, standard, plp_id)`
+   runs the two-phase tune and leaves the TS flowing. It blocks for roughly a
+   second while the AGC settles. `CXD2880_AUTO` tries DVB-T2 first and falls
+   back to DVB-T after up to three seconds without a lock.
+   `cxd2880_tune_profile()` is the same call with an explicit DVB-T2 profile.
+4. **Read state.** `cxd2880_read_status()` fills `struct cxd2880_status`:
+   frequency, bandwidth, the system actually tuned, raw sync state, TS lock,
+   signal/carrier/lock flags, SNR in millidecibels and chip ID.
+   `cxd2880_read_signal()` returns a percentage for a DVBv5-style signal
+   scale. `cxd2880_read_carrier_offset()` and `cxd2880_read_rf_level()` expose
+   the fine offset and the RF level.
+5. **Filter (optional).** `cxd2880_set_pid_filter()` passes up to 16 PIDs
+   through the hardware filter, or drops them with `negative` set.
+   `cxd2880_clear_pid_filter()` restores all-PID output.
+6. **Stream.** `cxd2880_read_ts(dev, buf, buflen, timeout_ms)` returns whole
+   188-byte packets, 0 on timeout, or a negative errno. The buffer must hold
+   at least one packet. A large buffer reduces the number of SPI round trips.
+7. **Close.** `cxd2880_close(dev)` stops the TS path and closes the node.
+
+`cxd2880_strerror()` converts a negative errno returned by the library into a
+message. Errors are returned as negative errno values throughout.
+
+A minimal stream loop:
+
+```c
+struct cxd2880_dev *dev;
+struct cxd2880_status st;
+
+if (cxd2880_open(&dev, "/dev/spidev1.0", 0))
+        return 1;
+if (cxd2880_tune(dev, 602000000, 8000000, CXD2880_DVBT, 0))
+        goto out;
+for (;;) {
+        unsigned char buf[188 * 100];
+        ssize_t n = cxd2880_read_ts(dev, buf, sizeof(buf), 1000);
+
+        if (n < 0)
+                break;
+        if (n)
+                fwrite(buf, 1, (size_t)n, stdout);
+}
+out:
+cxd2880_close(dev);
+```
+
+## Thread safety
+
+One `struct cxd2880_dev` is not thread-safe. Serialise calls on a device and
+open one device per tuner. The library does not take an internal lock around
+SPI transfers, because a recorder normally owns one tuner per thread and an
+extra lock would only add latency to the TS path.
+
+The single exception is `cxd2880_scan_cancel()`, which is safe to call from
+another thread or a signal handler: it only sets an atomic flag that the scan
+engine checks between candidates. A scan holds the device, so the device
+cannot stream while a scan is running. To scan and record at the same time,
+use two tuners.
+
+The scan callback runs on the thread that called `cxd2880_scan()`. Returning
+non-zero from the callback stops the sweep.
+
+## Blind-scan model
+
+`cxd2880 scan` is a **tune-and-lock sweep**, not a spectrum analyser. The
+CXD2880 exposes no RF energy measurement that avoids tuning, so the scanner
+builds a grid of candidate centre frequencies and, for each one:
+
+1. tunes the demodulator (and runs the AGC settle),
+2. optionally reads the RF level and applies the RSSI gate,
+3. polls sync and TS lock for the dwell time,
+4. optionally retries at fine offsets,
+5. optionally reads PSI for identification,
+6. reports the candidate and moves on.
+
+A candidate is stopped at the first system/bandwidth/offset that produces a
+reportable result, so a DVB-T mux is not retried as DVB-T2 once it has passed
+the report thresholds. `--dry-run` prints the grid without touching the tuner.
+
+The cost is therefore one tune per candidate, plus the dwell. A full UHF
+channel sweep takes tens of seconds, not the fraction of a second a spectrum
+sweep would take. The scan can be split across tuners; each tuner owns its
+own device and its own slice of the grid.
+
+`--plp all` is a second dimension: after a DVB-T2 acquisition the scanner
+reads the L1 post, retunes each data PLP and keeps the ones with a TS lock.
+A multi-PLP mux is still output one PLP at a time, so identification is per
+PLP.
+
+## RSSI gate
+
+The demodulator's RF level is readable after the second tune stage, before a
+lock. `--rf-level` reports it for every candidate; `--min-rf DBM` skips the
+lock dwell when the level is below the gate. This is a gate on the dwell, not
+on the tune: the AGC settle is still paid, so the saving is bounded. On the
+reference board a gate around -80 dBm (roughly the noise floor plus 5 dB)
+skipped empty channels and cut a UHF sweep from 42 s to 37 s without losing a
+mux. The measured levels are in the [README](../README.md#rssi-gate); do not copy
+the number to another board without measuring its noise floor.
+
+## Identification
+
+With `--identify`, the scanner reads PAT, SDT and NIT after a TS lock and
+fills:
+
+| Field | Source |
+|---|---|
+| `cell_id` | DVB-T TPS or DVB-T2 L1 pre-signalling |
+| `onid` | SDT original network id |
+| `tsid` | PAT or SDT transport stream id |
+| `provider` | SDT service provider |
+| `network` | NIT network name, when the mux carries it |
+
+Identification is best effort: a mux with a long PSI repetition period, or a
+short `--identify-ms` budget, can produce a lock without identifiers. The
+fields are `-1` or empty when they were not read. `cell_id` is available from
+the physical layer even when PSI is not.
+
+## Permissions
+
+The process needs read and write access to `/dev/spidevB.C`. Options, in
+order of preference:
+
+- Add the user to the `spi` group and install
+  `udev/99-cxd2880.rules`, which sets `GROUP="spi", MODE="0660"` on
+  `/dev/spidev*`. The rule matches only the `spidev` subsystem and does not
+  replace distribution rules. udev reads `/etc/udev/rules.d` and
+  `/usr/lib/udev/rules.d`; the Makefile installs under
+  `$(PREFIX)/lib/udev/rules.d` by default, so use
+  `make install UDEVDIR=/etc/udev/rules.d` on a system that does not scan the
+  prefix path.
+- Run the client as root, for a one-off test only.
+
+The kernel `cxd2880` driver and spidev cannot own the same SPI device. If a
+tuner is bound to the kernel driver, unbind it or use a device-tree overlay
+that describes the HAT as spidev. The unbind/bind sequence is in the
+[README](../README.md#freeing-a-tuner-from-the-kernel-driver). Do not load the
+kernel driver for a tuner that userspace owns.
+
+## Packaging
+
+`make install` installs:
+
+| Path | File |
+|---|---|
+| `$(PREFIX)/lib/libcxd2880.so` | shared library |
+| `$(PREFIX)/lib/libcxd2880-dvb.so` | optional DVB compatibility layer |
+| `$(PREFIX)/bin/cxd2880` | demo CLI |
+| `$(PREFIX)/bin/cxd2880-dvb-probe` | backend probe |
+| `$(PREFIX)/include/cxd2880.h` | public header |
+| `$(PREFIX)/lib/pkgconfig/cxd2880.pc` | pkg-config metadata |
+| `$(PREFIX)/share/man/man1/cxd2880.1` | man page |
+| `$(PREFIX)/lib/udev/rules.d/99-cxd2880.rules` | SPI permissions rule |
+
+`PREFIX`, `LIBDIR`, `BINDIR`, `INCLUDEDIR`, `PCDIR`, `MANDIR` and `UDEVDIR`
+can be overridden per invocation. `DESTDIR` is honoured, so a package can
+stage the tree. `make uninstall` removes the installed files (not the
+directories).
+
+Building against the library:
+
+```sh
+cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
+```
+
+The version in `cxd2880.pc` tracks `CXD2880_API_VERSION`, not the kernel
+package version.
+
+## Limitations
+
+- Only the SPI transport-stream output is implemented. The parallel and
+  SDIO output modes and the diversity (two-chip) mode are not.
+- One device handle represents one tuner. There is no multi-chip
+  coordination in the library.
+- The scanner is a tune-and-lock sweep; there is no spectrum or energy scan
+  that avoids tuning, and no hardware-assisted blind scan.
+- Identification depends on PSI being present and on the read budget.
+- The kernel driver's `iqcap`, `cpucmd`, debugfs and sysfs diagnostics are
+  not exposed in userspace.
+- There is no standard userspace DVB frontend ABI. The optional compatibility
+  layer covers the logical-adapter interface used by some recorders; the CLI
+  pipe is the simplest integration.
+- The code is GPL-2.0-only. A process boundary is the straightforward way to
+  combine it with differently licensed software.
+- The kernel driver has richer diagnostics and is the better choice when a
+  kernel frontend is acceptable. The userspace build exists for systems where
+  a kernel module is not.
+
+The plan and the parity matrix against the kernel driver — what is done, what
+is intentionally different and what is still missing — are tracked in
+[issue #92](https://github.com/enricolorenzoni59/cxd2880/issues/92).
