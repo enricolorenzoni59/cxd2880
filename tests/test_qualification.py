@@ -236,7 +236,14 @@ class CaptureCriteriaTests(unittest.TestCase):
                                      "transport_errors", "continuity_errors",
                                      "pcr_gaps_over_200ms",
                                      "signalled_discontinuities")}
+        counts["pcr_samples"] = 1
         counts.update(transport)
+        return counts
+
+    def delta(self, **counters):
+        counts = {key: 0 for key in qualify.TS_ERRORS}
+        counts["pkts"] = 1000
+        counts.update(counters)
         return counts
 
     def test_upstream_discontinuities_do_not_fail_the_capture(self):
@@ -245,7 +252,7 @@ class CaptureCriteriaTests(unittest.TestCase):
         transport = self.clean(continuity_errors=15,
                                signalled_discontinuities=9)
         failures = qualify.capture_failures(
-            transport, {"pkts": 1000}, lock_samples=1000, unlocked_samples=0,
+            transport, self.delta(), lock_samples=1000, unlocked_samples=0,
             error=None)
         self.assertEqual(failures, [])
 
@@ -253,7 +260,7 @@ class CaptureCriteriaTests(unittest.TestCase):
         transport = self.clean(
             continuity_errors=qualify.CONTINUITY_ERROR_LIMIT + 1)
         failures = qualify.capture_failures(
-            transport, {"pkts": 1000}, lock_samples=1000, unlocked_samples=0,
+            transport, self.delta(), lock_samples=1000, unlocked_samples=0,
             error=None)
         self.assertTrue(any("continuity_errors" in f for f in failures),
                         failures)
@@ -262,19 +269,19 @@ class CaptureCriteriaTests(unittest.TestCase):
         transport = self.clean(
             continuity_errors=qualify.CONTINUITY_ERROR_LIMIT)
         failures = qualify.capture_failures(
-            transport, {"pkts": 1000}, lock_samples=1000, unlocked_samples=0,
+            transport, self.delta(), lock_samples=1000, unlocked_samples=0,
             error=None)
         self.assertEqual(failures, [])
 
     def test_transport_stream_drops_still_fail(self):
         failures = qualify.capture_failures(
-            self.clean(), {"pkts": 1000, "overflow": 1}, lock_samples=1000,
+            self.clean(), self.delta(overflow=1), lock_samples=1000,
             unlocked_samples=0, error=None)
         self.assertTrue(any("overflow" in f for f in failures), failures)
 
     def test_pcr_gaps_still_fail(self):
         failures = qualify.capture_failures(
-            self.clean(pcr_gaps_over_200ms=1), {"pkts": 1000},
+            self.clean(pcr_gaps_over_200ms=1), self.delta(),
             lock_samples=1000, unlocked_samples=0, error=None)
         self.assertTrue(any("pcr_gaps" in f for f in failures), failures)
 
