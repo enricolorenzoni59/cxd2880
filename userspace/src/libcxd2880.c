@@ -370,8 +370,7 @@ int cxd2880_tune(struct cxd2880_dev *dev, uint32_t frequency_hz,
 }
 
 int cxd2880_read_status(struct cxd2880_dev *dev, struct cxd2880_status *status)
-{
-	u8 sync = 0, lock = 0, unlock = 0;
+{	u8 sync = 0, lock = 0, unlock = 0;
 	int ret;
 	int snr = 0;
 
@@ -419,6 +418,35 @@ int cxd2880_read_status(struct cxd2880_dev *dev, struct cxd2880_status *status)
 			status->snr_mdb = snr;
 	}
 
+	return 0;
+}
+
+int cxd2880_read_signal(struct cxd2880_dev *dev, int *strength_percent)
+{
+	u8 ssi = 0;
+	int ret;
+
+	if (!dev || !strength_percent)
+		return -EINVAL;
+
+	*strength_percent = 0;
+	if (dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE)
+		return 0;
+
+	if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT)
+		ret = cxd2880_tnrdmd_dvbt_mon_ssi(&dev->tnr, &ssi);
+	else if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT2)
+		ret = cxd2880_tnrdmd_dvbt2_mon_ssi(&dev->tnr, &ssi);
+	else
+		return -EINVAL;
+
+	/* No lock yet: report no signal instead of failing the ioctl. */
+	if (ret == -EAGAIN || ret == -EINVAL)
+		return 0;
+	if (ret)
+		return ret;
+
+	*strength_percent = ssi;
 	return 0;
 }
 

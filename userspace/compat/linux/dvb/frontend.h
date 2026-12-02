@@ -1,10 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * The part of the DVB frontend UAPI the host tests need. The values are the
- * kernel's ABI (include/uapi/linux/dvb/frontend.h) and must not drift.
+ * On Linux the full DVB frontend UAPI is the system one. The tuner core only
+ * includes this header for the enum values, but the userspace DVB frontend in
+ * this tree needs the real structs and ioctl numbers.
  */
-#ifndef TESTS_LINUX_DVB_FRONTEND_H
-#define TESTS_LINUX_DVB_FRONTEND_H
+#ifndef CXD2880_COMPAT_LINUX_DVB_FRONTEND_H
+#define CXD2880_COMPAT_LINUX_DVB_FRONTEND_H
+
+#if defined(__linux__)
+#include_next <linux/dvb/frontend.h>
+#else
 
 enum fe_status {
 	FE_NONE = 0x00,
@@ -24,4 +29,5 @@ enum fe_delivery_system {
 	SYS_DVBT2 = 16,
 };
 
-#endif /* TESTS_LINUX_DVB_FRONTEND_H */
+#endif
+#endif

@@ -2,7 +2,7 @@
 #
 # Userspace CXD2880 driver.
 #
-#   make            build libcxd2880.so and the cxd2880 tool
+#   make            build libcxd2880.so, libcxd2880-dvb.so and the tools
 #   make check      parse and core tests, no tuner needed
 #   sudo make install
 
@@ -14,7 +14,7 @@ BUILD ?= build
 
 CC ?= cc
 CFLAGS ?= -O2 -g
-CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fPIC
+CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fPIC -pthread
 CPPFLAGS += -Iinclude -Icompat -I../kmod -Isrc
 LDFLAGS ?=
 
@@ -34,23 +34,39 @@ CORE_OBJS = $(addprefix $(BUILD)/,$(notdir $(CORE_SRCS:.c=.o)))
 LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o $(CORE_OBJS)
 LIB = libcxd2880.so
 
+DVB_LIB = libcxd2880-dvb.so
+DVB_OBJS = $(BUILD)/cxd2880_dvb.o
+
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
 CLI = cxd2880
+PROBE = cxd2880-dvb-probe
 
-.PHONY: all lib cli check install clean
+.PHONY: all lib dvb cli probe check install clean
 
-all: lib cli
+all: lib dvb cli probe
 
 lib: $(LIB)
 
+dvb: $(DVB_LIB)
+
 $(LIB): $(LIB_OBJS)
 	$(CC) -shared -Wl,-soname,$(LIB) $(LDFLAGS) -o $@ $^
+
+$(DVB_LIB): $(DVB_OBJS) $(LIB)
+	$(CC) -shared -Wl,-soname,$(DVB_LIB) $(LDFLAGS) -o $@ $< \
+		-L. -lcxd2880 -Wl,-rpath,'$$ORIGIN'
 
 cli: $(CLI)
 
 $(CLI): $(CLI_SRCS) $(LIB)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(CLI_SRCS) \
 		-L. -lcxd2880 -Wl,-rpath,'$$ORIGIN'
+
+probe: $(PROBE)
+
+$(PROBE): tests/dvb_probe.c $(DVB_LIB)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $< -ldl \
+		-L. -lcxd2880-dvb -Wl,-rpath,'$$ORIGIN'
 
 $(BUILD):
 	mkdir -p $@
@@ -71,9 +87,9 @@ $(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR) \
 		$(DESTDIR)$(INCLUDEDIR)
-	install -m 0755 $(LIB) $(DESTDIR)$(LIBDIR)/
-	install -m 0755 $(CLI) $(DESTDIR)$(BINDIR)/
+	install -m 0755 $(LIB) $(DVB_LIB) $(DESTDIR)$(LIBDIR)/
+	install -m 0755 $(CLI) $(PROBE) $(DESTDIR)$(BINDIR)/
 	install -m 0644 include/cxd2880.h $(DESTDIR)$(INCLUDEDIR)/
 
 clean:
-	rm -rf $(BUILD) $(LIB) $(CLI)
+	rm -rf $(BUILD) $(LIB) $(DVB_LIB) $(CLI) $(PROBE)

@@ -79,6 +79,9 @@ int cxd2880_tune(struct cxd2880_dev *dev, uint32_t frequency_hz,
 
 int cxd2880_read_status(struct cxd2880_dev *dev, struct cxd2880_status *status);
 
+/* Signal strength as a percentage, for DVBv5 FE_SCALE_RELATIVE. */
+int cxd2880_read_signal(struct cxd2880_dev *dev, int *strength_percent);
+
 /*
  * cxd2880_read_ts - read MPEG-TS packets (188 bytes each) from the chip.
  * @timeout_ms: how long to wait for the first packet, 0 for a single poll.

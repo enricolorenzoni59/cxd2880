@@ -125,3 +125,43 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
   a separate process.
 - Linking this GPL-2.0-only code into Tvheadend (GPL-3.0) is a licensing
   question, not only a technical one. The process boundary avoids it.
+
+## DVB frontend/demux/dvr backend
+
+`libcxd2880-dvb.so` exports the same small interface Tvheadend already uses
+for Sundtek's `libmcsimple.so`:
+
+```c
+net_open, net_ioctl, net_close, net_dup, __net_read,
+net_connect, net_device_enum, media_build_version
+```
+
+It turns one SPI tuner into a logical DVB adapter (`/dev/dvb/adapter8`,
+`adapter9`, ...): `frontend0`, `demux0` and `dvr0`. Tvheadend's LinuxDVB
+input sends the normal `FE_*` and `DMX_*` ioctls and reads the TS from
+`dvr0`, so no input module or kernel driver is involved.
+
+`cxd2880-dvb-probe` loads the backend the same way Tvheadend does and walks
+the whole path: enumerate, `FE_GET_INFO`, `DTV_ENUM_DELSYS`, tune,
+`FE_READ_STATUS`, `DMX_SET_PES_FILTER` on `0x2000`, `__net_read` from
+`dvr0`. It reports sync and continuity-counter errors.
+
+```sh
+./cxd2880-dvb-probe --bus spi1.0 --freq 602M --system t --seconds 5
+```
+
+Measured on `rpi251` with a DVB-T mux at 602 MHz:
+
+```
+frontend: CXD2880 userspace type=2 caps=0xd01b2eaf
+delsys: 3 16 (len 2)
+status: 0x1f lock=1
+ts: 12186348 bytes, 64821 packets, 0 bad sync, 0 CC errors (19.50 Mbit/s)
+```
+
+In Tvheadend the backend is selected with
+`TVHEADEND_CXD2880_LIB=/path/to/libcxd2880-dvb.so` (default
+`/usr/local/lib/libcxd2880-dvb.so`). Sundtek keeps using
+`TVHEADEND_SUNDTEK_LIB`. Both can be active at the same time; the virtual
+adapters start at 8 so they do not collide with the kernel adapters or with
+the Sundtek daemon.
