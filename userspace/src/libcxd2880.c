@@ -17,6 +17,7 @@
 
 #include "cxd2880.h"
 #include "cxd2880_checkpoint.h"
+#include "cxd2880_priv.h"
 #include "cxd2880_psi.h"
 #include "cxd2880_fe_status.h"
 #include "cxd2880_integ.h"
@@ -35,19 +36,6 @@
 #define CXD2880_AGC_SETTLE_MS 1000
 #define CXD2880_AUTO_LOCK_MS 3000
 #define CXD2880_TYPE_MASK 0x1fu
-
-struct cxd2880_dev {
-	struct cxd2880_spidev sp;
-	struct cxd2880_io io;
-	struct cxd2880_tnrdmd tnr;
-	struct cxd2880_dvbt_tune_param dvbt;
-	struct cxd2880_dvbt2_tune_param dvbt2;
-	uint32_t freq_hz;
-	uint32_t bw_hz;
-	enum cxd2880_std std;
-	int ts_started;
-	volatile int scan_cancel;
-};
 
 struct cxd2880_probe_ctx {
 	struct cxd2880_spidev sp;

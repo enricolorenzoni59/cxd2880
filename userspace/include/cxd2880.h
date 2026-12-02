@@ -40,6 +40,60 @@ struct cxd2880_status {
 };
 
 /*
+ * struct cxd2880_stats - one kernel-parity monitor snapshot.
+ *
+ * A snapshot describes the system that is currently tuned. Integer fields
+ * use -1 (or a *_valid flag) when the demodulator did not have the value,
+ * for example before the mux is locked. Units are noted per field.
+ *
+ * The DVB-T and DVB-T2 blocks are both present in the struct; only the block
+ * matching the tuned system is filled. The other block keeps its -1/zero
+ * defaults.
+ */
+struct cxd2880_stats {
+	enum cxd2880_std system;	/* system the snapshot describes */
+
+	/* Common frontend measurements. */
+	int sync;			/* raw sync state 0..6, 7 while unlocked */
+	int ts_lock;			/* 0 or 1 */
+	int snr_mdb;			/* SNR in millidecibel, -1 unavailable */
+	int signal_pct;			/* signal strength 0..100 */
+	int rf_level_mdbm;		/* RF level in 0.001 dBm */
+	int rf_valid;			/* rf_level_mdbm is valid */
+	int32_t carrier_offset_hz;	/* carrier offset in Hz */
+	int sampling_offset_ppm;	/* sampling offset in ppm */
+	int sampling_offset_valid;	/* sampling_offset_ppm is valid */
+	uint32_t packet_errors;		/* raw TS packet error counter */
+	int packet_errors_valid;	/* packet_errors is valid */
+
+	/* DVB-T physical layer, -1 when unavailable. */
+	int dvbt_cell_id;
+	int dvbt_mode;			/* enum cxd2880_dvbt_mode */
+	int dvbt_guard;			/* enum cxd2880_dvbt_guard */
+	int dvbt_constellation;		/* enum cxd2880_dvbt_constellation */
+	int dvbt_hierarchy;		/* enum cxd2880_dvbt_hierarchy */
+	int dvbt_code_rate_hp;		/* enum cxd2880_dvbt_coderate */
+	int dvbt_code_rate_lp;		/* enum cxd2880_dvbt_coderate */
+	int dvbt_tps_length_indicator;
+	int dvbt_tps_fnum;
+
+	/* DVB-T2 physical layer, -1/0 when unavailable. */
+	int dvbt2_cell_id;
+	int dvbt2_network_id;
+	int dvbt2_profile;		/* enum cxd2880_dvbt2_profile */
+	int dvbt2_version;		/* enum cxd2880_dvbt2_version */
+	int dvbt2_mode;			/* enum cxd2880_dvbt2_mode */
+	int dvbt2_guard;		/* enum cxd2880_dvbt2_guard */
+	int dvbt2_num_data_plps;
+	int dvbt2_active_plp_id;
+	int dvbt2_qam;			/* enum cxd2880_dvbt2_plp_constell */
+	int dvbt2_code_rate;		/* enum cxd2880_dvbt2_plp_code_rate */
+	uint32_t dvbt2_inband_ts_rate_bps;
+	int dvbt2_inband_ts_rate_valid;
+	int dvbt2_l1_change;		/* 0 or 1, -1 unavailable */
+};
+
+/*
  * cxd2880_probe - read the chip ID of the tuner on a spidev node.
  * @spi_path: /dev/spidevB.C or a NULL/empty string to pick the first node.
  * @chip_id: receives the raw chip ID register (0x62 or 0x6a on a CXD2880).
@@ -101,6 +155,17 @@ int cxd2880_read_carrier_offset(struct cxd2880_dev *dev, int32_t *offset_hz);
 
 /* RF level in millidecibel-metres (0.001 dBm); available after tune2. */
 int cxd2880_read_rf_level(struct cxd2880_dev *dev, int *rf_level_mdbm);
+
+/*
+ * cxd2880_get_stats - read a kernel-parity monitor snapshot.
+ *
+ * Fills @stats for the system that is currently tuned. Individual monitor
+ * calls that are not ready yet (-EAGAIN) or not applicable (-EINVAL) leave
+ * their field unavailable instead of failing the whole snapshot, so this is
+ * usable before the mux is locked. The call returns 0 with a snapshot even
+ * when only the sync state could be read.
+ */
+int cxd2880_get_stats(struct cxd2880_dev *dev, struct cxd2880_stats *stats);
 
 /* DVB-T2 profile for a tune; ignored for DVB-T. */
 enum cxd2880_scan_profile {
