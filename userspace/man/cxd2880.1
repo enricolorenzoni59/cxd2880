@@ -12,6 +12,18 @@ cxd2880 \- stream, scan, monitor and probe a Sony CXD2880 DVB-T/T2 tuner over sp
 .B cxd2880 status
 [\fB\-\-bus\fR \fITOKEN\fR] [\fB\-\-freq\fR \fIHZ\fR] [\fIOPTIONS\fR]
 .br
+.B cxd2880 regs
+[\fIOPTIONS\fR]
+.br
+.B cxd2880 cpucmd
+[\fIOPTIONS\fR]
+.br
+.B cxd2880 lna
+[\fIOPTIONS\fR]
+.br
+.B cxd2880 tsraw
+[\fIOPTIONS\fR]
+.br
 .B cxd2880 \-\-scan
 .br
 .B cxd2880 \-\-probe
@@ -51,6 +63,16 @@ then print one statistics snapshot as a table or with
 The snapshot includes sync and TS lock, SNR, signal, RF level, carrier and
 sampling offset, packet errors and the DVB-T/T2 monitor fields that are
 available from the current tune.
+.TP
+.B Diagnostics
+.B regs
+reads or writes one register bank,
+.B cpucmd
+runs one internal-CPU mailbox command and prints its 32-byte result,
+.B lna
+reads or sets the LNA threshold pair, and
+.B tsraw
+streams the pre-PID-filter transport stream.
 .SH OPTIONS
 .SS Common options
 .TP

@@ -92,6 +92,21 @@ monitor fields that are available. Fields that the monitor cannot read yet are
 `null`/`n/a` rather than failing the whole snapshot. The same data is available
 from `cxd2880_get_stats()` in the library.
 
+## Diagnostics
+
+```sh
+cxd2880 regs --bus spi1.0 --target sys --bank 0 --addr 0xfd --len 1
+cxd2880 cpucmd --bus spi1.0 --cmd 0x1234 --json
+cxd2880 lna --bus spi1.0
+cxd2880 tsraw --bus spi1.0 --freq 602M --seconds 5 --out raw.ts
+```
+
+`regs` reads or writes (up to 16 bytes) one register bank; `cpucmd` runs one
+internal-CPU mailbox command and prints the 32-byte result; `lna` reads or
+sets the LNA threshold pair; `tsraw` streams the pre-PID-filter TS. The stream
+and `tsraw` summaries also report the TS buffer counters: starts, packets,
+overflow, underflow, info/read errors and maximum backlog.
+
 ## Library API
 
 The public header is `include/cxd2880.h`. The shape follows a DVB frontend:
@@ -161,8 +176,8 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
 
 - Only the SPI TS output is implemented. The `TS`/`SDIO` output modes and the
   diversity (two-chip) mode are not.
-- `iqcap`, `cpucmd`, debugfs and sysfs diagnostics from the kernel driver are
-  not exposed yet.
+- `regs`, `cpucmd`, `lna` and `tsraw` diagnostics are available; I/Q capture
+  and the sysfs-style diagnostics are not exposed yet.
 - There is no standard userspace DVB frontend ABI. Keeping the tuner in a
   separate process and feeding the TS over a pipe is the simplest integration
   and avoids an ABI commitment.
