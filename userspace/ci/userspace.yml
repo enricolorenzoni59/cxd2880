@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# PROPOSED TEMPLATE - NOT ACTIVE.
+#
+# This file lives under userspace/ci/ on purpose. It is a draft of the
+# userspace CI job and is not picked up by GitHub Actions. Wiring it in means
+# copying it to .github/workflows/ and should be done in a separate PR, with
+# the runner image and branch protection agreed first.
+#
+# It covers the host-only parts of issue #92: build, make check, an
+# ASan/UBSan build of the same checks, and a staged install that the
+# third-party example compiles against. Hardware and kernel-driver comparison
+# stay manual; see userspace/tests/hw/.
+
+name: userspace
+
+on:
+  push:
+    paths:
+      - 'userspace/**'
+      - 'kmod/**'
+      - '.github/workflows/userspace.yml'
+  pull_request:
+    paths:
+      - 'userspace/**'
+      - 'kmod/**'
+      - '.github/workflows/userspace.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: userspace-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-check:
+    name: build, check, sanitize and staged install
+    runs-on: ubuntu-latest
+    env:
+      CC: gcc
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: make -C userspace
+
+      - name: Host checks
+        run: make -C userspace check
+
+      - name: Sanitizer build and checks
+        run: |
+          make -C userspace clean
+          make -C userspace \
+            CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            LDFLAGS="-fsanitize=address,undefined" \
+            check
+
+      - name: Staged install
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          make -C userspace install DESTDIR="$stage" PREFIX=/usr/local
+          test -f "$stage/usr/local/include/cxd2880.h"
+          test -f "$stage/usr/local/lib/libcxd2880.so"
+          test -f "$stage/usr/local/lib/pkgconfig/cxd2880.pc"
+
+      - name: Build the third-party example against the staged tree
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          make -C userspace clean
+          make -C userspace
+          make -C userspace/examples \
+            CXD2880_CFLAGS="-I$stage/usr/local/include" \
+            CXD2880_LIBS="-L$stage/usr/local/lib -lcxd2880"
+          ./userspace/examples/stream --help > /dev/null
+
+      - name: pkg-config sanity
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          PKG_CONFIG_PATH="$stage/usr/local/lib/pkgconfig" \
+            pkg-config --exists cxd2880
+          PKG_CONFIG_PATH="$stage/usr/local/lib/pkgconfig" \
+            pkg-config --modversion cxd2880
+
+  # Optional follow-up, once the template is wired in:
+  # - a clang job and an aarch64 job (QEMU or a native runner);
+  # - a hardware-in-the-loop job on a self-hosted rpi4 runner that runs
+  #   userspace/tests/hw/capture_rate.sh and scan_compare.sh;
+  # - a scheduled 24-hour soak job, reported separately from PR checks.

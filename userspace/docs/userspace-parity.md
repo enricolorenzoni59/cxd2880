@@ -1,0 +1,139 @@
+# Kernel parity matrix
+
+This page tracks the userspace driver against the kernel driver. It covers the
+MVP items (M0–M8), the kernel-parity items (P1–P14) and the userspace-only
+blind scan (B1–B5) from [issue #92](https://github.com/enricolorenzoni59/cxd2880/issues/92).
+A row is **done** only when the library API or CLI surface exists and has been
+exercised on hardware or by an automated host test. **Partial** means a subset
+is implemented; **missing** means no implementation; **blocked** means the
+implementation is not the limiting factor (no mux, no second branch, no CI
+runner).
+
+The kernel side is the `kmod/` driver: its frontend ioctls and cached monitor
+values, the `cxd2880/` sysfs snapshot, and the debugfs files `status`,
+`status_fast`, `chip_id`, `regs`, `lna_thrs`, `iqcap`, `cpucmd` and `tsraw`
+(`kmod/cxd2880_top.c`, `kmod/cxd2880_dbg_*.h`, `spi/cxd2880-spi.c`).
+
+## Status at a glance
+
+| Area | Status | What is left |
+|---|---|---|
+| MVP deliverable (library, CLI, install) | done, with CI and release gaps | active CI, release tag |
+| DVB-T monitors | partial | spectrum-sense inversion, side-by-side kernel comparison |
+| DVB-T2 monitors | partial | multi-PLP validation, L1 post/BB header/PLP error |
+| Diagnostics | partial | I/Q capture, `status_fast`, log level |
+| TS output configuration | blocked | depends on `userspace-tscfg`, not this branch |
+| Performance target | blocked | local mux is 24.7 Mbit/s, 35 Mbit/s source unavailable |
+| Blind scan | done | multi-PLP and kernel-driver comparison |
+| Robustness and CI | partial | automated fault injection, active workflow |
+
+## Measured on rpi251
+
+Reference board: Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`. All
+numbers below are from runs recorded in the userspace README, the hardware test
+notes and the issue thread; they are not extrapolated.
+
+| Check | Result |
+|---|---|
+| Chip ID | `0x6a` on `/dev/spidev1.0` |
+| DVB-T lock at 602 MHz | sync 6, TS lock, 64,820 packets in 5 s, 12,186,160 bytes, 19.5 Mbit/s, 0 sync errors, 0 continuity errors |
+| DVB compatibility probe | 12,186,348 bytes, 64,821 packets, 0 bad sync, 0 CC errors, 19.50 Mbit/s |
+| `ffprobe` on the capture | `mpegts` with H.264 video and MPEG audio |
+| PID filter (`--pid 0`) | only PID 0 packets observed |
+| `--system auto` | tried DVB-T2, fell back to DVB-T, locked |
+| Ten-minute soak, 594 MHz | 9,870,225 packets, 0 sync errors, 0 CC errors, `overflow=0`, `underflow=0`, `max_backlog=615`; mux rate 24.7 Mbit/s |
+| UHF sweep, channels 21–48, DVB-T, 300 ms dwell | 10 muxes in 37 s |
+| Same sweep with identification | 10 muxes in 42 s |
+| Two HATs, 21–34 and 35–48 in parallel | same 10 muxes in 22 s |
+| RSSI gate `--min-rf -80` | sweep 42 s → 37 s, same 10 muxes |
+| Identification example, 602 MHz | `cell_id=8152`, `onid=8572`, `tsid=163`, provider `Rai` |
+
+The RSSI levels measured for the gate were: 594 MHz -46.0 dBm, 610 MHz
+-46.4 dBm and 602 MHz -58.4 dBm (lock); 626 MHz -75.9 dBm (sync only);
+586, 578 and 618 MHz -83.8, -91.5 and -92.6 dBm (noise). These are board and
+site specific.
+
+Not measured: a 35 Mbit/s mux, a 24-hour soak, two HATs streaming (as opposed
+to scanning) in parallel for an hour, and a DVB-T2 multi-PLP mux. The 35 Mbit/s
+MVP/P11 criterion is **blocked on the local antenna**, because the strongest
+local mux is 24.7 Mbit/s. A 10-minute clean run is the longest soak recorded.
+
+## MVP (M0–M8)
+
+| Kernel feature | Userspace API | CLI | Test / status | Notes |
+|---|---|---|---|---|
+| M0. Design note and API sketch | `userspace/docs/userspace.md`, `include/cxd2880.h` | — | done | Architecture, lifecycle, threading, error model and limits are documented. The promised `struct cxd2880_open_opts`/`struct cxd2880_tune_params` did not survive review: the API uses explicit arguments instead. |
+| M1. Portable core and build | `libcxd2880.so`, `cxd2880.pc` | — | partial | `make`, `make check`, `make install DESTDIR=…` and `pkg-config` work. Host tests run locally with the system compiler; an x86_64/aarch64 gcc+clang CI matrix is missing. |
+| M2. SPI transport and lifecycle | `cxd2880_probe()`, `cxd2880_discover()`, `cxd2880_open()`, `cxd2880_close()` | `--probe`, `--scan` | done | Mode 0, 8 bit, 50 MHz default, configurable speed; multi-CS discovery; chip ID `0x62`/`0x6a`; two HATs opened on rpi251. Repeated open/close is covered by the fake-transport lifecycle test. Device listing is `--scan`; there is no `list` subcommand as sketched in the issue. |
+| M3. Tune state machine | `cxd2880_tune()`, `cxd2880_tune_profile()` | `--system`, `--plp`, `--bw`, `--freq` | partial | DVB-T, DVB-T2 and `auto` with T2-first fallback; PLP and base/lite profile; phase 1/AGC/phase 2 timing from the kernel core. The TS buffer is cleared and its counters reset on the first read after a tune; the CLI resets the PID filter after tune. There is no tune cancellation or documented retune-during-tune policy. |
+| M4. TS reader and PID filter | `cxd2880_read_ts()`, `cxd2880_set_pid_filter()`, `cxd2880_get_ts_stats()` | default stream mode, `--pid`, `--negative`, `--stats` | partial | Whole 188-byte packets, bounded read, 16 hardware PID slots, positive/negative filters, TS starts/packets/bytes/overflow/underflow/info/read errors/max backlog. No SPI retry/backoff and no 35 Mbit/s evidence; see P10/P11. |
+| M5. Demo CLI | — | stream, `status`, `scan`, `regs`, `cpucmd`, `lna`, `tsraw`, `--probe`, `--check`, `--quiet` | done | TS on stdout, status on stderr, exit codes 0/1/2. Piped to `ffmpeg`/`ffprobe` and to `check_stream.py` on rpi251. |
+| M6. Tests and hardware validation | host unit tests, fake register transport | `tests/hw/*` | partial | Parser, PSI, checkpoint, stats, error-period, lifecycle and diagnostics tests run under `make check`; `capture_rate.sh`, `check_stream.py` and `scan_compare.sh` cover hardware captures. ASan/UBSan/TSan, valgrind and the kernel-driver side-by-side comparison are not part of `make check`. |
+| M7. Packaging and documentation | install layout, header, `.pc`, udev, man page | — | done | `make install DESTDIR=…` stages library, CLI, probe, header, pkg-config, man page and udev rule. The minimal third-party example is `examples/stream.c` with its own Makefile and README. A userspace `.deb` is optional in the plan and not built. |
+| M8. MVP release | API version 1 in the header | — | missing | No tag, no published supported-hardware list beyond the README results, and the full MVP checklist has not been run as a release gate. |
+
+## Kernel parity (P1–P14)
+
+| Kernel feature | Userspace API | CLI | Test / status | Notes |
+|---|---|---|---|---|
+| P1. DVB-T monitors | `cxd2880_read_status()`, `cxd2880_get_stats()`, `cxd2880_read_signal()`, `cxd2880_read_carrier_offset()` | status, `--stats`, `--json` | partial | Sync, TS lock, mode/guard, TPS/cell ID, carrier offset, SNR, signal percentage, sampling offset, packet errors and pre/post BER are present. Spectrum-sense inversion is not exposed and there is no recorded side-by-side kernel comparison. |
+| P2. DVB-T2 monitors | `cxd2880_get_stats()` with the DVB-T2 block | status, `--json` | partial | L1 pre (cell/network ID), version, OFDM mode/guard, data PLPs, active PLP, QAM, code rate, profile, in-band TS rate and L1-change flag are read. L1 post, BB header and PLP error counters are not; multi-PLP operation is not validated on hardware. |
+| P3. RF, signal and LNA | `cxd2880_read_rf_level()`, `cxd2880_read_signal()`, `cxd2880_set_lna_thresholds()`, `cxd2880_reset_lna_thresholds()` | `lna`, `--rf-level`, `--min-rf` | partial | RF level in 0.001 dBm after tune2, SSI percentage and the LNA air-table override/read/reset match the kernel debugfs intent. RF compensation is not exposed; the RSSI gate is a userspace extension. |
+| P4. TS output configuration | none on this branch | none | blocked | TS pin level, clock mode/frequency, byte clock, packet gap and buffer thresholds come from `cxd2880_tnrdmd` in the kernel core but are not wired into the userspace API here. The work is on the separate `userspace-tscfg` branch. |
+| P5. PID filter parity | `cxd2880_set_pid_filter()`, `cxd2880_clear_pid_filter()` | `--pid`, `--negative` | partial | All 16 hardware slots, positive and negative filters, and exact PID selection on hardware (`--pid 0`). Reconfiguration during a stream works through the same call but is not tested under load; there are no per-PID counters and no software fallback above 16 entries. |
+| P6. Power management | `cxd2880_sleep()`, `cxd2880_wake()`, close-time sleep | automatic on close | partial | Sleep, wake, re-init and close behaviour are implemented and covered by lifecycle tests. There is no idle timeout and no CLI flag for a delayed sleep. |
+| P7. Error counters and statistics | `struct cxd2880_stats`, `cxd2880_get_stats()` | `--stats`, status JSON | partial | Pre/post BER, block errors, PER, packet errors, SNR and offsets are read on demand with per-field validity. DVB-T periods use the ported kernel values; DVB-T2 uses the conservative fallback until the L1-derived periods are ported. No noisy-mux comparison against the kernel driver is recorded. |
+| P8. Diagnostics parity | `cxd2880_chip_id()`, `cxd2880_reg_read/write()`, `cxd2880_cpu_command()`, LNA calls, `struct cxd2880_ts_stats` | `regs`, `cpucmd`, `lna`, `tsraw`, `status` | partial | Chip ID, bounded register read/write (16-byte writes, 256-byte bank), CPU mailbox with 32-byte result, LNA, raw pre-filter TS and TS buffer counters exist. I/Q capture (`iqcap`), `status_fast` and log levels are missing. |
+| P9. Multi-device / multi-HAT | `cxd2880_discover()` and one handle per tuner | one process per device; two processes for two HATs | partial | Every bus/CS is discovered and two HATs scanned the band in parallel on rpi251. Two parallel *streams* for an hour and an explicit open-conflict/locking policy are not recorded. |
+| P10. Robustness and recovery | negative errno, TS error counters | `--stats` counters | partial | A read/info error is reported and counted; `scan_cancel` is safe from a signal. There is no SPI retry/backoff, no cancellation of a blocking tune or TS read, and no automated fault-injection suite. Manual procedures are in `tests/hw/fault-injection.md`. |
+| P11. Performance | TS stats, `check_stream.py` | `--stats` | blocked | 19.5 Mbit/s capture and a 10-minute 24.7 Mbit/s soak were clean with no overflow/underflow. The 35 Mbit/s criterion, CPU/RSS budget and 24-hour soak cannot be measured on the local antenna; they need a higher-rate mux. |
+| P12. ABI and packaging | public v1 header, `cxd2880.pc`, install rules | — | partial | Header, library, CLI, pkg-config, udev rule and man page install; the example builds against them. The soname is `libcxd2880.so` (`libcxd2880.dylib` on macOS), not a versioned `libcxd2880.so.1`, and there is no userspace `.deb` or written deprecation policy. |
+| P13. CI and hardware-in-the-loop | — | — | partial | Host tests and hardware scripts exist. `ci/userspace.yml` is a proposed, inactive workflow template: wiring it into `.github/workflows` belongs in a separate PR. There is no automated lock/capture/multi-HAT job and no 24-hour job. |
+| P14. Parity matrix and release | this document | — | partial | The matrix exists and marks non-applicable kernel items (device nodes, kernel ABI) as out of scope. `v1.0.0` is not tagged because several rows above are not green. |
+
+## Blind scan (B1–B5)
+
+The kernel driver has no blind scanner; this section is a userspace extension,
+not a parity requirement.
+
+| Kernel feature | Userspace API | CLI | Test / status | Notes |
+|---|---|---|---|---|
+| B1. Scanner engine | `struct cxd2880_scan_params`, `cxd2880_scan()` | `scan` with `--band`, `--start`, `--end`, `--step`, `--channels`, `--bw`, `--offset`, `--retries`, `--dwell`, `--max-seconds` | done | Candidate grid, per-candidate tune/poll, sync/TS-lock/SNR/signal/RF/carrier recording, fine offsets and retry policy. A candidate stops at the first system/bandwidth/offset that reports, so a stronger result is not overwritten. Two HATs can split the grid. |
+| B2. DVB-T2 PLP discovery | `CXD2880_SCAN_PLP_AUTO/ALL/LIST`, `cxd2880_tnrdmd_dvbt2_mon_data_plps` | `--profile`, `--plp auto\|all\|LIST` | partial | Profile any/base/lite, PLP auto and the L1-post data-PLP list with a per-PLP retune and TS-lock check are implemented. Automatic fallback from a failed PLP auto to an explicit list is manual, and no hardware multi-PLP mux has validated the per-PLP results. |
+| B3. Mux identification | PSI parser; `cell_id/onid/tsid/provider/network` result fields | `--identify`, `--identify-ms` | partial | PAT/SDT/NIT are filtered after a lock and fill ONID, TSID, provider and network; `cell_id` comes from TPS or L1 pre. Service names and EIT are not collected, and a mux without a NIT leaves the network empty. |
+| B4. Output, resume and cancellation | scan callback, checkpoint helpers | `--json`, `--csv`, `--out`, `--checkpoint`, `--resume`, `--dry-run`, SIGINT | done | Human table, JSON lines and CSV; progress on stderr and results on stdout; atomic checkpoint append and frequency-keyed resume; dry-run grid; SIGINT cancels between candidates. |
+| B5. Acceptance | — | — | partial | On rpi251 the UHF sweep found the 10 local muxes in 37 s (42 s with identification), well under the 3-minute target, and two HATs did it in 22 s. JSON output and resume are documented and exercised. The "same muxes as the kernel driver" and multi-PLP acceptance runs are not recorded. |
+
+## Known gaps and blocked items
+
+- **I/Q capture** (`iqcap`) has no userspace API or CLI.
+- **TS output configuration** (P4) is on `userspace-tscfg`, not this branch.
+- **DVB-T2 multi-PLP** discovery exists but has not been validated on a
+  multi-PLP mux.
+- **35 Mbit/s and 24-hour soak** are blocked on the local antenna, not by the
+  code. The recorded soak is 10 minutes at 24.7 Mbit/s.
+- **Kernel-driver comparison** of lock state, SNR, signal and counters on the
+  same mux is not recorded.
+- **Active CI** is not wired: `ci/userspace.yml` is a template, and adding it
+  to `.github/` is a separate PR.
+- **ABI**: the public header is v1, but the soname is not versioned and no
+  deprecation policy is written.
+- **Fault injection** is manual; the procedures are in
+  `tests/hw/fault-injection.md`.
+
+## Re-running the checks
+
+```sh
+make -C userspace
+make -C userspace check
+sudo make -C userspace install DESTDIR=/tmp/cxd2880-stage
+make -C userspace/examples \
+  PKG_CONFIG_PATH=/tmp/cxd2880-stage/usr/local/lib/pkgconfig
+
+CXD2880=userspace/cxd2880 userspace/tests/hw/capture_rate.sh spi1.0 602M t 5
+```
+
+The hardware scripts and their expected output are documented in
+`userspace/tests/hw/README.md`. The 35 Mbit/s and multi-PLP rows need a mux that
+is not available on the reference antenna and must not be marked done on the
+strength of the 19.5/24.7 Mbit/s runs.
