@@ -1211,10 +1211,30 @@ static int info_read_snr(struct cxd2880_dev *dev, int *snr)
 	int ok;
 	int ret;
 
-	if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT)
+	if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT) {
 		ret = cxd2880_tnrdmd_dvbt_mon_snr(&dev->tnr, &value);
-	else
+	} else {
+		u8 sync_state = 0, ts_lock = 0, unlock_detected = 0;
+		int locked = 0;
+		int i;
+
+		/*
+		 * The T2 SNR register is only valid once the sync state has
+		 * advanced past the first lock. A status snapshot taken the
+		 * instant TS lock appears still reads 0 and the core returns
+		 * -EAGAIN, so give it up to one second while the mux is locked.
+		 */
+		if (cxd2880_tnrdmd_dvbt2_mon_sync_stat(&dev->tnr,
+						       &sync_state, &ts_lock,
+						       &unlock_detected) == 0)
+			locked = ts_lock;
 		ret = cxd2880_tnrdmd_dvbt2_mon_snr(&dev->tnr, &value);
+		for (i = 0; locked && ret == -EAGAIN && i < 20; i++) {
+			msleep(50);
+			ret = cxd2880_tnrdmd_dvbt2_mon_snr(&dev->tnr,
+							   &value);
+		}
+	}
 	STATS_READ(ret, ok);
 	if (ok)
 		*snr = value;
