@@ -33,6 +33,8 @@ static int failures;
 static u8 fake_mem[TGT_COUNT][256][256];
 static int fake_bank[TGT_COUNT];
 static int fake_fail;
+static int fake_info_fail;
+static int fake_read_fail;
 
 static uint16_t seq[MAX_SEQ];
 static size_t seq_len;
@@ -48,6 +50,8 @@ static void fake_reset(void)
 	memset(fake_mem, 0, sizeof(fake_mem));
 	memset(fake_bank, 0, sizeof(fake_bank));
 	fake_fail = 0;
+	fake_info_fail = 0;
+	fake_read_fail = 0;
 	seq_len = 0;
 	seq_pos = 0;
 }
@@ -109,6 +113,10 @@ static int fake_spi_write_read(struct cxd2880_spi *spi, const u8 *tx,
 			       u32 tx_size, u8 *rx, u32 rx_size)
 {
 	(void)spi;
+	if (fake_info_fail && tx_size == 1 && tx[0] == 0x20)
+		return -EIO;
+	if (fake_read_fail && tx_size == 3 && tx[0] == 0x10)
+		return -EIO;
 	if (tx_size == 1 && tx[0] == 0x20) {
 		size_t left = seq_len - seq_pos;
 
@@ -394,6 +402,58 @@ static void check_limits(void)
 	CHECK(cxd2880_get_pid_stats(NULL, NULL) == -EINVAL);
 }
 
+static void check_cancel(void)
+{
+	struct cxd2880_dev dev;
+	u8 buf[4 * 188];
+
+	fake_reset();
+	init_dev(&dev);
+	dev.ts_started = 1;
+
+	cxd2880_cancel(&dev);
+	CHECK(dev.cancel == 1);
+	CHECK(cxd2880_read_ts(&dev, buf, sizeof(buf), 0) == -ECANCELED);
+
+	/* The scan alias drives the same flag. */
+	dev.cancel = 0;
+	cxd2880_scan_cancel(&dev);
+	CHECK(dev.cancel == 1);
+	CHECK(cxd2880_read_ts(&dev, buf, sizeof(buf), 0) == -ECANCELED);
+
+	cxd2880_cancel(NULL);
+	cxd2880_scan_cancel(NULL);
+}
+
+static void check_transfer_errors(void)
+{
+	struct cxd2880_dev dev;
+	struct cxd2880_ts_stats st;
+	u8 buf[4 * 188];
+
+	fake_reset();
+	init_dev(&dev);
+	dev.ts_started = 1;
+
+	/* The info read fails, so the TS info counter moves. */
+	fake_info_fail = 1;
+	CHECK(cxd2880_read_ts(&dev, buf, sizeof(buf), 0) == -EIO);
+	CHECK(cxd2880_get_ts_stats(&dev, &st) == 0);
+	CHECK(st.info_errors == 1);
+	CHECK(st.read_errors == 0);
+
+	/* One packet is advertised, then the data read fails. */
+	fake_info_fail = 0;
+	seq[0] = 0x100;
+	seq_len = 1;
+	seq_pos = 0;
+	fake_read_fail = 1;
+	CHECK(cxd2880_read_ts(&dev, buf, sizeof(buf), 0) == -EIO);
+	CHECK(cxd2880_get_ts_stats(&dev, &st) == 0);
+	CHECK(st.info_errors == 1);
+	CHECK(st.read_errors == 1);
+}
+
 int main(void)
 {
 	check_software_positive();
@@ -401,6 +461,8 @@ int main(void)
 	check_hardware_path();
 	check_rollback();
 	check_limits();
+	check_cancel();
+	check_transfer_errors();
 
 	if (failures) {
 		fprintf(stderr, "%d failures\n", failures);

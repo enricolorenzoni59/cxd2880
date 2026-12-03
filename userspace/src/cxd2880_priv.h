@@ -45,7 +45,8 @@ struct cxd2880_dev {
 	size_t pid_filter_count;
 	uint16_t pid_filter_pids[CXD2880_TS_SW_PIDS_MAX];
 	struct cxd2880_pid_stats pid_stats;
-	volatile int scan_cancel;
+	/* General tune/read/scan cancellation flag. */
+	volatile int cancel;
 	volatile sig_atomic_t iqcap_cancel;
 	/* LNA threshold override, re-bound after every tuner create. */
 	struct cxd2880_tnrdmd_lna_thrs_tbl_air lna_air;

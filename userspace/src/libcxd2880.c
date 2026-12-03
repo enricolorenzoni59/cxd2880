@@ -39,10 +39,18 @@
 #define CXD2880_AUTO_LOCK_MS 3000
 #define CXD2880_TYPE_MASK 0x1fu
 
+static int cxd2880_cancel_requested(const struct cxd2880_dev *dev);
+static void cxd2880_cancel_clear(struct cxd2880_dev *dev);
+
 struct cxd2880_probe_ctx {
 	struct cxd2880_spidev sp;
 	struct cxd2880_io io;
 };
+
+const char *cxd2880_version(void)
+{
+	return CXD2880_VERSION_STRING;
+}
 
 const char *cxd2880_strerror(int err)
 {
@@ -455,6 +463,9 @@ static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 	enum cxd2880_dtv_bandwidth bw;
 	int ret;
 
+	if (cxd2880_cancel_requested(dev))
+		return -ECANCELED;
+
 	ret = cxd2880_bw_map(dev->bw_hz, &bw);
 	if (ret)
 		return ret;
@@ -478,8 +489,14 @@ static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 	if (ret)
 		return ret;
 
+	if (cxd2880_cancel_requested(dev))
+		return -ECANCELED;
+
 	/* The demodulator needs a second of AGC settling before phase two. */
 	msleep(CXD2880_AGC_SETTLE_MS);
+
+	if (cxd2880_cancel_requested(dev))
+		return -ECANCELED;
 
 	if (std == CXD2880_DVBT2)
 		ret = cxd2880_tnrdmd_dvbt2_tune2(&dev->tnr, &dev->dvbt2);
@@ -487,6 +504,9 @@ static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 		ret = cxd2880_tnrdmd_dvbt_tune2(&dev->tnr, &dev->dvbt);
 	if (ret)
 		return ret;
+
+	if (cxd2880_cancel_requested(dev))
+		return -ECANCELED;
 
 	/* Pick the measurement periods the kernel would use for BER/PER. */
 	(void)cxd2880_err_setup(dev);
@@ -510,6 +530,9 @@ static int cxd2880_tune_internal(struct cxd2880_dev *dev, uint32_t frequency_hz,
 	    standard != CXD2880_DVBT2)
 		return -EINVAL;
 
+	/* A new tune starts with a clean cancellation flag. */
+	cxd2880_cancel_clear(dev);
+
 	dev->freq_hz = frequency_hz;
 	dev->bw_hz = bandwidth_hz;
 
@@ -525,10 +548,14 @@ static int cxd2880_tune_internal(struct cxd2880_dev *dev, uint32_t frequency_hz,
 		struct cxd2880_status st;
 
 		msleep(200);
+		if (cxd2880_cancel_requested(dev))
+			return -ECANCELED;
 		if (cxd2880_read_status(dev, &st) == 0 && st.has_lock)
 			return 0;
 	}
 
+	if (cxd2880_cancel_requested(dev))
+		return -ECANCELED;
 	cxd2880_log_debug("auto: no DVB-T2 lock, falling back to DVB-T");
 	return cxd2880_tune_one(dev, CXD2880_DVBT, 0, profile);
 }
@@ -735,6 +762,16 @@ int cxd2880_read_rf_level(struct cxd2880_dev *dev, int *rf_level_mdbm)
 	return 0;
 }
 
+static int cxd2880_cancel_requested(const struct cxd2880_dev *dev)
+{
+	return __atomic_load_n(&dev->cancel, __ATOMIC_SEQ_CST);
+}
+
+static void cxd2880_cancel_clear(struct cxd2880_dev *dev)
+{
+	__atomic_store_n(&dev->cancel, 0, __ATOMIC_SEQ_CST);
+}
+
 static int cxd2880_scan_wait(struct cxd2880_dev *dev, unsigned int dwell_ms,
 			     struct cxd2880_status *st, int *synced)
 {
@@ -742,7 +779,7 @@ static int cxd2880_scan_wait(struct cxd2880_dev *dev, unsigned int dwell_ms,
 
 	*synced = 0;
 	for (;;) {
-		if (__atomic_load_n(&dev->scan_cancel, __ATOMIC_SEQ_CST))
+		if (cxd2880_cancel_requested(dev))
 			return -ECANCELED;
 		if (cxd2880_read_status(dev, st) == 0) {
 			if (st->sync == CXD2880_FE_SYNC_ACQUIRED)
@@ -909,7 +946,7 @@ static int cxd2880_scan_plps(struct cxd2880_dev *dev, unsigned int dwell_ms,
 
 	*count = 0;
 	for (;;) {
-		if (__atomic_load_n(&dev->scan_cancel, __ATOMIC_SEQ_CST))
+		if (cxd2880_cancel_requested(dev))
 			return -ECANCELED;
 		ret = cxd2880_tnrdmd_dvbt2_mon_data_plps(&dev->tnr, ids, &n);
 		if (ret == 0) {
@@ -982,7 +1019,7 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 	    (!params->plps || params->n_plps == 0))
 		return -EINVAL;
 
-	__atomic_store_n(&dev->scan_cancel, 0, __ATOMIC_SEQ_CST);
+	cxd2880_cancel_clear(dev);
 	if (params->max_seconds)
 		deadline = cxd2880_now_ms() +
 			   (int64_t)params->max_seconds * 1000;
@@ -992,7 +1029,7 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 
 		freq = use_channels ? params->channels_hz[fi] :
 			params->start_hz + (uint32_t)fi * params->step_hz;
-		if (__atomic_load_n(&dev->scan_cancel, __ATOMIC_SEQ_CST))
+		if (cxd2880_cancel_requested(dev))
 			return -ECANCELED;
 		if (deadline && cxd2880_now_ms() >= deadline)
 			return 0;
@@ -1027,6 +1064,8 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 								(params->plp_mode == CXD2880_SCAN_PLP_AUTO ? 0xffff :
 								 (params->plp_mode == CXD2880_SCAN_PLP_LIST ? params->plps[0] : 0xffff)) : 0,
 							params->profile);
+						if (ret == -ECANCELED)
+							return ret;
 						if (ret)
 							continue;
 						if (params->min_rf_mdbm) {
@@ -1074,6 +1113,8 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 								ret = cxd2880_tune_profile(dev, try_hz,
 									params->bandwidths_hz[bw_i], sys,
 									plps[plp_i], params->profile);
+								if (ret == -ECANCELED)
+									return ret;
 								if (ret)
 									continue;
 								ret = cxd2880_scan_wait(dev, params->dwell_ms,
@@ -1101,6 +1142,8 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 								ret = cxd2880_tune_profile(dev, try_hz,
 									params->bandwidths_hz[bw_i], sys,
 									params->plps[plp_i], params->profile);
+								if (ret == -ECANCELED)
+									return ret;
 								if (ret)
 									continue;
 								ret = cxd2880_scan_wait(dev, params->dwell_ms,
@@ -1138,10 +1181,15 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 	return 0;
 }
 
-void cxd2880_scan_cancel(struct cxd2880_dev *dev)
+void cxd2880_cancel(struct cxd2880_dev *dev)
 {
 	if (dev)
-		__atomic_store_n(&dev->scan_cancel, 1, __ATOMIC_SEQ_CST);
+		__atomic_store_n(&dev->cancel, 1, __ATOMIC_SEQ_CST);
+}
+
+void cxd2880_scan_cancel(struct cxd2880_dev *dev)
+{
+	cxd2880_cancel(dev);
 }
 
 static int cxd2880_read_ts_info(struct cxd2880_dev *dev,
@@ -1194,6 +1242,9 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 	if (!dev || !buf || buflen < 188)
 		return -EINVAL;
 
+	if (cxd2880_cancel_requested(dev))
+		return -ECANCELED;
+
 	if (!dev->ts_started) {
 		ret = cxd2880_clear_ts_buffer(dev);
 		if (ret)
@@ -1205,6 +1256,9 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 	for (;;) {
 		unsigned int pkts = 0;
 		unsigned int want;
+
+		if (cxd2880_cancel_requested(dev))
+			return -ECANCELED;
 
 		ret = cxd2880_read_ts_info(dev, &pkts);
 		if (ret)

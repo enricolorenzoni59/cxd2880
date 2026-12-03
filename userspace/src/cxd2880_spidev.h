@@ -6,11 +6,34 @@
 
 #include "cxd2880_spi.h"
 
+/* Defaults for a transient SPI transfer failure (one transfer, not a tune). */
+#define CXD2880_SPI_DEFAULT_ATTEMPTS 3
+#define CXD2880_SPI_RETRY_BACKOFF_MS 2
+#define CXD2880_SPI_RETRY_BACKOFF_MAX_MS 20
+
 struct cxd2880_spidev {
 	int fd;
 	unsigned int max_xfer;	/* largest single read the driver accepts */
+	unsigned int retry_attempts;
 	struct cxd2880_spi spi;
 };
+
+/*
+ * cxd2880_spi_retry_decision - classify a failed transfer for a retry.
+ *
+ * @err: the negative errno the transfer returned.
+ * @attempt: 1-based number of the attempt that just failed.
+ * @max_attempts: total attempts allowed, including the failed one.
+ * @backoff_ms: receives the delay to wait before the next attempt.
+ *
+ * Only EINTR, EIO, ETIMEDOUT and EAGAIN are treated as transient. A bad
+ * request (EINVAL, ENOTSUP) or a missing device (ENODEV) is never retried.
+ *
+ * Return: 1 to try again, 0 when the caller should fail with @err.
+ */
+int cxd2880_spi_retry_decision(int err, unsigned int attempt,
+			       unsigned int max_attempts,
+			       unsigned int *backoff_ms);
 
 int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 			u32 speed_hz);

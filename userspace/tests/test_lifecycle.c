@@ -158,6 +158,25 @@ static void check_fast_status(void)
 	CHECK(st.snr_mdb == -1);
 }
 
+static void check_cancel_reset(void)
+{
+	struct cxd2880_dev dev;
+
+	init_dev(&dev, CXD2880_TNRDMD_STATE_ACTIVE);
+	cxd2880_cancel(&dev);
+	CHECK(dev.cancel == 1);
+
+	/* A new tune clears the flag before it runs the first phase. */
+	CHECK(cxd2880_tune(&dev, 608000000, 1, CXD2880_DVBT, 0) == -EINVAL);
+	CHECK(dev.cancel == 0);
+}
+
+static void check_version(void)
+{
+	CHECK(cxd2880_version() != NULL);
+	CHECK(strcmp(cxd2880_version(), CXD2880_VERSION_STRING) == 0);
+}
+
 static void check_log_level(void)
 {
 	enum cxd2880_log_level saved = cxd2880_get_log_level();
@@ -178,6 +197,8 @@ int main(void)
 	check_invalid();
 	check_close_sleeps();
 	check_fast_status();
+	check_cancel_reset();
+	check_version();
 	check_log_level();
 
 	if (failures) {
