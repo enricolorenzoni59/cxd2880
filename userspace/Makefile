@@ -123,7 +123,8 @@ $(BUILD)/%.o: ../kmod/%.c | $(BUILD)
 
 check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(BUILD)/test_stats $(BUILD)/test_err $(BUILD)/test_lifecycle \
-	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap
+	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap \
+	$(BUILD)/test_pidfilter
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_checkpoint
@@ -133,6 +134,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	./$(BUILD)/test_diag
 	./$(BUILD)/test_tscfg
 	./$(BUILD)/test_iqcap
+	./$(BUILD)/test_pidfilter
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/libcxd2880.c
@@ -167,6 +169,9 @@ $(BUILD)/test_tscfg: tests/test_tscfg.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_iqcap: tests/test_iqcap.c src/cxd2880_iqcap.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_pidfilter: tests/test_pidfilter.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 install: all
