@@ -74,7 +74,7 @@ because they need the Linux DVB UAPI. `make check` runs on both platforms.
 Install the build dependencies and connect one CH347 in USB bulk SPI mode.
 If `libusb-1.0` is missing, `make` prints a warning and builds the core and
 CLI without CH347 support; `--bus ch347` is then unavailable. CI runs the
-same build and checks on the `macos-15` arm64 runner.
+same build and checks on `macos-latest` (currently the macOS 26 arm64 image).
 Connect the CXD2880 to the bridge's CS0, SCK, MOSI and MISO signals with a
 common ground and compatible logic levels.
 

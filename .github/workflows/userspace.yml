@@ -85,9 +85,9 @@ jobs:
 
   macos:
     name: macOS build and check
-    # macos-15 is the current arm64 standard image; macos-13 and macos-14
-    # are retired and either queue forever or fail before starting.
-    runs-on: macos-15
+    # macos-latest is the current arm64 standard image (macOS 26 today).
+    # macos-13 and macos-14 are retired and either queue forever or fail.
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - name: Check out
