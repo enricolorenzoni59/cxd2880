@@ -260,7 +260,8 @@ Read PAT, SDT and NIT after a lock and fill in the cell id, ONID, TSID,
 provider and network name.
 .TP
 .B \-\-identify-ms \fIMS\fR
-PSI read budget per locked candidate. The default is 1500 ms.
+PSI read budget per locked candidate. The default is 3000 ms; the scan
+stops 500 ms after PAT and SDT arrive, or as soon as NIT is also seen.
 .TP
 .B \-\-max-seconds \fIN\fR
 Stop the sweep after

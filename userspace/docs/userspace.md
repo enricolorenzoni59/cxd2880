@@ -225,8 +225,16 @@ fills:
 
 Identification is best effort: a mux with a long PSI repetition period, or a
 short `--identify-ms` budget, can produce a lock without identifiers. The
-fields are `-1` or empty when they were not read. `cell_id` is available from
-the physical layer even when PSI is not.
+default budget is 3 s; the scan stops 500 ms after PAT and SDT arrive, or as
+soon as NIT is also seen, so a mux without a NIT does not wait for it.
+
+Some muxes omit fields at the source: a service descriptor can carry an empty
+provider name, and a mux can omit the NIT entirely, so `provider` or `network`
+stay empty even after a successful read. The 546 MHz DVB-T2 mux in the CH347
+validation is an example: ONID 9018 and TSID 16516 are present, but every SDT
+provider name is empty and there is no NIT at all. The fields are `-1` or
+empty when they were not read. `cell_id` is available from the physical layer
+even when PSI is not.
 
 ## Permissions
 

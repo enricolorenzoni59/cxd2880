@@ -389,6 +389,9 @@ splitting the band do the same in 22 seconds.
 
 With `--identify`, the scanner also reads PAT/SDT/NIT after a lock and fills
 `cell_id`, `onid`, `tsid`, `provider` and, when the mux carries it, `network`.
+The default PSI budget is 3 s, with an early exit 500 ms after PAT and SDT;
+provider names and the NIT are optional in the broadcast, so those fields can
+stay empty on a mux that omits them.
 Example from `rpi251`:
 
 ```json

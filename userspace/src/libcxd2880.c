@@ -890,6 +890,7 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 	struct cxd2880_psi_result res;
 	uint8_t *buf;
 	int64_t deadline;
+	int64_t sdt_seen;
 	uint16_t pids[3] = { 0x0000, 0x0010, 0x0011 };
 
 	r->onid = -1;
@@ -908,10 +909,24 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 		return;
 	}
 	deadline = cxd2880_now_ms() + identify_ms;
-	while (cxd2880_now_ms() < deadline &&
-	       !(psi.have_pat && psi.have_sdt && psi.have_nit)) {
-		ssize_t n = cxd2880_read_ts(dev, buf, 188 * 100, 100);
+	sdt_seen = 0;
+	while (cxd2880_now_ms() < deadline) {
+		int64_t now;
+		ssize_t n;
 
+		/*
+		 * PAT and SDT are what the identifiers need. Give a NIT a
+		 * short grace period after the SDT, but do not wait for a
+		 * mux that never sends one.
+		 */
+		if (psi.have_pat && psi.have_sdt) {
+			now = cxd2880_now_ms();
+			if (!sdt_seen)
+				sdt_seen = now;
+			if (psi.have_nit || now - sdt_seen >= 500)
+				break;
+		}
+		n = cxd2880_read_ts(dev, buf, 188 * 100, 100);
 		if (n <= 0)
 			continue;
 		cxd2880_psi_feed_ts(&psi, buf, (size_t)n);

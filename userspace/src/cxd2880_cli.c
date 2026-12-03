@@ -2062,7 +2062,7 @@ static void scan_usage(FILE *f)
 "      --rf-level         report RF level for every candidate\n"
 "      --min-rf DBM       skip dwell below this RF level\n"
 "      --identify         read PSI for ONID/TSID/provider\n"
-"      --identify-ms MS   PSI read budget (default: 1500)\n"
+"      --identify-ms MS   PSI read budget (default: 3000)\n"
 "      --max-seconds N    stop after N seconds\n"
 "      --json             one JSON object per line\n"
 "      --csv              CSV with a header\n"
@@ -2313,7 +2313,7 @@ static int scan_main(int argc, char **argv)
 	o.retries = 1;
 	o.offsets[0] = 0;
 	o.noffsets = 1;
-	o.identify_ms = 1500;
+	o.identify_ms = 3000;
 	o.max_seconds = 0;
 
 	optind = 1;
