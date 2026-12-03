@@ -332,8 +332,11 @@ cxd2880 scan \-\-band uhf \-\-start 474M \-\-end 858M \-\-step 8M \-\-dry\-run
 .I /dev/spidevB.C
 SPI bus and chip-select node used by the driver.
 .TP
-.I /usr/local/lib/libcxd2880.so
-The shared library.
+.I /usr/local/lib/libcxd2880.so.1
+The shared library. The
+.I libcxd2880.so
+linker symlink points at it, so programs link with
+.BR \-lcxd2880 .
 .TP
 .I /usr/local/include/cxd2880.h
 The public header.
