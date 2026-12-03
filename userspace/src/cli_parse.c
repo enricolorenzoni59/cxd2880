@@ -147,3 +147,40 @@ bad:
 	free(copy);
 	return -EINVAL;
 }
+
+int cxd2880_parse_log_level(const char *text, enum cxd2880_log_level *level)
+{
+	char *end;
+	long value;
+
+	if (!text || !*text || !level)
+		return -EINVAL;
+
+	if (!strcasecmp(text, "none") || !strcasecmp(text, "off")) {
+		*level = CXD2880_LOG_NONE;
+		return 0;
+	}
+	if (!strcasecmp(text, "error") || !strcasecmp(text, "err")) {
+		*level = CXD2880_LOG_ERROR;
+		return 0;
+	}
+	if (!strcasecmp(text, "warn") || !strcasecmp(text, "warning")) {
+		*level = CXD2880_LOG_WARN;
+		return 0;
+	}
+	if (!strcasecmp(text, "info")) {
+		*level = CXD2880_LOG_INFO;
+		return 0;
+	}
+	if (!strcasecmp(text, "debug") || !strcasecmp(text, "dbg")) {
+		*level = CXD2880_LOG_DEBUG;
+		return 0;
+	}
+
+	errno = 0;
+	value = strtol(text, &end, 10);
+	if (errno || end == text || *end || value < 0 || value > 4)
+		return -EINVAL;
+	*level = (enum cxd2880_log_level)value;
+	return 0;
+}

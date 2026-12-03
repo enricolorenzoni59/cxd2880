@@ -71,6 +71,7 @@ static void usage(FILE *f)
 "  -n, --packets N        stop after N TS packets\n"
 "      --stats            print status to stderr every second\n"
 "      --check            tune and report, do not stream\n"
+"      --log-level L      library diagnostics: none|error|warn|info|debug\n"
 "      --scan             list the CXD2880 tuners on the SPI buses\n"
 "      --probe            read the chip id and exit\n"
 "  -q, --quiet            no status output\n"
@@ -290,6 +291,8 @@ static void status_usage(FILE *f)
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --lock-timeout MS  how long to wait for a lock (default: 5000)\n"
 "      --json             print one JSON object\n"
+"      --fast             read only the sync/lock state\n"
+"      --log-level L      library diagnostics: none|error|warn|info|debug\n"
 "  -q, --quiet            no progress output\n"
 "  -h, --help             this text\n"
 "\n"
@@ -303,6 +306,8 @@ static int status_main(int argc, char **argv)
 		OPT_SPEED = 1000,
 		OPT_LOCK_TIMEOUT,
 		OPT_JSON,
+		OPT_FAST,
+		OPT_LOG_LEVEL,
 	};
 	static const struct option opts[] = {
 		{ "bus", required_argument, NULL, 'b' },
@@ -314,6 +319,8 @@ static int status_main(int argc, char **argv)
 		{ "speed", required_argument, NULL, OPT_SPEED },
 		{ "lock-timeout", required_argument, NULL, OPT_LOCK_TIMEOUT },
 		{ "json", no_argument, NULL, OPT_JSON },
+		{ "fast", no_argument, NULL, OPT_FAST },
+		{ "log-level", required_argument, NULL, OPT_LOG_LEVEL },
 		{ "quiet", no_argument, NULL, 'q' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
@@ -324,7 +331,7 @@ static int status_main(int argc, char **argv)
 	enum cxd2880_std std = CXD2880_AUTO;
 	unsigned int plp = 0;
 	int lock_timeout = DEFAULT_LOCK_TIMEOUT_MS;
-	int json = 0, quiet = 0;
+	int json = 0, quiet = 0, fast = 0;
 	struct cxd2880_dev *dev = NULL;
 	struct cxd2880_status st;
 	struct cxd2880_stats stats;
@@ -388,6 +395,20 @@ static int status_main(int argc, char **argv)
 		case OPT_JSON:
 			json = 1;
 			break;
+		case OPT_FAST:
+			fast = 1;
+			break;
+		case OPT_LOG_LEVEL: {
+			enum cxd2880_log_level level;
+
+			if (cxd2880_parse_log_level(optarg, &level)) {
+				fprintf(stderr, "cxd2880: bad --log-level '%s'\n",
+					optarg);
+				return 2;
+			}
+			cxd2880_set_log_level(level);
+			break;
+		}
 		default:
 			status_usage(stderr);
 			return 2;
@@ -433,17 +454,31 @@ static int status_main(int argc, char **argv)
 	if (!ret && !quiet)
 		fprintf(stderr, "cxd2880: no lock after %d ms\n", lock_timeout);
 
-	ret = cxd2880_get_stats(dev, &stats);
-	if (ret) {
-		fprintf(stderr, "cxd2880: stats: %s\n", cxd2880_strerror(ret));
-		cxd2880_close(dev);
-		return 1;
+	if (fast) {
+		ret = cxd2880_read_status_fast(dev, &st);
+		if (ret) {
+			fprintf(stderr, "cxd2880: status: %s\n",
+				cxd2880_strerror(ret));
+			cxd2880_close(dev);
+			return 1;
+		}
+		if (json)
+			ret = cxd2880_status_format_json(&st, buf, sizeof(buf));
+		else
+			ret = cxd2880_status_format_table(&st, buf, sizeof(buf));
+	} else {
+		ret = cxd2880_get_stats(dev, &stats);
+		if (ret) {
+			fprintf(stderr, "cxd2880: stats: %s\n",
+				cxd2880_strerror(ret));
+			cxd2880_close(dev);
+			return 1;
+		}
+		if (json)
+			ret = cxd2880_stats_format_json(&stats, buf, sizeof(buf));
+		else
+			ret = cxd2880_stats_format_table(&stats, buf, sizeof(buf));
 	}
-
-	if (json)
-		ret = cxd2880_stats_format_json(&stats, buf, sizeof(buf));
-	else
-		ret = cxd2880_stats_format_table(&stats, buf, sizeof(buf));
 	if (ret) {
 		fprintf(stderr, "cxd2880: format: %s\n", cxd2880_strerror(ret));
 		cxd2880_close(dev);
@@ -1984,6 +2019,7 @@ static void scan_usage(FILE *f)
 "      --resume FILE      skip frequencies already recorded in FILE\n"
 "      --checkpoint FILE  append each result to FILE atomically\n"
 "      --dry-run          print the candidate grid only\n"
+"      --log-level L      library diagnostics: none|error|warn|info|debug\n"
 "  -q, --quiet            no progress output\n"
 "  -h, --help             this text\n");
 }
@@ -2163,7 +2199,7 @@ static int scan_main(int argc, char **argv)
 		OPT_MIN_SIGNAL, OPT_REQUIRE_TS, OPT_RF_LEVEL, OPT_MIN_RF,
 		OPT_IDENTIFY, OPT_IDENTIFY_MS, OPT_MAX_SECONDS, OPT_JSON,
 		OPT_CSV, OPT_OUT, OPT_DRY_RUN, OPT_VERBOSE, OPT_RESUME,
-		OPT_CHECKPOINT,
+		OPT_CHECKPOINT, OPT_LOG_LEVEL,
 	};
 	static const struct option opts[] = {
 		{ "bus", required_argument, NULL, 'b' },
@@ -2198,6 +2234,7 @@ static int scan_main(int argc, char **argv)
 		{ "checkpoint", required_argument, NULL, OPT_CHECKPOINT },
 		{ "dry-run", no_argument, NULL, OPT_DRY_RUN },
 		{ "verbose", no_argument, NULL, OPT_VERBOSE },
+		{ "log-level", required_argument, NULL, OPT_LOG_LEVEL },
 		{ "quiet", no_argument, NULL, 'q' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
@@ -2379,6 +2416,17 @@ static int scan_main(int argc, char **argv)
 		case OPT_VERBOSE:
 			o.verbose = 1;
 			break;
+		case OPT_LOG_LEVEL: {
+			enum cxd2880_log_level level;
+
+			if (cxd2880_parse_log_level(optarg, &level)) {
+				fprintf(stderr, "cxd2880: bad --log-level '%s'\n",
+					optarg);
+				return 2;
+			}
+			cxd2880_set_log_level(level);
+			break;
+		}
 		default:
 			scan_usage(stderr);
 			return 2;
@@ -2586,6 +2634,7 @@ int main(int argc, char **argv)
 		{ "check", no_argument, NULL, 6 },
 		{ "scan", no_argument, NULL, 7 },
 		{ "probe", no_argument, NULL, 8 },
+		{ "log-level", required_argument, NULL, 9 },
 		{ "quiet", no_argument, NULL, 'q' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
@@ -2702,6 +2751,17 @@ int main(int argc, char **argv)
 		case 8:
 			probe = 1;
 			break;
+		case 9: {
+			enum cxd2880_log_level level;
+
+			if (cxd2880_parse_log_level(optarg, &level)) {
+				fprintf(stderr, "cxd2880: bad --log-level '%s'\n",
+					optarg);
+				return 2;
+			}
+			cxd2880_set_log_level(level);
+			break;
+		}
 		default:
 			usage(stderr);
 			return 2;

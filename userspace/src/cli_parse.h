@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cxd2880.h"
+
 /* Parse "608M", "608MHz", "608000000" into Hz. Return 0 or -EINVAL. */
 int cxd2880_parse_freq(const char *text, uint32_t *hz);
 
@@ -17,5 +19,11 @@ int cxd2880_parse_bw(const char *text, uint32_t *hz);
  */
 int cxd2880_parse_channels(const char *text, const char *band,
 			   uint32_t *out, size_t max, size_t *count);
+
+/*
+ * Parse a log level name or number: none, error, warn, info, debug, or
+ * 0..4. Return 0 and set @level, or -EINVAL.
+ */
+int cxd2880_parse_log_level(const char *text, enum cxd2880_log_level *level);
 
 #endif
