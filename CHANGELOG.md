@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `cxd2880_recover_bus()` reopens the same spidev or CH347 node at the same
+  speed after a removal or transport fault, replays the tuner init, clears
+  cancellation and preserves the LNA override. `cxd2880_read_ts()` now marks a
+  handle faulted on `-ENODEV`, `-EPIPE` or `-EIO` without reopening the bus
+  from the hot path. Host tests inject those errors, partial transfers and
+  timeouts, including 1000 repeated read/close and failed-open cycles.
+
 ## [v1.4.1-rebuild.7] - 2026-12-02
 
 ### Added

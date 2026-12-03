@@ -243,6 +243,18 @@ kernel driver afterwards if needed. In the tested case it restored a tuner
 that returned random IDs to `0x6a` and let the kernel driver attach adapter1
 again.
 
+### Bus removal during streaming
+
+A library handle remembers its SPI node and speed. If the bus is removed or a
+transfer fails after its retries, `cxd2880_read_ts()` returns `-ENODEV`,
+`-EPIPE` or `-EIO` and marks the transport faulted; later reads return the
+same error without touching the bus and it does not reopen the device from the
+read loop. Once the node is back, call
+`cxd2880_recover_bus(dev)` to close and reopen the same node at the same
+speed, replay the tuner init, clear cancellation and keep the LNA override.
+The device returns initialised but not tuned, so tune again before reading
+TS. See [Bus removal and transport faults](docs/userspace.md#bus-removal-and-transport-faults).
+
 ### Tuner stuck in power-off
 
 A failed power-on can leave the tuner off (`SYS 0x2a=0x03`) while the power
