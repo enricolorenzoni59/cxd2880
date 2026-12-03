@@ -1,0 +1,381 @@
+# libcxd2880 — userspace CXD2880 driver
+
+`libcxd2880.so` drives the Sony CXD2880 DVB-T/T2 demodulator straight from
+userspace over `/dev/spidevB.C`. No kernel module, no DKMS, no reboot.
+
+The register-level core is the same Sony code that is in `kmod/`, compiled
+unchanged against small userspace shims. This directory adds the device
+lifecycle, the tune sequence and the SPI transport-stream protocol that used
+to live in `spi/cxd2880-spi.c`.
+
+## New: recover a wedged tuner without a power cycle
+
+`cxd2880 reset` replays the chip init sequence even when the chip ID is
+invalid. It brought back a tuner that returned random IDs after a killed
+stream / low-speed SPI experiment, with no reboot and no hardware reset:
+
+```sh
+cxd2880 reset --bus /dev/spidev1.0 --json
+# {"path":"/dev/spidev1.0","chip_id":106}
+```
+
+It tries both silicon variants (ES1.11 and ES1.0x), up to three attempts, and
+then the kernel driver can attach the tuner again. The SPI node must be bound
+to `spidev` while the command runs; rebind the kernel driver afterwards. This
+was validated on `rpi251`: the chip went from random IDs / `0x00` to `0x6a`
+and `adapter1` came back.
+
+See [Recovery after a wedged chip](#recovery-after-a-wedged-chip) for the
+details.
+
+## Build
+
+```sh
+make -C userspace
+make -C userspace check      # parsers + core compile, no tuner
+sudo make -C userspace install
+```
+
+Output:
+
+- `userspace/libcxd2880.so.1` on Linux (soname, with the
+  `userspace/libcxd2880.so` linker symlink), `userspace/libcxd2880.dylib` on
+  macOS
+- `userspace/cxd2880`
+- `userspace/include/cxd2880.h`
+- `userspace/libcxd2880-dvb.so` and `userspace/cxd2880-dvb-probe` on Linux
+  only (they need the Linux DVB UAPI headers)
+
+`make install` honours `PREFIX` and `DESTDIR` (default `/usr/local`) and also
+installs the pkg-config file, the udev rule and `cxd2880(1)`. To build against
+the library:
+
+```sh
+cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
+```
+
+## Documentation
+
+- [Design, API lifecycle, scanning and limits](docs/userspace.md)
+- [ABI policy, soname versioning and deprecation](docs/abi.md)
+- [cxd2880(1) man page](man/cxd2880.1)
+- [Packaging paths and pkg-config](docs/userspace.md#packaging)
+- [Linux `.deb` packaging](packaging/README.md)
+
+## Host platforms
+
+On Linux, `make` builds the library, the demo CLI, the optional DVB
+compatibility layer and the probe. On macOS, `make` builds
+`libcxd2880.dylib` and the demo CLI; the DVB layer and the probe are skipped
+because they need the Linux DVB UAPI. The spidev transport is Linux-only, so
+on macOS the CLI builds and runs but hardware access returns `ENOTSUP` until a
+USB-SPI backend is added. `make check` runs on both.
+
+## Use
+
+```sh
+cxd2880 --scan
+cxd2880 --probe --bus spi1.0
+cxd2880 --bus spi1.0 --freq 602M --system t | ffmpeg -f mpegts -i pipe:0 ...
+cxd2880 --bus spi1.0 --freq 608M --system t2 --plp 0 | ffplay -
+```
+
+The TS stream is written to stdout, status lines to stderr, so the tool composes
+with any recorder or media tool that reads MPEG-TS from a pipe.
+
+Useful options:
+
+| Option | Meaning |
+|---|---|
+| `--bus spi0` | scan every CS on SPI0 |
+| `--bus spi0 --cs 0` | force `/dev/spidev0.0` |
+| `--bus /dev/spidev1.0` | exact node |
+| `--freq 602M` | centre frequency (`M`, `MHz` and raw Hz are accepted) |
+| `--bw 8M` | bandwidth, 8 MHz by default |
+| `--system t\|t2\|auto` | delivery system; `auto` tries T2, then T |
+| `--plp N` | DVB-T2 data PLP |
+| `--pid N` | hardware PID filter, repeatable |
+| `--seconds N` | stop after N seconds |
+| `--stats` | one status line per second on stderr |
+| `--check` | tune and report, do not stream |
+| `--version` | print the tool and API version |
+
+Streaming and scanning can be interrupted with SIGINT/SIGTERM; an in-flight
+tune or TS read is cancelled and the command exits cleanly. Transient SPI
+transfer errors are retried with a short backoff.
+
+`--scan` only probes the SPI nodes that exist, so a bus whose node is bound to
+the kernel `cxd2880` driver is invisible to the tool: the kernel driver and
+`spidev` cannot own the same SPI device at once.
+
+## Status snapshot
+
+```sh
+cxd2880 status --bus spi1.0 --freq 602M --system t --json
+```
+
+`status` tunes once, waits for a lock (bounded by `--lock-timeout`) and prints
+one snapshot: sync, TS lock, SNR, signal, RF level, carrier and sampling
+offset, packet errors, pre/post BER, block errors, PER and the DVB-T or DVB-T2
+monitor fields that are available. Fields that the monitor cannot read yet are
+`null`/`n/a` rather than failing the whole snapshot. The same data is available
+from `cxd2880_get_stats()` in the library.
+
+## Diagnostics
+
+```sh
+cxd2880 regs --bus spi1.0 --target sys --bank 0 --addr 0xfd --len 1
+cxd2880 cpucmd --bus spi1.0 --cmd 0x1234 --json
+cxd2880 lna --bus spi1.0
+cxd2880 tsconfig --bus spi1.0 --show
+cxd2880 tsraw --bus spi1.0 --freq 602M --seconds 5 --out raw.ts
+cxd2880 iqcap --bus spi1.0 --freq 602M --samples 1000 --out iq.bin --json
+```
+
+`regs` reads or writes (up to 16 bytes) one register bank; `cpucmd` runs one
+internal-CPU mailbox command and prints the 32-byte result; `lna` reads or
+sets the LNA threshold pair; `tsconfig` shows or changes TS pin/clock/buffer
+and PID-filter settings; `tsraw` streams the pre-PID-filter TS. The stream
+and `tsraw` summaries also report the TS buffer counters: starts, packets,
+overflow, underflow, info/read errors and maximum backlog.
+
+## Recovery after a wedged chip
+
+If a killed stream or a low-speed SPI experiment leaves the tuner in an
+unknown state, bind the SPI device to `spidev` and replay the init sequence:
+
+```sh
+cxd2880 reset --bus /dev/spidev1.0 --json
+# {"path":"/dev/spidev1.0","chip_id":106}
+```
+
+`reset` does not trust the chip ID: it runs the SYS init for the ES1.11 and
+ES1.0x variants, up to three attempts, and reports the ID it finds. Rebind the
+kernel driver afterwards if needed. In the tested case it restored a tuner
+that returned random IDs to `0x6a` and let the kernel driver attach adapter1
+again.
+
+## Library API
+
+The public header is `include/cxd2880.h`. The shape follows a DVB frontend:
+
+```c
+struct cxd2880_dev *dev;
+struct cxd2880_status st;
+
+cxd2880_open(&dev, "/dev/spidev1.0", 50000000);
+cxd2880_tune(dev, 602000000, 8000000, CXD2880_DVBT, 0);
+cxd2880_read_status(dev, &st);
+while (cxd2880_read_ts(dev, buf, sizeof(buf), 100) > 0)
+        write(1, buf, n);
+cxd2880_close(dev);
+```
+
+- `cxd2880_discover("spi1", paths, n)` finds tuners, so a caller that only
+  knows the bus names does not have to guess the chip select.
+- `cxd2880_tune()` blocks for about a second while the AGC settles.
+  `CXD2880_AUTO` also waits up to three seconds for a DVB-T2 lock and then
+  falls back to DVB-T.
+- `cxd2880_read_ts()` returns whole 188-byte packets, 0 on timeout, or a
+  negative errno.
+- `cxd2880_get_stats()` returns SNR, signal, RF, carrier/sampling offset and
+  the available DVB-T/T2 monitor fields. Pre/post BER, block errors and PER
+  are integer parts per billion, per measurement period.
+- `cxd2880_sleep()` and `cxd2880_wake()` control the tuner; `cxd2880_close()`
+  sleeps it before closing the SPI descriptor.
+- One `struct cxd2880_dev` is not thread-safe. Open one per tuner and serialise
+  calls on it.
+
+## Freeing a tuner from the kernel driver
+
+On a board with the DKMS package installed, `cxd2880` owns the SPI device.
+Hand one tuner to `spidev` temporarily with:
+
+```sh
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/cxd2880/unbind
+echo spidev | sudo tee /sys/bus/spi/devices/spi1.0/driver_override
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/spidev/bind
+```
+
+To give it back:
+
+```sh
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/spidev/unbind
+echo | sudo tee /sys/bus/spi/devices/spi1.0/driver_override
+echo spi1.0 | sudo tee /sys/bus/spi/drivers/cxd2880/bind
+```
+
+A device-tree overlay that describes the HAT as `spidev` on the desired chip
+select is the permanent version of the same thing. Do not load the kernel
+`cxd2880` driver for a tuner that userspace owns.
+
+## Verified
+
+On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
+
+- chip ID `0x6a` read on `/dev/spidev1.0`
+- DVB-T lock at 602 MHz, sync 6, TS lock
+- 64,820 TS packets captured in five seconds, every packet starting with
+  `0x47`, `ffprobe` sees `mpegts` with H.264 and MPEG audio
+- hardware PID filter: `--pid 0` produced only PID 0 packets
+- a 17-PID request fell back to the host-side filter: 63 packets kept,
+  82,239 dropped, per-PID counters correct
+- changing the PID filter during a live stream did not restart it
+  (`ts_starts` stayed 1)
+- `--system auto` fell back from DVB-T2 to DVB-T and locked
+- one-hour soak at 594 MHz: 59,241,435 packets, 0 sync errors, 0 continuity
+  errors, `overflow=0`, `underflow=0`
+- two HATs streamed from one process for 10 s: 162,386 and 162,384 packets,
+  no overflow or read errors
+- a second open of a busy tuner fails with `Device or resource busy`
+- side by side with the kernel driver on 594 MHz: both locked, kernel CNR
+  27.641 dB and userspace SNR 28.244 dB, RF -45.6 dBm on both, pre-BER zero
+- DVB-T2 lock on the Rai Mux B at 626 MHz (channel 40) from Monte Venda on
+  `rpi244`: 256-QAM 3/4, one data PLP, ONID 8572, TSID 2, provider Rai
+- 10-minute DVB-T2 run at 626 MHz: 14,364,994 packets, 2,700,618,872 bytes
+  (36.0 Mbit/s), `overflow=0`, `underflow=0`, `max_backlog=833`, 0 sync
+  errors, 0 continuity errors. This is the first mux above the 35 Mbit/s
+  target, and it meets the 10-minute MVP criterion.
+- throughput depends on the SPI controller: `spi0.0` sustained 36 Mbit/s,
+  while `spi1.0` (auxiliary SPI) saturated around 27 Mbit/s and overflowed on
+  the same mux. The PID filter makes `spi1.0` usable for a handful of PIDs:
+  T2 with PIDs 0/0x11/0x1000 passed 375 packets in 15 s with `overflow=0`
+- DVB-T2 SNR is read after the sync state settles; `status` retries for up to
+  one second and reports the same ballpark as the kernel CNR (30.9 dB vs
+  31-33 dB)
+
+## Limits and next steps
+
+- Only the SPI TS output is implemented. The `TS`/`SDIO` output modes and the
+  diversity (two-chip) mode are not.
+- The rpi251 site has no DVB-T2 signal (T2-only sweeps over UHF 21–69 and VHF
+  III found no lock); the rpi244 site receives the Rai Mux B at 626 MHz, and
+  that is where DVB-T2 and the 35 Mbit/s target are validated. The mux has a
+  single data PLP, so multi-PLP operation is still unverified. DVB-T2 SNR is
+  available once the sync state settles; a status snapshot taken at the first
+  lock waits for it instead of returning an empty value. The 24-hour soak is
+  running on the reference board and its procedure is documented.
+- `regs`, `cpucmd`, `lna`, `tsconfig`, `tsraw` and `iqcap` diagnostics are
+  available; the sysfs-style diagnostics are not exposed yet.
+- There is no standard userspace DVB frontend ABI. Keeping the tuner in a
+  separate process and feeding the TS over a pipe is the simplest integration
+  and avoids an ABI commitment.
+- Linking this GPL-2.0-only code into GPL-3.0 software is a licensing question,
+  not only a technical one. The process boundary avoids it.
+
+## DVB frontend/demux/dvr backend
+
+`libcxd2880-dvb.so` exports the same small interface used by Sundtek's
+`libmcsimple.so`:
+
+```c
+net_open, net_ioctl, net_close, net_dup, __net_read,
+net_connect, net_device_enum, media_build_version
+```
+
+It turns one SPI tuner into a logical DVB adapter (`/dev/dvb/adapter8`,
+`adapter9`, ...): `frontend0`, `demux0` and `dvr0`. The consumer sends the
+normal `FE_*` and `DMX_*` ioctls and reads the TS from `dvr0`, so no input
+module or kernel driver is involved.
+
+`cxd2880-dvb-probe` loads the backend through that interface and walks the
+whole path: enumerate, `FE_GET_INFO`, `DTV_ENUM_DELSYS`, tune,
+`FE_READ_STATUS`, `DMX_SET_PES_FILTER` on `0x2000`, `__net_read` from
+`dvr0`. It reports sync and continuity-counter errors.
+
+```sh
+./cxd2880-dvb-probe --bus spi1.0 --freq 602M --system t --seconds 5
+```
+
+Measured on `rpi251` with a DVB-T mux at 602 MHz:
+
+```
+frontend: CXD2880 userspace type=2 caps=0xd01b2eaf
+delsys: 3 16 (len 2)
+status: 0x1f lock=1
+ts: 12186348 bytes, 64821 packets, 0 bad sync, 0 CC errors (19.50 Mbit/s)
+```
+
+The backend is selected by library path in the consumer's environment
+(default `/usr/local/lib/libcxd2880-dvb.so`). The virtual adapters start at 8,
+so they do not collide with kernel adapters or with the Sundtek daemon.
+
+## Blind scan
+
+`cxd2880 scan` is a tune-and-lock sweep, not a spectrum analyser: it tunes
+every candidate, waits for sync/lock and records what it finds. The CXD2880
+has no RF energy scan that avoids tuning.
+
+```sh
+# UHF 474-858 MHz in 8 MHz steps, DVB-T2 first then DVB-T
+cxd2880 scan --bus spi1.0 --band uhf --start 474M --end 858M --step 8M \
+  --system auto --t2-first --bw 8M --dwell 2500 --plp auto --json
+
+# Channel range, only report candidates with a TS lock
+cxd2880 scan --bus spi1.0 --channels 21-24,30,36-38 --system t2 \
+  --profile any --plp all --require-ts-lock
+```
+
+Result fields: frequency, bandwidth, system, profile, PLP, sync, TS lock,
+SNR, signal percentage, RF level, carrier offset, cell id, ONID, TSID and
+provider. Output is a human table by default, or JSON lines / CSV with
+`--json` / `--csv`. `--checkpoint FILE` records each result for a later
+`--resume FILE`.
+
+The useful inputs are the grid (`--band`, `--start`, `--end`, `--step`,
+`--channels`), the bandwidth list (`--bw 8M,7M,6M`), the system order
+(`--system auto` with `--t2-first` or `--t-first`), the DVB-T2 profile and
+PLP mode (`--profile any|base|lite`, `--plp auto|all|LIST`), the per-candidate
+timing (`--dwell`, `--retries`, `--offset`), the report thresholds
+(`--min-snr`, `--min-signal`, `--require-ts-lock`), and the output/time budget
+(`--json`, `--csv`, `--out`, `--max-seconds`). `--channels` also accepts a
+comma-separated list. `--checkpoint`/`--resume` continue an interrupted sweep.
+`--dry-run` prints the grid without touching the tuner.
+
+`--plp all` reads the L1 post after a DVB-T2 acquisition, retunes each data
+PLP and keeps the ones with a TS lock. A multi-PLP mux outputs one PLP at a
+time, so identification is per PLP.
+
+A full UHF channel scan (21-48, DVB-T only, 300 ms dwell) found 10 muxes on
+`rpi251` in 37 seconds; with identification it takes 42 seconds. Two HATs
+splitting the band do the same in 22 seconds.
+
+With `--identify`, the scanner also reads PAT/SDT/NIT after a lock and fills
+`cell_id`, `onid`, `tsid`, `provider` and, when the mux carries it, `network`.
+Example from `rpi251`:
+
+```json
+{"frequency_hz":602000000,"system":"DVB-T","ts_lock":1,
+ "cell_id":8152,"onid":8572,"tsid":163,"provider":"Rai"}
+```
+
+`cell_id` comes from the DVB-T TPS or the DVB-T2 L1 pre. The provider comes
+from the SDT; the NIT is used for the network name when the mux includes it.
+
+Two HATs can split the band and scan in parallel: 21-34 on one and 35-48 on
+the other found the same 10 muxes in 22 seconds, against 42 seconds for one
+tuner with identification enabled.
+
+## RSSI gate
+
+The demodulator's RF level is readable before a lock, once tune2 has run.
+`--rf-level` reports it for every candidate, and `--min-rf DBM` skips the
+lock dwell when the level is below the gate.
+
+Measured on `rpi251`:
+
+| Channel | RF level | Outcome |
+|---|---:|---|
+| 594 | -46.0 dBm | lock |
+| 610 | -46.4 dBm | lock |
+| 602 | -58.4 dBm | lock |
+| 626 | -75.9 dBm | sync only |
+| 586 | -83.8 dBm | noise |
+| 578 | -91.5 dBm | noise |
+| 618 | -92.6 dBm | noise |
+
+Signals are well above the noise floor. A gate around -80 dBm (roughly noise
+plus 5 dB) is enough to skip empty channels. On the 21-48 sweep with
+identification, `--min-rf -80` goes from 42 s to 37 s and still finds all 10
+muxes. The gain is bounded by the one-second AGC settle: the gate removes the
+dwell, not the tune.

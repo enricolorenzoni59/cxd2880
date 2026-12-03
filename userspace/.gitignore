@@ -1,0 +1,9 @@
+build/
+libcxd2880.so
+libcxd2880.so.1
+libcxd2880-dvb.so
+cxd2880
+cxd2880-dvb-probe
+cxd2880.pc
+tests/test_cli_parse
+libcxd2880.dylib

@@ -1,0 +1,11 @@
+prefix=@PREFIX@
+exec_prefix=${prefix}
+libdir=@LIBDIR@
+includedir=@INCLUDEDIR@
+
+Name: cxd2880
+Description: Userspace driver for the Sony CXD2880 DVB-T/T2 demodulator over spidev
+URL: https://github.com/enricolorenzoni59/cxd2880
+Version: @VERSION@
+Libs: -L${libdir} -lcxd2880
+Cflags: -I${includedir}

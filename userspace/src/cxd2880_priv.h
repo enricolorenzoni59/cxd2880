@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * cxd2880_priv.h - private device state shared by the library modules.
+ *
+ * The public header only forward-declares struct cxd2880_dev. The modules
+ * that need the tuner handle (the device lifecycle, the stats snapshot and
+ * the scan engine) include this header instead.
+ */
+
+#ifndef CXD2880_PRIV_H
+#define CXD2880_PRIV_H
+
+#include <signal.h>
+#include <stdint.h>
+
+#include "cxd2880.h"
+#include "cxd2880_io.h"
+#include "cxd2880_spidev.h"
+#include "cxd2880_tnrdmd.h"
+#include "cxd2880_tnrdmd_dvbt.h"
+#include "cxd2880_tnrdmd_dvbt2.h"
+
+struct cxd2880_dev {
+	struct cxd2880_spidev sp;
+	struct cxd2880_io io;
+	struct cxd2880_tnrdmd tnr;
+	struct cxd2880_dvbt_tune_param dvbt;
+	struct cxd2880_dvbt2_tune_param dvbt2;
+	uint32_t freq_hz;
+	uint32_t bw_hz;
+	enum cxd2880_std std;
+	int ts_started;
+	uint64_t ts_packets;
+	uint64_t ts_bytes;
+	uint32_t ts_starts;
+	uint32_t ts_info_errors;
+	uint32_t ts_read_errors;
+	uint32_t ts_overflow;
+	uint32_t ts_underflow;
+	uint32_t ts_max_backlog;
+	/* Effective PID filter and its accounting. */
+	int pid_filter_active;
+	int pid_filter_negative;
+	int pid_filter_software;
+	size_t pid_filter_count;
+	uint16_t pid_filter_pids[CXD2880_TS_SW_PIDS_MAX];
+	struct cxd2880_pid_stats pid_stats;
+	/* General tune/read/scan cancellation flag. */
+	volatile int cancel;
+	volatile sig_atomic_t iqcap_cancel;
+	/* LNA threshold override, re-bound after every tuner create. */
+	struct cxd2880_tnrdmd_lna_thrs_tbl_air lna_air;
+	int lna_override;
+};
+
+#endif /* CXD2880_PRIV_H */
