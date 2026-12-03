@@ -223,7 +223,8 @@ kernel driver for a tuner that userspace owns.
 
 | Path | File |
 |---|---|
-| `$(PREFIX)/lib/libcxd2880.so` | shared library |
+| `$(PREFIX)/lib/libcxd2880.so.1` | shared library, soname `libcxd2880.so.1` |
+| `$(PREFIX)/lib/libcxd2880.so` | linker symlink to `libcxd2880.so.1` |
 | `$(PREFIX)/lib/libcxd2880-dvb.so` | optional DVB compatibility layer |
 | `$(PREFIX)/bin/cxd2880` | demo CLI |
 | `$(PREFIX)/bin/cxd2880-dvb-probe` | backend probe |
@@ -244,7 +245,12 @@ cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
 ```
 
 The version in `cxd2880.pc` tracks `CXD2880_API_VERSION`, not the kernel
-package version.
+package version. The Linux library is installed as `libcxd2880.so.1` with a
+`libcxd2880.so` symlink for the linker, so `-lcxd2880` keeps working while the
+runtime dependency stays on the versioned soname. The ABI promise, the soname
+rules and the header deprecation policy are in
+[abi.md](abi.md). `packaging/build-deb.sh` stages the same install tree into a
+Linux `.deb`; see [packaging/README.md](../packaging/README.md).
 
 ## Limitations
 

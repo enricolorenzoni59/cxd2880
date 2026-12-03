@@ -63,13 +63,13 @@ local mux is 24.7 Mbit/s. A 10-minute clean run is the longest soak recorded.
 | Kernel feature | Userspace API | CLI | Test / status | Notes |
 |---|---|---|---|---|
 | M0. Design note and API sketch | `userspace/docs/userspace.md`, `include/cxd2880.h` | — | done | Architecture, lifecycle, threading, error model and limits are documented. The promised `struct cxd2880_open_opts`/`struct cxd2880_tune_params` did not survive review: the API uses explicit arguments instead. |
-| M1. Portable core and build | `libcxd2880.so`, `cxd2880.pc` | — | partial | `make`, `make check`, `make install DESTDIR=…` and `pkg-config` work. Host tests run locally with the system compiler; an x86_64/aarch64 gcc+clang CI matrix is missing. |
+| M1. Portable core and build | `libcxd2880.so`, `cxd2880.pc` | — | done | `make`, `make check`, `make install DESTDIR=…` and `pkg-config` work; the active userspace CI builds and checks with gcc on x86_64 and arm64, and runs the host checks under clang ASan/UBSan. |
 | M2. SPI transport and lifecycle | `cxd2880_probe()`, `cxd2880_discover()`, `cxd2880_open()`, `cxd2880_close()` | `--probe`, `--scan` | done | Mode 0, 8 bit, 50 MHz default, configurable speed; multi-CS discovery; chip ID `0x62`/`0x6a`; two HATs opened on rpi251. Repeated open/close is covered by the fake-transport lifecycle test. Device listing is `--scan`; there is no `list` subcommand as sketched in the issue. |
 | M3. Tune state machine | `cxd2880_tune()`, `cxd2880_tune_profile()` | `--system`, `--plp`, `--bw`, `--freq` | partial | DVB-T, DVB-T2 and `auto` with T2-first fallback; PLP and base/lite profile; phase 1/AGC/phase 2 timing from the kernel core. The TS buffer is cleared and its counters reset on the first read after a tune; the CLI resets the PID filter after tune. There is no tune cancellation or documented retune-during-tune policy. |
 | M4. TS reader and PID filter | `cxd2880_read_ts()`, `cxd2880_set_pid_filter()`, `cxd2880_get_ts_stats()` | default stream mode, `--pid`, `--negative`, `--stats` | partial | Whole 188-byte packets, bounded read, 16 hardware PID slots, positive/negative filters, TS starts/packets/bytes/overflow/underflow/info/read errors/max backlog. No SPI retry/backoff and no 35 Mbit/s evidence; see P10/P11. |
 | M5. Demo CLI | — | stream, `status`, `scan`, `regs`, `cpucmd`, `lna`, `tsraw`, `--probe`, `--check`, `--quiet` | done | TS on stdout, status on stderr, exit codes 0/1/2. Piped to `ffmpeg`/`ffprobe` and to `check_stream.py` on rpi251. |
 | M6. Tests and hardware validation | host unit tests, fake register transport | `tests/hw/*` | partial | Parser, PSI, checkpoint, stats, error-period, lifecycle and diagnostics tests run under `make check`; `capture_rate.sh`, `check_stream.py` and `scan_compare.sh` cover hardware captures. ASan/UBSan/TSan, valgrind and the kernel-driver side-by-side comparison are not part of `make check`. |
-| M7. Packaging and documentation | install layout, header, `.pc`, udev, man page | — | done | `make install DESTDIR=…` stages library, CLI, probe, header, pkg-config, man page and udev rule. The minimal third-party example is `examples/stream.c` with its own Makefile and README. A userspace `.deb` is optional in the plan and not built. |
+| M7. Packaging and documentation | install layout, header, `.pc`, udev, man page | — | done | `make install DESTDIR=…` stages library, CLI, probe, header, pkg-config, man page and udev rule. The minimal third-party example is `examples/stream.c` with its own Makefile and README. `packaging/build-deb.sh` builds a single-package Linux `.deb` from the same tree. |
 | M8. MVP release | API version 1 in the header | — | missing | No tag, no published supported-hardware list beyond the README results, and the full MVP checklist has not been run as a release gate. |
 
 ## Kernel parity (P1–P14)
@@ -87,8 +87,8 @@ local mux is 24.7 Mbit/s. A 10-minute clean run is the longest soak recorded.
 | P9. Multi-device / multi-HAT | `cxd2880_discover()` and one handle per tuner | one process per device; two processes for two HATs | partial | Every bus/CS is discovered and two HATs scanned the band in parallel on rpi251. Two parallel *streams* for an hour and an explicit open-conflict/locking policy are not recorded. |
 | P10. Robustness and recovery | negative errno, TS error counters | `--stats` counters | partial | A read/info error is reported and counted; `scan_cancel` is safe from a signal. There is no SPI retry/backoff, no cancellation of a blocking tune or TS read, and no automated fault-injection suite. Manual procedures are in `tests/hw/fault-injection.md`. |
 | P11. Performance | TS stats, `check_stream.py` | `--stats` | blocked | 19.5 Mbit/s capture and a 10-minute 24.7 Mbit/s soak were clean with no overflow/underflow. The 35 Mbit/s criterion, CPU/RSS budget and 24-hour soak cannot be measured on the local antenna; they need a higher-rate mux. |
-| P12. ABI and packaging | public v1 header, `cxd2880.pc`, install rules | — | partial | Header, library, CLI, pkg-config, udev rule and man page install; the example builds against them. The soname is `libcxd2880.so` (`libcxd2880.dylib` on macOS), not a versioned `libcxd2880.so.1`, and there is no userspace `.deb` or written deprecation policy. |
-| P13. CI and hardware-in-the-loop | — | — | partial | Host tests and hardware scripts exist. `ci/userspace.yml` is a proposed, inactive workflow template: wiring it into `.github/workflows` belongs in a separate PR. There is no automated lock/capture/multi-HAT job and no 24-hour job. |
+| P12. ABI and packaging | public v1 header, `cxd2880.pc`, install rules | — | done | Header, library, CLI, pkg-config, udev rule and man page install; the example builds against them. Linux installs `libcxd2880.so.1` with soname `libcxd2880.so.1` and a `libcxd2880.so` linker symlink; macOS keeps `libcxd2880.dylib` with a 1.0.0 compatibility version. `packaging/build-deb.sh` builds a Linux `.deb`, and `docs/abi.md` records the ABI and deprecation policy. The package is still one binary package, not a lib/dev split. |
+| P13. CI and hardware-in-the-loop | — | — | partial | `.github/workflows/userspace.yml` is active: build and `make check` on x86_64 and arm64, ASan+UBSan host checks, and a staged install that the third-party example links against. There is still no automated lock/capture/multi-HAT job and no 24-hour job; those remain manual. |
 | P14. Parity matrix and release | this document | — | partial | The matrix exists and marks non-applicable kernel items (device nodes, kernel ABI) as out of scope. `v1.0.0` is not tagged because several rows above are not green. |
 
 ## Blind scan (B1–B5)
@@ -114,10 +114,12 @@ not a parity requirement.
   code. The recorded soak is 10 minutes at 24.7 Mbit/s.
 - **Kernel-driver comparison** of lock state, SNR, signal and counters on the
   same mux is not recorded.
-- **Active CI** is not wired: `ci/userspace.yml` is a template, and adding it
-  to `.github/` is a separate PR.
-- **ABI**: the public header is v1, but the soname is not versioned and no
-  deprecation policy is written.
+- **Hardware-in-the-loop** is not automated: the userspace workflow covers the
+  host build, checks, sanitizers and staged install, while lock, capture,
+  multi-HAT and the 24-hour soak stay manual via `tests/hw/`.
+- **ABI**: the Linux soname is `libcxd2880.so.1`, the `.deb` is built, and the
+  versioning and deprecation rules are written down in `docs/abi.md`. The
+  package is still one binary package instead of a lib/dev split.
 - **Fault injection** is manual; the procedures are in
   `tests/hw/fault-injection.md`.
 
@@ -129,6 +131,9 @@ make -C userspace check
 sudo make -C userspace install DESTDIR=/tmp/cxd2880-stage
 make -C userspace/examples \
   PKG_CONFIG_PATH=/tmp/cxd2880-stage/usr/local/lib/pkgconfig
+
+./userspace/packaging/build-deb.sh
+dpkg-deb --contents userspace/packaging/dist/*.deb
 
 CXD2880=userspace/cxd2880 userspace/tests/hw/capture_rate.sh spi1.0 602M t 5
 ```

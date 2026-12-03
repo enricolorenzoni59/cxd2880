@@ -75,9 +75,9 @@ built against the previous library misbehave:
 - changing packaging paths, the man page or CI.
 
 New data that callers need must arrive through a **new** struct and a **new**
-function rather than by growing the existing caller-allocated structs. If a
-larger struct is unavoidable, add a size/version field and a new constructor in
-the same major, or defer the field to the next major.
+function rather than by growing the existing caller-allocated structs. A
+versioned or size-tagged struct is a possible design for the next major, but a
+field cannot be appended to `cxd2880_status` or `cxd2880_stats` inside v1.
 
 ## Deprecation policy
 
