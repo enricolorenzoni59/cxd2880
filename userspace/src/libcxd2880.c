@@ -32,6 +32,9 @@
 #include "cxd2880_tnrdmd_dvbt_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_spidev.h"
+#ifdef CXD2880_HAVE_CH347
+#include "cxd2880_ch347.h"
+#endif
 
 #define CXD2880_HW_PID_SLOTS 16
 #define CXD2880_MAX_TS_PKT 1000
@@ -168,6 +171,19 @@ int cxd2880_discover(const char *bus, char **paths, size_t max)
 	if (!paths || max == 0)
 		return -EINVAL;
 
+	#ifdef CXD2880_HAVE_CH347
+	if (!bus || !*bus || strcmp(bus, CXD2880_CH347_PATH) == 0) {
+		uint8_t id;
+
+		ret = cxd2880_probe(CXD2880_CH347_PATH, &id);
+		if (ret == 0) {
+			paths[0] = strdup(CXD2880_CH347_PATH);
+			return paths[0] ? 1 : -ENOMEM;
+		}
+		if (ret != -ENODEV || (bus && *bus))
+			return ret == -ENODEV ? 0 : ret;
+	}
+#endif
 	memset(&globbuf, 0, sizeof(globbuf));
 	ret = glob("/dev/spidev*", 0, NULL, &globbuf);
 	if (ret == GLOB_NOMATCH)

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/* spidev backend: the only Linux-specific part of libcxd2880. */
+/* SPI transport handle shared by the spidev and CH347 backends. */
 
 #ifndef CXD2880_SPIDEV_H
 #define CXD2880_SPIDEV_H
@@ -11,7 +11,14 @@
 #define CXD2880_SPI_RETRY_BACKOFF_MS 2
 #define CXD2880_SPI_RETRY_BACKOFF_MAX_MS 20
 
+#ifdef CXD2880_HAVE_CH347
+struct cxd2880_ch347;
+#endif
+
 struct cxd2880_spidev {
+#ifdef CXD2880_HAVE_CH347
+	struct cxd2880_ch347 *ch347;
+#endif
 	int fd;
 	unsigned int max_xfer;	/* largest single read the driver accepts */
 	unsigned int retry_attempts;

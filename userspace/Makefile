@@ -2,8 +2,8 @@
 #
 # Userspace CXD2880 driver.
 #
-#   make            build the library and tools; on macOS the DVB layer
-#                   and probe are skipped and the library is a dylib
+#   make            build the library and tools; on macOS build a dylib
+#                   and skip the Linux DVB compatibility layer and probe
 #   make check      parse and core tests, no tuner needed
 #   sudo make install
 
@@ -41,6 +41,11 @@ SHARED_LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(LIB) \
 	-Wl,-current_version,$(ABI_VERSION).0.0
 RPATH = -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
 INSTALL_UDEV = 0
+PKG_CONFIG ?= pkg-config
+USB_CPPFLAGS := $(shell $(PKG_CONFIG) --cflags libusb-1.0)
+USB_LDLIBS := $(shell $(PKG_CONFIG) --libs libusb-1.0)
+USB_OBJS = $(BUILD)/cxd2880_ch347.o
+CPPFLAGS += -DCXD2880_HAVE_CH347 $(USB_CPPFLAGS)
 else
 LIB = libcxd2880.so.$(ABI_VERSION)
 # Linker name, what -lcxd2880 resolves to. It points at the real soname file.
@@ -74,7 +79,8 @@ CORE_SRCS = \
 	../kmod/cxd2880_tnrdmd_dvbt2_mon.c
 
 CORE_OBJS = $(addprefix $(BUILD)/,$(notdir $(CORE_SRCS:.c=.o)))
-LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o \
+SPI_OBJS = $(BUILD)/cxd2880_spidev.o $(USB_OBJS)
+LIB_OBJS = $(BUILD)/libcxd2880.o $(SPI_OBJS) \
 	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o \
 	$(BUILD)/cxd2880_stats.o $(BUILD)/cxd2880_err.o \
 	$(BUILD)/cxd2880_diag.o $(BUILD)/cxd2880_tscfg.o \
@@ -95,7 +101,7 @@ lib: $(LIB) $(LIB_LINK)
 dvb: $(DVB_LIB)
 
 $(LIB): $(LIB_OBJS)
-	$(CC) $(SHARED_LDFLAGS) $(LDFLAGS) -o $@ $^
+	$(CC) $(SHARED_LDFLAGS) $(LDFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 ifneq ($(LIB_LINK),)
 $(LIB_LINK): $(LIB)
@@ -185,28 +191,28 @@ $(BUILD)/test_err: tests/test_err.c src/cxd2880_err.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DCXD2880_ERR_PERIOD_ONLY -o $@ $^
 
 $(BUILD)/test_lifecycle: tests/test_lifecycle.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_diag: tests/test_diag.c src/cxd2880_diag.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_tscfg: tests/test_tscfg.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_iqcap: tests/test_iqcap.c src/cxd2880_iqcap.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_pidfilter: tests/test_pidfilter.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
-$(BUILD)/test_spi_retry: tests/test_spi_retry.c src/cxd2880_spidev.c | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+$(BUILD)/test_spi_retry: tests/test_spi_retry.c $(SPI_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_spidev_lock: tests/test_spidev_lock.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_multidev: tests/test_multidev.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_power: tests/test_power.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^

@@ -2,7 +2,7 @@
 /*
  * libcxd2880 - userspace driver for the Sony CXD2880 DVB-T/T2 tuner.
  *
- * The library talks to the demodulator over a Linux spidev bus. It exposes
+ * The library uses Linux spidev or a CH347 USB–SPI bridge on macOS. It exposes
  * just enough of a DVB frontend for a recorder: open a bus, tune, read the
  * status and pull MPEG-TS packets from the demodulator's SPI buffer.
  */
@@ -260,8 +260,8 @@ struct cxd2880_dvbt2_info {
 };
 
 /*
- * cxd2880_probe - read the chip ID of the tuner on a spidev node.
- * @spi_path: /dev/spidevB.C or a NULL/empty string to pick the first node.
+ * cxd2880_probe - read the chip ID of the tuner.
+ * @spi_path: /dev/spidevB.C on Linux or "ch347" on macOS.
  * @chip_id: receives the raw chip ID register (0x62 or 0x6a on a CXD2880).
  *
  * Return: 0 on a supported demodulator, -ENODEV when the bus answers but the
@@ -288,8 +288,8 @@ int cxd2880_recover(const char *spi_path, uint32_t speed_hz,
 		    uint8_t *chip_id);
 
 /*
- * cxd2880_discover - probe the /dev/spidev* nodes of a bus.
- * @bus: a bus token ("spi0", "/dev/spidev0.0", ...) or NULL for every node.
+ * cxd2880_discover - probe available SPI transports.
+ * @bus: a bus token ("spi0", "/dev/spidev0.0", "ch347") or NULL for all.
  * @paths: receives up to @max paths, caller frees each with free().
  *
  * Return: number of tuners found, or a negative errno.

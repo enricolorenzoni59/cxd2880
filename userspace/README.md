@@ -1,7 +1,7 @@
 # libcxd2880 — userspace CXD2880 driver
 
-`libcxd2880.so` drives the Sony CXD2880 DVB-T/T2 demodulator straight from
-userspace over `/dev/spidevB.C`. No kernel module, no DKMS, no reboot.
+`libcxd2880` drives the Sony CXD2880 DVB-T/T2 demodulator from userspace
+through `/dev/spidevB.C` on Linux or a CH347 USB–SPI bridge on macOS.
 
 The register-level core is the same Sony code that is in `kmod/`, compiled
 unchanged against small userspace shims. This directory adds the device
@@ -67,9 +67,29 @@ cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
 On Linux, `make` builds the library, the demo CLI, the optional DVB
 compatibility layer and the probe. On macOS, `make` builds
 `libcxd2880.dylib` and the demo CLI; the DVB layer and the probe are skipped
-because they need the Linux DVB UAPI. The spidev transport is Linux-only, so
-on macOS the CLI builds and runs but hardware access returns `ENOTSUP` until a
-USB-SPI backend is added. `make check` runs on both.
+because they need the Linux DVB UAPI. `make check` runs on both platforms.
+
+### macOS with a CH347
+
+Install the build dependencies and connect one CH347 in USB bulk SPI mode.
+Connect the CXD2880 to the bridge's CS0, SCK, MOSI and MISO signals with a
+common ground and compatible logic levels.
+
+```sh
+brew install pkgconf libusb
+make -C userspace
+userspace/cxd2880 --scan
+userspace/cxd2880 --probe --bus ch347
+userspace/cxd2880 regs --bus ch347 --target sys --bank 0 --addr 0xfd
+```
+
+The probe prints `ch347 chip=0x6a` or `ch347 chip=0x62` for supported
+CXD2880 revisions. With one bridge connected, commands can also select it
+automatically. The CH347 uses SPI mode 0 and rounds `--speed` down to a
+supported clock. The default request of 50000000 Hz selects 30 MHz. Use
+`--speed 1000000` on commands that configure the tuner to select 937500 Hz.
+The chip ID probe always uses 937500 Hz. Close other applications that are
+using the CH347 SPI interface before running the CLI.
 
 ## Use
 
@@ -89,7 +109,8 @@ Useful options:
 |---|---|
 | `--bus spi0` | scan every CS on SPI0 |
 | `--bus spi0 --cs 0` | force `/dev/spidev0.0` |
-| `--bus /dev/spidev1.0` | exact node |
+| `--bus /dev/spidev1.0` | exact Linux node |
+| `--bus ch347` | USB–SPI bridge on macOS, CS0 |
 | `--freq 602M` | centre frequency (`M`, `MHz` and raw Hz are accepted) |
 | `--bw 8M` | bandwidth, 8 MHz by default |
 | `--system t\|t2\|auto` | delivery system; `auto` tries T2, then T |
@@ -101,12 +122,11 @@ Useful options:
 | `--version` | print the tool and API version |
 
 Streaming and scanning can be interrupted with SIGINT/SIGTERM; an in-flight
-tune or TS read is cancelled and the command exits cleanly. Transient SPI
-transfer errors are retried with a short backoff.
+tune or TS read is cancelled and the command exits cleanly. Linux spidev
+retries transient SPI transfer errors with a short backoff.
 
-`--scan` only probes the SPI nodes that exist, so a bus whose node is bound to
-the kernel `cxd2880` driver is invisible to the tool: the kernel driver and
-`spidev` cannot own the same SPI device at once.
+On Linux, `--scan` probes the existing spidev nodes. The kernel `cxd2880`
+driver and `spidev` require exclusive ownership of the SPI device.
 
 ## Status snapshot
 

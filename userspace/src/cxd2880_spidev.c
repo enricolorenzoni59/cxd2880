@@ -20,6 +20,9 @@
 #endif
 
 #include "cxd2880_spidev.h"
+#ifdef CXD2880_HAVE_CH347
+#include "cxd2880_ch347.h"
+#endif
 
 #define CXD2880_DEFAULT_SPEED_HZ 50000000U
 #define CXD2880_SPIDEV_BUFSIZ (1U << 18)
@@ -186,6 +189,11 @@ int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 		return -EINVAL;
 
 	memset(sp, 0, sizeof(*sp));
+	sp->fd = -1;
+#ifdef CXD2880_HAVE_CH347
+	if (strcmp(path, CXD2880_CH347_PATH) == 0)
+		return cxd2880_ch347_open(sp, speed_hz);
+#endif
 	sp->retry_attempts = CXD2880_SPI_DEFAULT_ATTEMPTS;
 	if (speed_hz == 0)
 		speed_hz = CXD2880_DEFAULT_SPEED_HZ;
@@ -240,6 +248,13 @@ void cxd2880_spidev_close(struct cxd2880_spidev *sp)
 {
 	if (!sp)
 		return;
+
+#ifdef CXD2880_HAVE_CH347
+	if (sp->ch347) {
+		cxd2880_ch347_close(sp);
+		return;
+	}
+#endif
 	if (sp->fd > 0)
 		close(sp->fd);
 	sp->fd = -1;
