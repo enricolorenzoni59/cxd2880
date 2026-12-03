@@ -39,10 +39,13 @@ multiarch library directory (`/usr/lib/<triplet>`):
 | `lib/pkgconfig/cxd2880.pc` | pkg-config metadata |
 | `share/man/man1/cxd2880.1` | man page |
 | `lib/udev/rules.d/99-cxd2880.rules` | SPI permissions rule |
+| `lib/udev/rules.d/99-cxd2880-ch347.rules` | CH347 USB access rule |
 
 The DVB compatibility layer is built and installed only on Linux: it includes
 the Linux DVB UAPI headers. macOS builds skip it in `make` and never reach this
-script, which refuses to run off Linux.
+script, which refuses to run off Linux. When `libusb-1.0` is available at
+build time, the CLI includes the CH347 USB-SPI backend and the package also
+installs the CH347 udev rule.
 
 ## Inspect and install
 
@@ -98,5 +101,6 @@ compiles against the extracted package and records
   matches the split.
 - The package is not signed; sign it with `dpkg-sig`/`reprepro` in a release
   pipeline.
-- It depends on `libc6` only. The DVB layer needs no additional runtime
-  libraries; it speaks the Linux DVB ioctl ABI over the same SPI transport.
+- It depends on `libc6`, plus `libusb-1.0-0` when the CH347 backend is built.
+  The DVB layer needs no additional runtime libraries; it speaks the Linux DVB
+  ioctl ABI over the same SPI transport.
