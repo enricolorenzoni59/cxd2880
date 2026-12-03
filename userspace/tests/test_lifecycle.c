@@ -134,11 +134,51 @@ static void check_close_sleeps(void)
 	cxd2880_close(dev);
 }
 
+static void check_fast_status(void)
+{
+	struct cxd2880_dev dev;
+	struct cxd2880_status st;
+
+	init_dev(&dev, CXD2880_TNRDMD_STATE_ACTIVE);
+	CHECK(cxd2880_read_status_fast(&dev, &st) == 0);
+	CHECK(st.frequency_hz == 608000000);
+	CHECK(st.bandwidth_hz == 8000000);
+	CHECK(st.standard == CXD2880_DVBT);
+	/* The fast path skips the SNR monitor by design. */
+	CHECK(st.snr_mdb == -1);
+	CHECK(st.sync >= 0);
+
+	CHECK(cxd2880_read_status_fast(NULL, &st) == -EINVAL);
+	CHECK(cxd2880_read_status_fast(&dev, NULL) == -EINVAL);
+
+	/* A sleeping device reports no tune rather than an error. */
+	dev.tnr.state = CXD2880_TNRDMD_STATE_SLEEP;
+	CHECK(cxd2880_read_status_fast(&dev, &st) == 0);
+	CHECK(st.sync == -1);
+	CHECK(st.snr_mdb == -1);
+}
+
+static void check_log_level(void)
+{
+	enum cxd2880_log_level saved = cxd2880_get_log_level();
+
+	CHECK(saved == CXD2880_LOG_ERROR);
+	cxd2880_set_log_level(CXD2880_LOG_DEBUG);
+	CHECK(cxd2880_get_log_level() == CXD2880_LOG_DEBUG);
+	cxd2880_set_log_level((enum cxd2880_log_level)99);
+	CHECK(cxd2880_get_log_level() == CXD2880_LOG_DEBUG);
+	cxd2880_set_log_level(CXD2880_LOG_NONE);
+	CHECK(cxd2880_get_log_level() == CXD2880_LOG_NONE);
+	cxd2880_set_log_level(saved);
+}
+
 int main(void)
 {
 	check_sleep_wake();
 	check_invalid();
 	check_close_sleeps();
+	check_fast_status();
+	check_log_level();
 
 	if (failures) {
 		fprintf(stderr, "%d failures\n", failures);

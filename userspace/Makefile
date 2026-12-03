@@ -78,7 +78,7 @@ LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o \
 	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o \
 	$(BUILD)/cxd2880_stats.o $(BUILD)/cxd2880_err.o \
 	$(BUILD)/cxd2880_diag.o $(BUILD)/cxd2880_tscfg.o \
-	$(BUILD)/cxd2880_iqcap.o $(CORE_OBJS)
+	$(BUILD)/cxd2880_iqcap.o $(BUILD)/cxd2880_log.o $(CORE_OBJS)
 DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
@@ -160,6 +160,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_diag.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_tscfg.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_iqcap.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_log.c
 
 $(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^

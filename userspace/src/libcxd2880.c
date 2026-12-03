@@ -24,6 +24,7 @@
 #include "cxd2880_integ.h"
 #include "cxd2880_io.h"
 #include "cxd2880_devio_spi.h"
+#include "cxd2880_log.h"
 #include "cxd2880_tnrdmd.h"
 #include "cxd2880_tnrdmd_dvbt.h"
 #include "cxd2880_tnrdmd_dvbt2.h"
@@ -458,6 +459,9 @@ static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 	if (ret)
 		return ret;
 
+	cxd2880_log_debug("tune: %.3f MHz %s plp %u", dev->freq_hz / 1e6,
+			  std == CXD2880_DVBT2 ? "DVB-T2" : "DVB-T", plp_id);
+
 	if (std == CXD2880_DVBT2) {
 		dev->dvbt2.center_freq_khz = dev->freq_hz / 1000;
 		dev->dvbt2.bandwidth = bw;
@@ -525,6 +529,7 @@ static int cxd2880_tune_internal(struct cxd2880_dev *dev, uint32_t frequency_hz,
 			return 0;
 	}
 
+	cxd2880_log_debug("auto: no DVB-T2 lock, falling back to DVB-T");
 	return cxd2880_tune_one(dev, CXD2880_DVBT, 0, profile);
 }
 
@@ -596,6 +601,51 @@ int cxd2880_read_status(struct cxd2880_dev *dev, struct cxd2880_status *status)
 		if (cxd2880_tnrdmd_dvbt2_mon_snr(&dev->tnr, &snr) == 0)
 			status->snr_mdb = snr;
 	}
+
+	return 0;
+}
+
+int cxd2880_read_status_fast(struct cxd2880_dev *dev,
+			     struct cxd2880_status *status)
+{
+	u8 sync = 0, lock = 0, unlock = 0;
+	int ret;
+
+	if (!dev || !status)
+		return -EINVAL;
+
+	memset(status, 0, sizeof(*status));
+	status->frequency_hz = dev->freq_hz;
+	status->bandwidth_hz = dev->bw_hz;
+	status->standard = dev->std;
+	status->snr_mdb = -1;
+
+	if (dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE) {
+		status->sync = -1;
+		return 0;
+	}
+
+	if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT)
+		ret = cxd2880_tnrdmd_dvbt_mon_sync_stat(&dev->tnr, &sync,
+							&lock, &unlock);
+	else if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT2)
+		ret = cxd2880_tnrdmd_dvbt2_mon_sync_stat(&dev->tnr, &sync,
+							 &lock, &unlock);
+	else
+		return -EINVAL;
+
+	if (ret == -EAGAIN) {
+		status->sync = 7;
+		return 0;
+	}
+	if (ret)
+		return ret;
+
+	status->sync = sync;
+	status->ts_lock = lock;
+	status->has_signal = sync == CXD2880_FE_SYNC_ACQUIRED;
+	status->has_carrier = status->has_signal;
+	status->has_lock = lock ? 1 : 0;
 
 	return 0;
 }
