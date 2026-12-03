@@ -53,6 +53,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: CH347 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
+
       - name: Toolchain
         run: cc --version && make --version && python3 --version
 
@@ -78,10 +83,45 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: CH347 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
+
       - name: Build and run the checks with sanitizers
         run: |
           make -C userspace clean
           make -C userspace check
+
+  macos:
+    name: macOS build and check
+    # macos-latest is the current arm64 standard image (macOS 26 today).
+    # macos-13 and macos-14 are retired and either queue forever or fail.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Dependencies
+        run: |
+          brew install libusb pkgconf json-c
+          pkgconf --modversion libusb-1.0
+          pkgconf --modversion json-c
+
+      - name: Toolchain
+        run: cc --version && make --version && python3 --version
+
+      - name: Build
+        run: make -C userspace -j"$(sysctl -n hw.ncpu)" PKG_CONFIG=pkgconf
+
+      - name: Host checks
+        run: make -C userspace check PKG_CONFIG=pkgconf
+
+      - name: TUI model checks
+        run: make -C userspace check-tui PKG_CONFIG=pkgconf
 
   deb-package:
     name: build the Linux .deb
@@ -92,6 +132,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: CH347 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
 
       - name: Build the package
         run: ./userspace/packaging/build-deb.sh
@@ -110,6 +155,7 @@ jobs:
           grep -Eq 'bin/cxd2880-dvb-probe$' "$RUNNER_TEMP/contents.txt"
           grep -Eq 'man1/cxd2880\.1$' "$RUNNER_TEMP/contents.txt"
           grep -Eq 'udev/rules\.d/99-cxd2880\.rules$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'udev/rules\.d/99-cxd2880-ch347\.rules$' "$RUNNER_TEMP/contents.txt"
 
   staged-install:
     name: staged install and example link

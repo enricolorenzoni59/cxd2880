@@ -32,6 +32,9 @@
 #include "cxd2880_tnrdmd_dvbt_mon.h"
 #include "cxd2880_tnrdmd_dvbt2_mon.h"
 #include "cxd2880_spidev.h"
+#ifdef CXD2880_HAVE_CH347
+#include "cxd2880_ch347.h"
+#endif
 
 #define CXD2880_HW_PID_SLOTS 16
 #define CXD2880_MAX_TS_PKT 1000
@@ -168,12 +171,31 @@ int cxd2880_discover(const char *bus, char **paths, size_t max)
 	if (!paths || max == 0)
 		return -EINVAL;
 
+#ifdef CXD2880_HAVE_CH347
+	if (!bus || !*bus || strcmp(bus, CXD2880_CH347_PATH) == 0) {
+		uint8_t id;
+
+		ret = cxd2880_probe(CXD2880_CH347_PATH, &id);
+		if (ret == 0) {
+			if ((size_t)found < max) {
+				paths[found] = strdup(CXD2880_CH347_PATH);
+				if (!paths[found])
+					return -ENOMEM;
+				found++;
+			}
+			if (bus && *bus)
+				return found;
+		} else if (ret != -ENODEV || (bus && *bus)) {
+			return ret == -ENODEV ? 0 : ret;
+		}
+	}
+#endif
 	memset(&globbuf, 0, sizeof(globbuf));
 	ret = glob("/dev/spidev*", 0, NULL, &globbuf);
 	if (ret == GLOB_NOMATCH)
-		return 0;
+		return found;
 	if (ret)
-		return -ENOENT;
+		return found > 0 ? found : -ENOENT;
 
 	for (i = 0; i < globbuf.gl_pathc && (size_t)found < max; i++) {
 		uint8_t id;
@@ -874,6 +896,7 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 	struct cxd2880_psi_result res;
 	uint8_t *buf;
 	int64_t deadline;
+	int64_t sdt_seen;
 	uint16_t pids[3] = { 0x0000, 0x0010, 0x0011 };
 
 	r->onid = -1;
@@ -892,10 +915,24 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 		return;
 	}
 	deadline = cxd2880_now_ms() + identify_ms;
-	while (cxd2880_now_ms() < deadline &&
-	       !(psi.have_pat && psi.have_sdt && psi.have_nit)) {
-		ssize_t n = cxd2880_read_ts(dev, buf, 188 * 100, 100);
+	sdt_seen = 0;
+	while (cxd2880_now_ms() < deadline) {
+		int64_t now;
+		ssize_t n;
 
+		/*
+		 * PAT and SDT are what the identifiers need. Give a NIT a
+		 * short grace period after the SDT, but do not wait for a
+		 * mux that never sends one.
+		 */
+		if (psi.have_pat && psi.have_sdt) {
+			now = cxd2880_now_ms();
+			if (!sdt_seen)
+				sdt_seen = now;
+			if (psi.have_nit || now - sdt_seen >= 500)
+				break;
+		}
+		n = cxd2880_read_ts(dev, buf, 188 * 100, 100);
 		if (n <= 0)
 			continue;
 		cxd2880_psi_feed_ts(&psi, buf, (size_t)n);

@@ -1,7 +1,7 @@
 # libcxd2880 — userspace CXD2880 driver
 
-`libcxd2880.so` drives the Sony CXD2880 DVB-T/T2 demodulator straight from
-userspace over `/dev/spidevB.C`. No kernel module, no DKMS, no reboot.
+`libcxd2880` drives the Sony CXD2880 DVB-T/T2 demodulator from userspace
+through `/dev/spidevB.C` or a CH347 USB–SPI bridge, on Linux and macOS.
 
 The register-level core is the same Sony code that is in `kmod/`, compiled
 unchanged against small userspace shims. This directory adds the device
@@ -45,9 +45,11 @@ Output:
 - `userspace/include/cxd2880.h`
 - `userspace/libcxd2880-dvb.so` and `userspace/cxd2880-dvb-probe` on Linux
   only (they need the Linux DVB UAPI headers)
+- CH347 USB-SPI support in the library and CLI when `libusb-1.0` is
+  available, on Linux and macOS
 
 `make install` honours `PREFIX` and `DESTDIR` (default `/usr/local`) and also
-installs the pkg-config file, the udev rule and `cxd2880(1)`. To build against
+installs the pkg-config file, the udev rules and `cxd2880(1)`. To build against
 the library:
 
 ```sh
@@ -67,9 +69,95 @@ cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
 On Linux, `make` builds the library, the demo CLI, the optional DVB
 compatibility layer and the probe. On macOS, `make` builds
 `libcxd2880.dylib` and the demo CLI; the DVB layer and the probe are skipped
-because they need the Linux DVB UAPI. The spidev transport is Linux-only, so
-on macOS the CLI builds and runs but hardware access returns `ENOTSUP` until a
-USB-SPI backend is added. `make check` runs on both.
+because they need the Linux DVB UAPI. `make check` runs on both platforms.
+
+### CH347 USB-SPI (Linux and macOS)
+
+Connect one CH347 in USB bulk SPI mode. Connect the CXD2880 to the bridge's
+CS0, SCK, MOSI and MISO signals with a common ground and compatible logic
+levels. If `libusb-1.0` is missing, `make` prints a warning and builds the
+core and CLI without CH347 support; `--bus ch347` is then unavailable.
+
+Linux:
+
+```sh
+sudo apt install libusb-1.0-0-dev pkg-config
+make -C userspace
+sudo make -C userspace install   # installs the udev rules
+# or run as root without the udev rules
+userspace/cxd2880 --probe --bus ch347
+```
+
+The CH347 may be claimed by the `ch341` kernel driver; libusb detaches it
+automatically before claiming the SPI interface. The udev rules grant the
+active seat access to the USB device.
+
+macOS:
+
+```sh
+brew install pkgconf libusb
+make -C userspace
+userspace/cxd2880 --scan
+userspace/cxd2880 --probe --bus ch347
+```
+
+On both platforms:
+
+```sh
+userspace/cxd2880 regs --bus ch347 --target sys --bank 0 --addr 0xfd
+```
+
+The probe prints `ch347 chip=0x6a` or `ch347 chip=0x62` for supported
+CXD2880 revisions. With one bridge connected, commands can also select it
+automatically. The CH347 uses SPI mode 0 and rounds `--speed` down to a
+supported clock. The default request of 50000000 Hz selects 30 MHz. Use
+`--speed 1000000` on commands that configure the tuner to select 937500 Hz.
+The chip ID probe always uses 937500 Hz. Close other applications that are
+using the CH347 SPI interface before running the CLI.
+
+At 30 MHz a full multiplex tops out around 28 Mbit/s; the 40 Mbit/s test mux
+below overflows at that clock. For an experimental 60 MHz SPI clock, pass
+`--speed 60000000` explicitly. This exceeds the CXD2880's 50 MHz SPI limit.
+The following example captured a roughly 40 Mbit/s DVB-T2 multiplex for
+30 seconds via a CH347T, with no MPEG-TS continuity errors or tuner buffer
+overruns:
+
+```sh
+userspace/cxd2880 tsraw --bus ch347 --speed 60000000 \
+  --freq 546M --system t2 --plp 0 --seconds 30 --out mux.ts
+```
+
+## Antenna TUI
+
+The optional native C text interface scans for muxes, previews the first video
+service as grayscale ASCII, and shows live RF, SNR, signal strength, lock,
+BER/PER, carrier offset, and transport-stream counters. It uses the same tuner
+session for the preview and diagnostics. The TUI build needs `pkg-config`
+and `json-c`; video preview requires `ffmpeg` on PATH.
+
+```sh
+# in addition to the CH347 build dependencies above
+# macOS: brew install json-c ffmpeg
+# Debian/Ubuntu: sudo apt install libjson-c-dev ffmpeg
+make -C userspace tui
+userspace/cxd2880-tui --bus ch347 --speed 60000000
+```
+
+Press **s** to scan, **Up/Down** (or **k/j**) to select a mux, and **Enter**
+to tune. Press **m** for the mux list, **Esc** to return to live view or cancel
+a scan, and **q** to quit. Scan results merge into
+`${XDG_STATE_HOME:-$HOME/.local/state}/cxd2880/muxes.json`.
+Use `--cache FILE` to keep separate lists. The default scan covers UHF;
+`--band all` includes VHF III and `--channels 22,30` limits a UHF scan to a
+short channel list.
+
+The UI scheduler targets 120 Hz by default and writes only changed rows.
+Ghostty receives synchronized screen updates. The video preview displays the
+latest decoded frame at the source rate, while demodulator metrics update once
+a second. The status bar reports the UI scheduler rate and decoded video rate
+separately.
+
+Run `make -C userspace check-tui` for the antenna TUI unit tests.
 
 ## Use
 
@@ -89,7 +177,8 @@ Useful options:
 |---|---|
 | `--bus spi0` | scan every CS on SPI0 |
 | `--bus spi0 --cs 0` | force `/dev/spidev0.0` |
-| `--bus /dev/spidev1.0` | exact node |
+| `--bus /dev/spidev1.0` | exact Linux node |
+| `--bus ch347` | USB–SPI bridge, CS0 |
 | `--freq 602M` | centre frequency (`M`, `MHz` and raw Hz are accepted) |
 | `--bw 8M` | bandwidth, 8 MHz by default |
 | `--system t\|t2\|auto` | delivery system; `auto` tries T2, then T |
@@ -101,12 +190,11 @@ Useful options:
 | `--version` | print the tool and API version |
 
 Streaming and scanning can be interrupted with SIGINT/SIGTERM; an in-flight
-tune or TS read is cancelled and the command exits cleanly. Transient SPI
-transfer errors are retried with a short backoff.
+tune or TS read is cancelled and the command exits cleanly. Linux spidev
+retries transient SPI transfer errors with a short backoff.
 
-`--scan` only probes the SPI nodes that exist, so a bus whose node is bound to
-the kernel `cxd2880` driver is invisible to the tool: the kernel driver and
-`spidev` cannot own the same SPI device at once.
+On Linux, `--scan` probes the existing spidev nodes. The kernel `cxd2880`
+driver and `spidev` require exclusive ownership of the SPI device.
 
 ## Status snapshot
 
@@ -359,6 +447,9 @@ splitting the band do the same in 22 seconds.
 
 With `--identify`, the scanner also reads PAT/SDT/NIT after a lock and fills
 `cell_id`, `onid`, `tsid`, `provider` and, when the mux carries it, `network`.
+The default PSI budget is 3 s, with an early exit 500 ms after PAT and SDT;
+provider names and the NIT are optional in the broadcast, so those fields can
+stay empty on a mux that omits them.
 Example from `rpi251`:
 
 ```json

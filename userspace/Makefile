@@ -2,8 +2,8 @@
 #
 # Userspace CXD2880 driver.
 #
-#   make            build the library and tools; on macOS the DVB layer
-#                   and probe are skipped and the library is a dylib
+#   make            build the library and tools; on macOS build a dylib
+#                   and skip the Linux DVB compatibility layer and probe
 #   make check      parse and core tests, no tuner needed
 #   sudo make install
 
@@ -54,6 +54,21 @@ RPATH = -Wl,-rpath,'$$ORIGIN'
 INSTALL_UDEV = 1
 endif
 
+# The CH347 USB-SPI transport is portable libusb. Build it when the headers
+# and library are available on either platform; otherwise keep the core and
+# the spidev backend.
+PKG_CONFIG ?= pkg-config
+USB_OK := $(shell $(PKG_CONFIG) --exists libusb-1.0 2>/dev/null && echo yes)
+ifeq ($(USB_OK),yes)
+USB_CPPFLAGS := $(shell $(PKG_CONFIG) --cflags libusb-1.0)
+USB_LDLIBS := $(shell $(PKG_CONFIG) --libs libusb-1.0)
+USB_OBJS = $(BUILD)/cxd2880_ch347.o
+USB_TESTS = $(BUILD)/test_ch347 $(BUILD)/test_ch347_recover
+CPPFLAGS += -DCXD2880_HAVE_CH347 $(USB_CPPFLAGS)
+else
+$(warning libusb-1.0 not found; building without CH347 USB-SPI support)
+endif
+
 CC ?= cc
 PYTHON ?= python3
 CFLAGS ?= -O2 -g
@@ -74,7 +89,8 @@ CORE_SRCS = \
 	../kmod/cxd2880_tnrdmd_dvbt2_mon.c
 
 CORE_OBJS = $(addprefix $(BUILD)/,$(notdir $(CORE_SRCS:.c=.o)))
-LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o \
+SPI_OBJS = $(BUILD)/cxd2880_spidev.o $(USB_OBJS)
+LIB_OBJS = $(BUILD)/libcxd2880.o $(SPI_OBJS) \
 	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o \
 	$(BUILD)/cxd2880_stats.o $(BUILD)/cxd2880_err.o \
 	$(BUILD)/cxd2880_diag.o $(BUILD)/cxd2880_tscfg.o \
@@ -84,9 +100,11 @@ DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
 CLI = cxd2880
+TUI = cxd2880-tui
+TUI_SRCS = tui/cxd2880_tui.c tui/tui_model.c
 PROBE = cxd2880-dvb-probe
 
-.PHONY: all lib dvb cli probe pc check install uninstall clean FORCE
+.PHONY: all lib dvb cli tui check-tui probe pc check install uninstall clean FORCE
 
 all: $(ALL_TARGETS)
 
@@ -95,7 +113,7 @@ lib: $(LIB) $(LIB_LINK)
 dvb: $(DVB_LIB)
 
 $(LIB): $(LIB_OBJS)
-	$(CC) $(SHARED_LDFLAGS) $(LDFLAGS) -o $@ $^
+	$(CC) $(SHARED_LDFLAGS) $(LDFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 ifneq ($(LIB_LINK),)
 $(LIB_LINK): $(LIB)
@@ -111,6 +129,19 @@ cli: $(CLI)
 $(CLI): $(CLI_SRCS) $(LIB) $(LIB_LINK)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(CLI_SRCS) \
 		-L. -lcxd2880 $(RPATH)
+
+tui: $(TUI)
+
+$(TUI): $(TUI_SRCS) tui/tui_model.h $(CLI)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE `$(PKG_CONFIG) --cflags json-c` \
+		-o $@ $(TUI_SRCS) `$(PKG_CONFIG) --libs json-c`
+
+check-tui: $(BUILD)/test_tui
+	./$(BUILD)/test_tui
+
+$(BUILD)/test_tui: tests/test_tui.c tui/tui_model.c tui/tui_model.h | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE -Itui `$(PKG_CONFIG) --cflags json-c` \
+		-o $@ tests/test_tui.c tui/tui_model.c `$(PKG_CONFIG) --libs json-c`
 
 probe: $(PROBE)
 
@@ -144,7 +175,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap \
 	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
-	$(BUILD)/test_power
+	$(BUILD)/test_power $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_checkpoint
@@ -158,6 +189,10 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	./$(BUILD)/test_spi_retry
 	./$(BUILD)/test_spidev_lock
 	./$(BUILD)/test_multidev
+ifneq ($(USB_TESTS),)
+	./$(BUILD)/test_ch347
+	./$(BUILD)/test_ch347_recover
+endif
 	./$(BUILD)/test_power
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
@@ -185,30 +220,36 @@ $(BUILD)/test_err: tests/test_err.c src/cxd2880_err.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DCXD2880_ERR_PERIOD_ONLY -o $@ $^
 
 $(BUILD)/test_lifecycle: tests/test_lifecycle.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_diag: tests/test_diag.c src/cxd2880_diag.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_tscfg: tests/test_tscfg.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_iqcap: tests/test_iqcap.c src/cxd2880_iqcap.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_pidfilter: tests/test_pidfilter.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
-$(BUILD)/test_spi_retry: tests/test_spi_retry.c src/cxd2880_spidev.c | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+$(BUILD)/test_spi_retry: tests/test_spi_retry.c $(SPI_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_spidev_lock: tests/test_spidev_lock.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_multidev: tests/test_multidev.c $(LIB_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_power: tests/test_power.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
+
+$(BUILD)/test_ch347: tests/test_ch347.c $(SPI_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_ch347_recover: tests/test_ch347_recover.c $(SPI_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 # Hardware-only helpers; they need a tuner and are not part of `check`.
@@ -247,7 +288,9 @@ install: all
 	install -m 0644 $(PC) $(DESTDIR)$(PCDIR)/
 	install -m 0644 man/cxd2880.1 $(DESTDIR)$(MANDIR)/man1/
 	if [ "$(INSTALL_UDEV)" = 1 ]; then \
-		install -m 0644 udev/99-cxd2880.rules $(DESTDIR)$(UDEVDIR)/; \
+		for r in udev/*.rules; do \
+			install -m 0644 "$$r" $(DESTDIR)$(UDEVDIR)/; \
+		done; \
 	fi
 
 uninstall:
@@ -260,8 +303,9 @@ uninstall:
 	rm -f $(DESTDIR)$(PCDIR)/$(PC)
 	rm -f $(DESTDIR)$(MANDIR)/man1/cxd2880.1
 	if [ "$(INSTALL_UDEV)" = 1 ]; then \
-		rm -f $(DESTDIR)$(UDEVDIR)/99-cxd2880.rules; \
+		rm -f $(DESTDIR)$(UDEVDIR)/99-cxd2880.rules \
+			$(DESTDIR)$(UDEVDIR)/99-cxd2880-ch347.rules; \
 	fi
 
 clean:
-	rm -rf $(BUILD) $(LIB) $(LIB_LINK) $(DVB_LIB) $(CLI) $(PROBE) $(PC)
+	rm -rf $(BUILD) $(LIB) $(LIB_LINK) $(DVB_LIB) $(CLI) $(TUI) $(PROBE) $(PC)

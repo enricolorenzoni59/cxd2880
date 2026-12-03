@@ -1,7 +1,7 @@
 .\" SPDX-License-Identifier: GPL-2.0
 .TH CXD2880 1 "2026-12-02" "libcxd2880" "User Commands"
 .SH NAME
-cxd2880 \- stream, scan, monitor and probe a Sony CXD2880 DVB-T/T2 tuner over spidev
+cxd2880 \- stream, scan, monitor and probe a Sony CXD2880 DVB-T/T2 tuner over SPI
 .SH SYNOPSIS
 .B cxd2880
 \fB\-\-freq\fR \fIHZ\fR [\fB\-\-bus\fR \fITOKEN\fR] [\fIOPTIONS\fR]
@@ -41,9 +41,9 @@ cxd2880 \- stream, scan, monitor and probe a Sony CXD2880 DVB-T/T2 tuner over sp
 .B cxd2880
 is the demonstration command-line client for
 .BR libcxd2880 .
-It drives a Sony CXD2880 DVB-T/T2 demodulator directly through
-.IR /dev/spidevB.C ,
-with no kernel module involved.
+It drives a Sony CXD2880 DVB-T/T2 demodulator through
+.I /dev/spidevB.C
+or through a CH347 USB\(enSPI bridge, on Linux and macOS.
 .PP
 It has five modes:
 .TP
@@ -58,7 +58,7 @@ This is a blind scan of the tuning grid, not a spectrum analyser: every
 candidate is tuned and polled for sync and lock.
 .TP
 .B List mode
-Probe the SPI nodes that exist and print the paths of the CXD2880 tuners
+Probe the available SPI transports and print the paths of the CXD2880 tuners
 found.
 .TP
 .B Probe mode
@@ -88,7 +88,8 @@ streams the pre-PID-filter transport stream, and
 captures bounded I/Q records, and
 .B reset
 replays the chip init sequence without trusting the chip ID after a wedged
-stream. Run it with the SPI node bound to spidev.
+stream. On Linux run it with the SPI node bound to spidev, or select the
+CH347 transport.
 .SH OPTIONS
 .SS Common options
 .TP
@@ -98,8 +99,12 @@ SPI bus to use: a bus name such as
 a bus and chip select such as
 .BR spi0.1 ,
 or an exact device node such as
-.IR /dev/spidev0.1 .
-Without it, the client probes the buses and uses the first tuner found.
+.IR /dev/spidev0.1 ,
+or use
+.B ch347
+for one CH347 in bulk SPI mode with the tuner on CS0.
+Without this option, the client probes the available buses and uses the first
+tuner found.
 .TP
 .BR \-c ", " \-\-cs " " \fIN\fR
 Chip select on the bus selected with
@@ -126,7 +131,11 @@ and
 are equivalent.
 .TP
 .B \-\-speed \fIHZ\fR
-SPI clock in Hz. The default is 50 MHz, which is the limit of the part.
+SPI clock in Hz. The default request is 50 MHz. The CH347 rounds it down
+to a supported clock, giving 30 MHz with the default request.
+On the CH347, 30 MHz sustains about 28 Mbit/s; a full multiplex above that
+needs 60000000, which is above the CXD2880's 50 MHz limit and is
+experimental.
 .TP
 .BR \-q ", " \-\-quiet
 Suppress progress and status output on standard error.
@@ -253,7 +262,8 @@ Read PAT, SDT and NIT after a lock and fill in the cell id, ONID, TSID,
 provider and network name.
 .TP
 .B \-\-identify-ms \fIMS\fR
-PSI read budget per locked candidate. The default is 1500 ms.
+PSI read budget per locked candidate. The default is 3000 ms; the scan
+stops 500 ms after PAT and SDT arrive, or as soon as NIT is also seen.
 .TP
 .B \-\-max-seconds \fIN\fR
 Stop the sweep after

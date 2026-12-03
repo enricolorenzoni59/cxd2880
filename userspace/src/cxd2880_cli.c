@@ -18,6 +18,9 @@
 #include <unistd.h>
 
 #include "cxd2880.h"
+#ifdef CXD2880_HAVE_CH347
+#include "cxd2880_ch347.h"
+#endif
 #include "cxd2880_checkpoint.h"
 #include "cxd2880_diag.h"
 #include "cxd2880_iqcap.h"
@@ -73,7 +76,7 @@ static void usage(FILE *f)
 "       cxd2880 iqcap --freq HZ --samples N [--out FILE] [--json]\n"
 "       cxd2880 tsconfig [--show] [--pid N ...] [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: scan)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB). Default: scan\n"
 "  -c, --cs N             chip select on --bus (default: scan the bus)\n"
 "  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
 "  -w, --bw HZ            bandwidth, 8M by default\n"
@@ -86,6 +89,7 @@ static void usage(FILE *f)
 "  -t, --seconds N        stop after N seconds (default: until SIGINT)\n"
 "  -n, --packets N        stop after N TS packets\n"
 "      --stats            print status to stderr every second\n"
+"      --stats-json       emit live diagnostic JSON on stderr\n"
 "      --check            tune and report, do not stream\n"
 "      --log-level L      library diagnostics: none|error|warn|info|debug\n"
 "      --scan             list the CXD2880 tuners on the SPI buses\n"
@@ -130,6 +134,14 @@ static int resolve_bus(const char *bus, int cs, char *out, size_t outlen)
 		return 0;
 	}
 
+#ifdef CXD2880_HAVE_CH347
+	if (strcmp(bus, CXD2880_CH347_PATH) == 0) {
+		if (cs > 0)
+			return -EINVAL;
+		snprintf(out, outlen, "%s", bus);
+		return 0;
+	}
+#endif
 	if (strchr(bus, '/')) {
 		snprintf(out, outlen, "%s", bus);
 		return 0;
@@ -201,6 +213,27 @@ static void print_ts_stats(struct cxd2880_dev *dev)
 		st.starts, (unsigned long long)st.packets,
 		(unsigned long long)st.bytes, st.overflow, st.underflow,
 		st.info_errors, st.read_errors, st.max_backlog);
+}
+
+static void print_live_json(struct cxd2880_dev *dev, uint64_t timestamp_ms)
+{
+	struct cxd2880_stats stats;
+	struct cxd2880_ts_stats ts;
+	char diagnostics[4096];
+
+	if (cxd2880_get_stats(dev, &stats) ||
+	    cxd2880_stats_format_json(&stats, diagnostics, sizeof(diagnostics)) ||
+	    cxd2880_get_ts_stats(dev, &ts))
+		return;
+	diagnostics[strcspn(diagnostics, "\n")] = 0;
+	fprintf(stderr, "{\"event\":\"diagnostics\",\"time_ms\":%llu,"
+		"\"rf\":%s,\"ts\":{\"packets\":%llu,\"bytes\":%llu,"
+		"\"overflow\":%u,\"underflow\":%u,\"info_errors\":%u,"
+		"\"read_errors\":%u,\"max_backlog\":%u}}\n",
+		(unsigned long long)timestamp_ms, diagnostics,
+		(unsigned long long)ts.packets, (unsigned long long)ts.bytes,
+		ts.overflow, ts.underflow, ts.info_errors, ts.read_errors,
+		ts.max_backlog);
 }
 
 static void print_pid_stats(struct cxd2880_dev *dev)
@@ -304,7 +337,7 @@ static void status_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 status [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
 "  -w, --bw HZ            bandwidth, 8M by default\n"
@@ -554,7 +587,7 @@ static void regs_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 regs [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --target sys|dmd   register target (required)\n"
@@ -737,7 +770,7 @@ static void cpucmd_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 cpucmd [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --cmd HEX          command bytes, high byte first (required)\n"
@@ -854,7 +887,7 @@ static void lna_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 lna [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --off-on N         off-to-on threshold 0..255\n"
@@ -996,7 +1029,7 @@ static void tsraw_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 tsraw [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
 "  -w, --bw HZ            bandwidth, 8M by default\n"
@@ -1256,7 +1289,7 @@ static void iqcap_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 iqcap [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
 "  -w, --bw HZ            bandwidth, 8M by default\n"
@@ -1531,7 +1564,7 @@ static void tsconfig_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 tsconfig [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --show             print the current configuration (default)\n"
@@ -2028,7 +2061,7 @@ static void scan_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 scan [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1 (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --band uhf|vhf3    band preset (default: uhf)\n"
@@ -2051,7 +2084,7 @@ static void scan_usage(FILE *f)
 "      --rf-level         report RF level for every candidate\n"
 "      --min-rf DBM       skip dwell below this RF level\n"
 "      --identify         read PSI for ONID/TSID/provider\n"
-"      --identify-ms MS   PSI read budget (default: 1500)\n"
+"      --identify-ms MS   PSI read budget (default: 3000)\n"
 "      --max-seconds N    stop after N seconds\n"
 "      --json             one JSON object per line\n"
 "      --csv              CSV with a header\n"
@@ -2302,7 +2335,7 @@ static int scan_main(int argc, char **argv)
 	o.retries = 1;
 	o.offsets[0] = 0;
 	o.noffsets = 1;
-	o.identify_ms = 1500;
+	o.identify_ms = 3000;
 	o.max_seconds = 0;
 
 	optind = 1;
@@ -2641,7 +2674,7 @@ static void reset_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 reset [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --variant auto|6a|62  silicon variant to try (default: auto)\n"
@@ -2721,7 +2754,7 @@ static int reset_main(int argc, char **argv)
 
 	ret = resolve_bus(bus, cs, path, sizeof(path));
 	if (ret) {
-		fprintf(stderr, "cxd2880: no spidev node: %s\n",
+		fprintf(stderr, "cxd2880: no SPI transport: %s\n",
 			cxd2880_strerror(ret));
 		return 1;
 	}
@@ -2777,6 +2810,7 @@ int main(int argc, char **argv)
 		{ "seconds", required_argument, NULL, 't' },
 		{ "packets", required_argument, NULL, 'n' },
 		{ "stats", no_argument, NULL, 5 },
+		{ "stats-json", no_argument, NULL, 10 },
 		{ "check", no_argument, NULL, 6 },
 		{ "scan", no_argument, NULL, 7 },
 		{ "probe", no_argument, NULL, 8 },
@@ -2796,7 +2830,7 @@ int main(int argc, char **argv)
 	long seconds = 0;
 	long long packets = 0;
 	int check = 0, scan = 0, probe = 0, stats = 0, quiet = 0;
-	int negative = 0;
+	int negative = 0, stats_json = 0;
 	uint16_t pids[CXD2880_TS_SW_PIDS_MAX];
 	size_t pid_count = 0;
 	struct cxd2880_dev *dev = NULL;
@@ -2900,6 +2934,9 @@ int main(int argc, char **argv)
 			break;
 		case 8:
 			probe = 1;
+			break;
+		case 10:
+			stats_json = 1;
 			break;
 		case 9: {
 			enum cxd2880_log_level level;
@@ -3015,7 +3052,7 @@ int main(int argc, char **argv)
 
 	{
 		uint8_t *buf = malloc(188 * 1000);
-		uint64_t deadline = 0, last_status = now_ms();
+		uint64_t deadline = 0, last_status = now_ms(), last_json = 0;
 		long long total = 0;
 
 		if (!buf) {
@@ -3033,6 +3070,11 @@ int main(int argc, char **argv)
 				break;
 			if (deadline && now_ms() >= deadline)
 				break;
+
+			if (stats_json && now_ms() - last_json >= STATUS_INTERVAL_MS) {
+				last_json = now_ms();
+				print_live_json(dev, last_json);
+			}
 
 			n = cxd2880_read_ts(dev, buf, 188 * 1000, 100);
 			if (n < 0) {
