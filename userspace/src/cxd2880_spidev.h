@@ -35,6 +35,15 @@ int cxd2880_spi_retry_decision(int err, unsigned int attempt,
 			       unsigned int max_attempts,
 			       unsigned int *backoff_ms);
 
+/*
+ * cxd2880_spidev_trylock - take the exclusive advisory lock on an open fd.
+ *
+ * Return: 0 on success, -EBUSY when another caller holds the device, or the
+ * negative errno from flock().
+ */
+int cxd2880_spidev_trylock(int fd);
+int cxd2880_spidev_unlock(int fd);
+
 int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 			u32 speed_hz);
 void cxd2880_spidev_close(struct cxd2880_spidev *sp);
