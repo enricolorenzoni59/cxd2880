@@ -434,10 +434,10 @@ cxd2880 scan --bus spi1.0 --channels 21-24,30,36-38 --system t2 \
 ```
 
 Result fields: frequency, bandwidth, system, profile, PLP, sync, TS lock,
-SNR, signal percentage, RF level, carrier offset, cell id, ONID, TSID and
-provider. Output is a human table by default, or JSON lines / CSV with
-`--json` / `--csv`. `--checkpoint FILE` records each result for a later
-`--resume FILE`.
+SNR, signal percentage, RF level, carrier offset, cell id, ONID, TSID,
+provider and the service list. Output is a human table by default, or JSON
+lines / CSV with `--json` / `--csv`. `--checkpoint FILE` records each result
+for a later `--resume FILE`.
 
 The useful inputs are the grid (`--band`, `--start`, `--end`, `--step`,
 `--channels`), the bandwidth list (`--bw 8M,7M,6M`), the system order
@@ -457,20 +457,31 @@ A full UHF channel scan (21-48, DVB-T only, 300 ms dwell) found 10 muxes on
 `rpi251` in 37 seconds; with identification it takes 42 seconds. Two HATs
 splitting the band do the same in 22 seconds.
 
-With `--identify`, the scanner also reads PAT/SDT/NIT after a lock and fills
-`cell_id`, `onid`, `tsid`, `provider` and, when the mux carries it, `network`.
-The default PSI budget is 3 s, with an early exit 500 ms after PAT and SDT;
-provider names and the NIT are optional in the broadcast, so those fields can
-stay empty on a mux that omits them.
+With `--identify`, the scanner also reads PAT/SDT/NIT and the EIT
+present/following table after a lock. It fills `cell_id`, `onid`, `tsid`,
+`provider`, `network` and a bounded `services` list. Each service carries
+its id, type, name, provider and, when the mux broadcasts one, the current
+short event name and text. The list is capped at 32 services; names are the
+raw DVB text bytes and are not transcoded.
+
+The default PSI/EIT budget is 3 s. PAT and SDT are collected first, then the
+scan waits at most 500 ms for the optional NIT and 1 s for the optional EIT,
+so a mux that sends neither still exits early. Provider names, the NIT and
+the EIT are optional in the broadcast: an empty provider stays empty, and a
+mux without a NIT has no `network` value.
 Example from `rpi251`:
 
 ```json
 {"frequency_hz":602000000,"system":"DVB-T","ts_lock":1,
- "cell_id":8152,"onid":8572,"tsid":163,"provider":"Rai"}
+ "cell_id":8152,"onid":8572,"tsid":163,"provider":"Rai",
+ "services":[{"service_id":1,"type":1,"name":"Rai 1","provider":"Rai",
+              "has_event":1,"event_name":"TG1","event_text":"..."}]}
 ```
 
-`cell_id` comes from the DVB-T TPS or the DVB-T2 L1 pre. The provider comes
-from the SDT; the NIT is used for the network name when the mux includes it.
+`cell_id` comes from the DVB-T TPS or the DVB-T2 L1 pre. The provider and
+service names come from the SDT; the NIT supplies the network name and the
+EIT supplies the short event. In CSV the services are one `services` column
+holding `id:name` pairs separated by `;`.
 
 Two HATs can split the band and scan in parallel: 21-34 on one and 35-48 on
 the other found the same 10 muxes in 22 seconds, against 42 seconds for one
