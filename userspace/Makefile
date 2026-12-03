@@ -175,7 +175,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap \
 	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
-	$(BUILD)/test_power $(USB_TESTS)
+	$(BUILD)/test_bus_recover $(BUILD)/test_power $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_checkpoint
@@ -189,6 +189,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	./$(BUILD)/test_spi_retry
 	./$(BUILD)/test_spidev_lock
 	./$(BUILD)/test_multidev
+	./$(BUILD)/test_bus_recover
 ifneq ($(USB_TESTS),)
 	./$(BUILD)/test_ch347
 	./$(BUILD)/test_ch347_recover
@@ -241,6 +242,9 @@ $(BUILD)/test_spidev_lock: tests/test_spidev_lock.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_multidev: tests/test_multidev.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
+
+$(BUILD)/test_bus_recover: tests/test_bus_recover.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_power: tests/test_power.c $(LIB_OBJS) | $(BUILD)

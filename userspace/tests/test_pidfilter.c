@@ -441,8 +441,10 @@ static void check_transfer_errors(void)
 	CHECK(cxd2880_get_ts_stats(&dev, &st) == 0);
 	CHECK(st.info_errors == 1);
 	CHECK(st.read_errors == 0);
+	CHECK(dev.bus_error == -EIO);
 
 	/* One packet is advertised, then the data read fails. */
+	dev.bus_error = 0;	/* a recovered bus, as recover_bus() clears it */
 	fake_info_fail = 0;
 	seq[0] = 0x100;
 	seq_len = 1;
@@ -452,6 +454,7 @@ static void check_transfer_errors(void)
 	CHECK(cxd2880_get_ts_stats(&dev, &st) == 0);
 	CHECK(st.info_errors == 1);
 	CHECK(st.read_errors == 1);
+	CHECK(dev.bus_error == -EIO);
 }
 
 int main(void)

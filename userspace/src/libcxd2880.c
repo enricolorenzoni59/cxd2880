@@ -254,12 +254,17 @@ int cxd2880_open(struct cxd2880_dev **devp, const char *spi_path,
 
 	if (!devp || !spi_path)
 		return -EINVAL;
+	*devp = NULL;
+	if (strlen(spi_path) >= CXD2880_SPI_PATH_MAX)
+		return -ENAMETOOLONG;
 
 	dev = calloc(1, sizeof(*dev));
 	if (!dev)
 		return -ENOMEM;
 
 	dev->sp.fd = -1;
+	snprintf(dev->spi_path, sizeof(dev->spi_path), "%s", spi_path);
+	dev->speed_hz = speed_hz;
 	ret = cxd2880_spidev_open(&dev->sp, spi_path, speed_hz);
 	if (ret)
 		goto err_free;
@@ -328,6 +333,49 @@ int cxd2880_wake(struct cxd2880_dev *dev)
 	dev->std = CXD2880_AUTO;
 	dev->ts_started = 0;
 	return 0;
+}
+
+int cxd2880_recover_bus(struct cxd2880_dev *dev)
+{
+	int ret;
+
+	if (!dev || !dev->spi_path[0])
+		return -EINVAL;
+
+	/* Drop whatever is left of the old transport before reopening it. */
+	cxd2880_spidev_close(&dev->sp);
+	memset(&dev->sp, 0, sizeof(dev->sp));
+	dev->sp.fd = -1;
+
+	if (dev->bus_reopen) {
+		ret = dev->bus_reopen(dev);
+	} else {
+		ret = cxd2880_spidev_open(&dev->sp, dev->spi_path,
+					  dev->speed_hz);
+		if (!ret)
+			ret = cxd2880_io_spi_create(&dev->io, &dev->sp.spi, 0);
+	}
+	if (ret)
+		goto err;
+
+	ret = cxd2880_init_tuner(dev);
+	if (ret)
+		goto err;
+
+	/* A recovered bus starts a fresh operation, not a cancelled one. */
+	cxd2880_cancel_clear(dev);
+	dev->bus_error = 0;
+	dev->freq_hz = 0;
+	dev->bw_hz = 0;
+	dev->std = CXD2880_AUTO;
+	dev->ts_started = 0;
+	return 0;
+
+err:
+	cxd2880_spidev_close(&dev->sp);
+	memset(&dev->sp, 0, sizeof(dev->sp));
+	dev->sp.fd = -1;
+	return ret;
 }
 
 void cxd2880_close(struct cxd2880_dev *dev)
@@ -445,14 +493,34 @@ static size_t cxd2880_filter_ts_block(struct cxd2880_dev *dev, u8 *buf,
 	return kept;
 }
 
+/*
+ * A removal or transport fault invalidates the handle for streaming. Mark it
+ * so the caller can reopen the same bus with cxd2880_recover_bus(); the hot
+ * read path never reopens the device itself.
+ */
+static void cxd2880_note_ts_error(struct cxd2880_dev *dev, int err)
+{
+	switch (err) {
+	case -ENODEV:
+	case -EPIPE:
+	case -EIO:
+		dev->bus_error = err;
+		break;
+	default:
+		break;
+	}
+}
+
 static int cxd2880_clear_ts_buffer(struct cxd2880_dev *dev)
 {
 	u8 cmd = 0x03;
 	int ret;
 
 	ret = dev->sp.spi.write(&dev->sp.spi, &cmd, 1);
-	if (ret)
+	if (ret) {
+		cxd2880_note_ts_error(dev, ret);
 		return ret;
+	}
 	dev->ts_started = 1;
 	dev->ts_packets = 0;
 	dev->ts_bytes = 0;
@@ -1284,6 +1352,7 @@ static int cxd2880_read_ts_info(struct cxd2880_dev *dev,
 	ret = dev->sp.spi.write_read(&dev->sp.spi, &cmd, 1, info, 2);
 	if (ret) {
 		dev->ts_info_errors++;
+		cxd2880_note_ts_error(dev, ret);
 		return ret;
 	}
 
@@ -1309,8 +1378,10 @@ static int cxd2880_read_ts_block(struct cxd2880_dev *dev, void *buf,
 
 	ret = dev->sp.spi.write_read(&dev->sp.spi, cmd, sizeof(cmd), buf,
 				     pkts * 188);
-	if (ret)
+	if (ret) {
 		dev->ts_read_errors++;
+		cxd2880_note_ts_error(dev, ret);
+	}
 	return ret;
 }
 
@@ -1323,6 +1394,10 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 
 	if (!dev || !buf || buflen < 188)
 		return -EINVAL;
+
+	/* A faulted bus stays faulted until cxd2880_recover_bus(). */
+	if (dev->bus_error)
+		return dev->bus_error;
 
 	if (cxd2880_cancel_requested(dev))
 		return -ECANCELED;

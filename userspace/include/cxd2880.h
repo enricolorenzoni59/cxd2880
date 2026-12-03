@@ -335,6 +335,29 @@ int cxd2880_sleep(struct cxd2880_dev *dev);
  */
 int cxd2880_wake(struct cxd2880_dev *dev);
 
+/*
+ * cxd2880_recover_bus - reopen the SPI transport after a removal or bus fault.
+ *
+ * Closes the current descriptor, reopens the same node at the same speed and
+ * replays the tuner init sequence. On success cancellation is cleared, the
+ * LNA threshold override survives, and the handle is initialised but not
+ * tuned: call cxd2880_tune() again before reading TS.
+ *
+ * cxd2880_read_ts() returns -ENODEV, -EPIPE or -EIO (EIO only after its
+ * transfer retries) when the transport has failed. The handle is then left
+ * closed for streaming and later reads return the same errno without touching
+ * the bus; wait for the device to come back, then call this function and
+ * resume the tune/read loop. The hot TS path never reopens the bus on its
+ * own. A transient -ETIMEDOUT or a bad-request errno does not invalidate the
+ * handle.
+ *
+ * Return: 0 on success, -EINVAL when @dev has no remembered bus, or the
+ * negative errno from reopening or reinitialising it. After a failure the
+ * handle stays closed and another recovery attempt is allowed; it remains
+ * safe to pass to cxd2880_close().
+ */
+int cxd2880_recover_bus(struct cxd2880_dev *dev);
+
 int cxd2880_chip_id(struct cxd2880_dev *dev, uint8_t *chip_id);
 
 /*
