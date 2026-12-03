@@ -8,6 +8,26 @@ unchanged against small userspace shims. This directory adds the device
 lifecycle, the tune sequence and the SPI transport-stream protocol that used
 to live in `spi/cxd2880-spi.c`.
 
+## New: recover a wedged tuner without a power cycle
+
+`cxd2880 reset` replays the chip init sequence even when the chip ID is
+invalid. It brought back a tuner that returned random IDs after a killed
+stream / low-speed SPI experiment, with no reboot and no hardware reset:
+
+```sh
+cxd2880 reset --bus /dev/spidev1.0 --json
+# {"path":"/dev/spidev1.0","chip_id":106}
+```
+
+It tries both silicon variants (ES1.11 and ES1.0x), up to three attempts, and
+then the kernel driver can attach the tuner again. The SPI node must be bound
+to `spidev` while the command runs; rebind the kernel driver afterwards. This
+was validated on `rpi251`: the chip went from random IDs / `0x00` to `0x6a`
+and `adapter1` came back.
+
+See [Recovery after a wedged chip](#recovery-after-a-wedged-chip) for the
+details.
+
 ## Build
 
 ```sh
