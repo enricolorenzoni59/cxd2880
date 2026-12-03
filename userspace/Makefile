@@ -16,23 +16,35 @@ MANDIR ?= $(PREFIX)/share/man
 UDEVDIR ?= $(PREFIX)/lib/udev/rules.d
 BUILD ?= build
 
+# The ABI version is the major component of the shared library name. It is
+# bumped only for an incompatible change; see docs/abi.md. Keep it in step with
+# CXD2880_API_VERSION in include/cxd2880.h.
+ABI_VERSION ?= 1
+
 # Version advertised through pkg-config. It tracks the public API, not the
 # kernel package version.
-PC_VERSION ?= 1
+PC_VERSION ?= $(ABI_VERSION)
 PC = cxd2880.pc
 
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
 LIB = libcxd2880.dylib
+# macOS records the install name in the Mach-O load command, so the plain
+# .dylib is both the real file and the link target.
+LIB_LINK =
 DVB_LIB = libcxd2880-dvb.so
 ALL_TARGETS = lib cli pc
 INSTALL_LIBS = $(LIB)
 INSTALL_BINS = $(CLI)
-SHARED_LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(LIB)
+SHARED_LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(LIB) \
+	-Wl,-compatibility_version,$(ABI_VERSION).0.0 \
+	-Wl,-current_version,$(ABI_VERSION).0.0
 RPATH = -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
 INSTALL_UDEV = 0
 else
-LIB = libcxd2880.so
+LIB = libcxd2880.so.$(ABI_VERSION)
+# Linker name, what -lcxd2880 resolves to. It points at the real soname file.
+LIB_LINK = libcxd2880.so
 DVB_LIB = libcxd2880-dvb.so
 ALL_TARGETS = lib dvb cli probe pc
 INSTALL_LIBS = $(LIB) $(DVB_LIB)
@@ -77,20 +89,25 @@ PROBE = cxd2880-dvb-probe
 
 all: $(ALL_TARGETS)
 
-lib: $(LIB)
+lib: $(LIB) $(LIB_LINK)
 
 dvb: $(DVB_LIB)
 
 $(LIB): $(LIB_OBJS)
 	$(CC) $(SHARED_LDFLAGS) $(LDFLAGS) -o $@ $^
 
-$(DVB_LIB): $(DVB_OBJS) $(LIB)
+ifneq ($(LIB_LINK),)
+$(LIB_LINK): $(LIB)
+	ln -sfn $(LIB) $@
+endif
+
+$(DVB_LIB): $(DVB_OBJS) $(LIB) $(LIB_LINK)
 	$(CC) -shared -Wl,-soname,$(DVB_LIB) $(LDFLAGS) -o $@ $< \
 		-L. -lcxd2880 $(RPATH)
 
 cli: $(CLI)
 
-$(CLI): $(CLI_SRCS) $(LIB)
+$(CLI): $(CLI_SRCS) $(LIB) $(LIB_LINK)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(CLI_SRCS) \
 		-L. -lcxd2880 $(RPATH)
 
@@ -182,6 +199,9 @@ install: all
 		install -d $(DESTDIR)$(UDEVDIR); \
 	fi
 	install -m 0755 $(INSTALL_LIBS) $(DESTDIR)$(LIBDIR)/
+	if [ -n "$(LIB_LINK)" ]; then \
+		ln -sfn $(LIB) $(DESTDIR)$(LIBDIR)/$(LIB_LINK); \
+	fi
 	install -m 0755 $(INSTALL_BINS) $(DESTDIR)$(BINDIR)/
 	install -m 0644 include/cxd2880.h $(DESTDIR)$(INCLUDEDIR)/
 	install -m 0644 $(PC) $(DESTDIR)$(PCDIR)/
@@ -192,6 +212,9 @@ install: all
 
 uninstall:
 	rm -f $(DESTDIR)$(LIBDIR)/$(LIB) $(DESTDIR)$(LIBDIR)/$(DVB_LIB)
+	if [ -n "$(LIB_LINK)" ]; then \
+		rm -f $(DESTDIR)$(LIBDIR)/$(LIB_LINK); \
+	fi
 	rm -f $(DESTDIR)$(BINDIR)/$(CLI) $(DESTDIR)$(BINDIR)/$(PROBE)
 	rm -f $(DESTDIR)$(INCLUDEDIR)/cxd2880.h
 	rm -f $(DESTDIR)$(PCDIR)/$(PC)
@@ -201,4 +224,4 @@ uninstall:
 	fi
 
 clean:
-	rm -rf $(BUILD) $(LIB) $(DVB_LIB) $(CLI) $(PROBE) $(PC)
+	rm -rf $(BUILD) $(LIB) $(LIB_LINK) $(DVB_LIB) $(CLI) $(PROBE) $(PC)

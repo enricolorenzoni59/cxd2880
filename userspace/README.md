@@ -18,7 +18,9 @@ sudo make -C userspace install
 
 Output:
 
-- `userspace/libcxd2880.so` on Linux, `userspace/libcxd2880.dylib` on macOS
+- `userspace/libcxd2880.so.1` on Linux (soname, with the
+  `userspace/libcxd2880.so` linker symlink), `userspace/libcxd2880.dylib` on
+  macOS
 - `userspace/cxd2880`
 - `userspace/include/cxd2880.h`
 - `userspace/libcxd2880-dvb.so` and `userspace/cxd2880-dvb-probe` on Linux
@@ -35,8 +37,10 @@ cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
 ## Documentation
 
 - [Design, API lifecycle, scanning and limits](docs/userspace.md)
+- [ABI policy, soname versioning and deprecation](docs/abi.md)
 - [cxd2880(1) man page](man/cxd2880.1)
 - [Packaging paths and pkg-config](docs/userspace.md#packaging)
+- [Linux `.deb` packaging](packaging/README.md)
 
 ## Host platforms
 
