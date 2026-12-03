@@ -860,6 +860,56 @@ struct cxd2880_scan_result {
 	char network[64];
 };
 
+/*
+ * struct cxd2880_scan_service - one service found by scan identification.
+ *
+ * The service table (SDT) supplies @service_id, @service_type, @provider and
+ * @name. The EIT present/following table supplies @event_name and @event_text
+ * when the mux carries a short event for that service; @has_event is 0
+ * otherwise. Names are the raw DVB text bytes; no character set conversion is
+ * performed. An empty provider name is valid.
+ *
+ * This is a new type for API v1: it does not change struct
+ * cxd2880_scan_result, so programs built against an older library keep
+ * working.
+ */
+#define CXD2880_SCAN_MAX_SERVICES 32
+#define CXD2880_SCAN_SERVICE_NAME_SIZE 64
+#define CXD2880_SCAN_EVENT_NAME_SIZE 128
+#define CXD2880_SCAN_EVENT_TEXT_SIZE 256
+
+struct cxd2880_scan_service {
+	uint16_t service_id;
+	int service_type;		/* -1 when the SDT did not say */
+	char name[CXD2880_SCAN_SERVICE_NAME_SIZE];
+	char provider[CXD2880_SCAN_SERVICE_NAME_SIZE];
+	int has_event;
+	char event_name[CXD2880_SCAN_EVENT_NAME_SIZE];
+	char event_text[CXD2880_SCAN_EVENT_TEXT_SIZE];
+};
+
+/*
+ * cxd2880_scan_service_count - services kept from the latest identification.
+ *
+ * The scanner refreshes the service list for every candidate that it
+ * identifies. Read it from the scan callback: the list describes the result
+ * being delivered and is replaced by the next one. The count is zero when
+ * identification was disabled, did not run, or the mux carried no SDT.
+ */
+size_t cxd2880_scan_service_count(const struct cxd2880_dev *dev);
+
+/*
+ * cxd2880_scan_get_services - copy the latest service list.
+ *
+ * Copies at most @max entries into @services (which may be NULL when @max is
+ * zero) and returns the number of entries available, so a caller can discover
+ * the size with a first call. The list is bounded to CXD2880_SCAN_MAX_SERVICES
+ * entries; services beyond that bound are not collected.
+ */
+size_t cxd2880_scan_get_services(const struct cxd2880_dev *dev,
+				 struct cxd2880_scan_service *services,
+				 size_t max);
+
 typedef int (*cxd2880_scan_cb)(void *opaque,
 			       const struct cxd2880_scan_result *result);
 

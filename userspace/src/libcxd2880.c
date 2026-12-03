@@ -41,6 +41,9 @@
 #define CXD2880_AGC_SETTLE_MS 1000
 #define CXD2880_AUTO_LOCK_MS 3000
 #define CXD2880_TYPE_MASK 0x1fu
+/* Post-SDT grace periods for the optional NIT and EIT tables. */
+#define CXD2880_IDENTIFY_NIT_GRACE_MS 500
+#define CXD2880_IDENTIFY_EIT_GRACE_MS 1000
 
 static int cxd2880_cancel_requested(const struct cxd2880_dev *dev);
 static void cxd2880_cancel_clear(struct cxd2880_dev *dev);
@@ -965,15 +968,17 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 	uint8_t *buf;
 	int64_t deadline;
 	int64_t sdt_seen;
-	uint16_t pids[3] = { 0x0000, 0x0010, 0x0011 };
+	size_t i;
+	uint16_t pids[4] = { 0x0000, 0x0010, 0x0011, 0x0012 };
 
 	r->onid = -1;
 	r->tsid = -1;
 	r->provider[0] = '\0';
 	r->network[0] = '\0';
+	dev->scan_service_count = 0;
 	if (!r->ts_lock || identify_ms == 0)
 		return;
-	if (cxd2880_set_pid_filter(dev, pids, 3, 0))
+	if (cxd2880_set_pid_filter(dev, pids, 4, 0))
 		return;
 
 	cxd2880_psi_init(&psi);
@@ -989,15 +994,19 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 		ssize_t n;
 
 		/*
-		 * PAT and SDT are what the identifiers need. Give a NIT a
-		 * short grace period after the SDT, but do not wait for a
-		 * mux that never sends one.
+		 * PAT and SDT are what the identifiers need. The NIT and the
+		 * EIT present/following table are optional, so give each a
+		 * bounded grace period after the SDT instead of waiting for
+		 * the 3 s budget on a mux that never sends one.
 		 */
 		if (psi.have_pat && psi.have_sdt) {
 			now = cxd2880_now_ms();
 			if (!sdt_seen)
 				sdt_seen = now;
-			if (psi.have_nit || now - sdt_seen >= 500)
+			if ((psi.have_eit ||
+			     now - sdt_seen >= CXD2880_IDENTIFY_EIT_GRACE_MS) &&
+			    (psi.have_nit ||
+			     now - sdt_seen >= CXD2880_IDENTIFY_NIT_GRACE_MS))
 				break;
 		}
 		n = cxd2880_read_ts(dev, buf, 188 * 100, 100);
@@ -1006,7 +1015,7 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 		cxd2880_psi_feed_ts(&psi, buf, (size_t)n);
 		if (psi.nit_pid != pids[1]) {
 			pids[1] = (uint16_t)psi.nit_pid;
-			cxd2880_set_pid_filter(dev, pids, 3, 0);
+			cxd2880_set_pid_filter(dev, pids, 4, 0);
 		}
 	}
 	free(buf);
@@ -1022,6 +1031,45 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 	}
 	if (res.have_nit)
 		snprintf(r->network, sizeof(r->network), "%s", res.network);
+	for (i = 0; i < res.n_services && i < CXD2880_SCAN_MAX_SERVICES; i++) {
+		const struct cxd2880_psi_service *src = &res.services[i];
+		struct cxd2880_scan_service *dst = &dev->scan_services[i];
+
+		dst->service_id = src->service_id;
+		dst->service_type = src->service_type;
+		memcpy(dst->name, src->name, sizeof(dst->name));
+		memcpy(dst->provider, src->provider, sizeof(dst->provider));
+		dst->has_event = src->has_event;
+		memcpy(dst->event_name, src->event_name,
+		       sizeof(dst->event_name));
+		memcpy(dst->event_text, src->event_text,
+		       sizeof(dst->event_text));
+	}
+	dev->scan_service_count =
+		res.n_services < CXD2880_SCAN_MAX_SERVICES ?
+		res.n_services : CXD2880_SCAN_MAX_SERVICES;
+}
+
+size_t cxd2880_scan_service_count(const struct cxd2880_dev *dev)
+{
+	return dev ? dev->scan_service_count : 0;
+}
+
+size_t cxd2880_scan_get_services(const struct cxd2880_dev *dev,
+				 struct cxd2880_scan_service *services,
+				 size_t max)
+{
+	size_t n;
+
+	if (!dev)
+		return 0;
+	n = dev->scan_service_count;
+	if (!services || max == 0)
+		return n;
+	if (n > max)
+		n = max;
+	memcpy(services, dev->scan_services, n * sizeof(services[0]));
+	return dev->scan_service_count;
 }
 
 static int cxd2880_scan_emit(struct cxd2880_dev *dev,
@@ -1074,6 +1122,8 @@ static int cxd2880_scan_emit(struct cxd2880_dev *dev,
 	r.rf_valid = rf_valid;
 	r.rf_level_mdbm = rf_level;
 	r.carrier_offset_hz = offset;
+	/* Do not report a previous candidate's services with this result. */
+	dev->scan_service_count = 0;
 	if (st->has_lock || st->sync == CXD2880_FE_SYNC_ACQUIRED) {
 		if (params->identify)
 			cxd2880_scan_identify(dev, &r, params->identify_ms);

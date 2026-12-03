@@ -66,6 +66,9 @@ struct cxd2880_dev {
 	/* LNA threshold override, re-bound after every tuner create. */
 	struct cxd2880_tnrdmd_lna_thrs_tbl_air lna_air;
 	int lna_override;
+	/* Services from the most recent scan identification. */
+	size_t scan_service_count;
+	struct cxd2880_scan_service scan_services[CXD2880_SCAN_MAX_SERVICES];
 };
 
 #endif /* CXD2880_PRIV_H */
