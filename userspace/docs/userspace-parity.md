@@ -49,6 +49,7 @@ notes and the issue thread; they are not extrapolated.
 | Userspace vs kernel, 594 MHz | both lock; kernel CNR 27.641 dB vs userspace SNR 28.244 dB; RF level -45.625 vs -45.500 dBm; pre-BER zero on both |
 | CPU and RSS | CLI: 3.51 s CPU for a 30 s stream (11%), 10.4 MiB max RSS. Two streams in one process: 3.84 s CPU for 10 s (35% of one core for both), 10.8 MiB max RSS |
 | UHF sweep, channels 21–48, DVB-T, 300 ms dwell | 10 muxes in 37 s |
+| DVB-T2-only sweeps | UHF 21–48, UHF 49–69 and VHF III: no TS lock; no DVB-T2 mux is receivable at the reference site |
 | Same sweep with identification | 10 muxes in 42 s |
 | Two HATs, 21–34 and 35–48 in parallel | same 10 muxes in 22 s |
 | RSSI gate `--min-rf -80` | sweep 42 s → 37 s, same 10 muxes |
@@ -116,7 +117,8 @@ not a parity requirement.
 - **I/Q capture**, `status_fast` and a library log level are implemented; the
   remaining diagnostic gap is kernel debugfs log-level control.
 - **DVB-T2 multi-PLP** discovery exists but has not been validated on a
-  multi-PLP mux, and no DVB-T2 mux is receivable at the reference site.
+  multi-PLP mux. DVB-T2-only sweeps over UHF 21–69 and VHF III found no lock,
+  so the reference antenna has no DVB-T2 signal at all.
 - **35 Mbit/s and 24-hour soak** are blocked on the local antenna, not by the
   code. The recorded soaks are 10 minutes and 1 hour at 24.7 Mbit/s; the
   24-hour run is a documented manual procedure.

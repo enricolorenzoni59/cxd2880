@@ -235,9 +235,10 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
 
 - Only the SPI TS output is implemented. The `TS`/`SDIO` output modes and the
   diversity (two-chip) mode are not.
-- A DVB-T2 mux is not receivable at the reference site, and the strongest
-  local mux is 24.7 Mbit/s, so DVB-T2 multi-PLP and the 35 Mbit/s target are
-  unverified. The 24-hour soak is a documented manual procedure.
+- A DVB-T2 mux is not receivable at the reference site: T2-only sweeps over
+  UHF 21–69 and VHF III found no lock. The strongest local mux is 24.7 Mbit/s,
+  so DVB-T2 multi-PLP and the 35 Mbit/s target are unverified. The 24-hour
+  soak is a documented manual procedure.
 - `regs`, `cpucmd`, `lna`, `tsconfig`, `tsraw` and `iqcap` diagnostics are
   available; the sysfs-style diagnostics are not exposed yet.
 - There is no standard userspace DVB frontend ABI. Keeping the tuner in a
