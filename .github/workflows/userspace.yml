@@ -85,7 +85,7 @@ jobs:
 
   macos:
     name: macOS build and check
-    runs-on: macos-14
+    runs-on: macos-13
     timeout-minutes: 20
     steps:
       - name: Check out
