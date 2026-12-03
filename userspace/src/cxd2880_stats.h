@@ -35,4 +35,27 @@ int cxd2880_stats_format_json(const struct cxd2880_stats *stats,
 int cxd2880_stats_format_table(const struct cxd2880_stats *stats,
 			       char *buf, size_t len);
 
+/*
+ * Format the dedicated DVB-T / DVB-T2 info structs. These are pure functions:
+ * the CLI can print a snapshot the library already read, and a host test can
+ * exercise every field without a tuner.
+ */
+int cxd2880_dvbt_info_format_json(const struct cxd2880_dvbt_info *info,
+				  char *buf, size_t len);
+int cxd2880_dvbt_info_format_table(const struct cxd2880_dvbt_info *info,
+				   char *buf, size_t len);
+int cxd2880_dvbt2_info_format_json(const struct cxd2880_dvbt2_info *info,
+				   char *buf, size_t len);
+int cxd2880_dvbt2_info_format_table(const struct cxd2880_dvbt2_info *info,
+				    char *buf, size_t len);
+
+/*
+ * Format a fast status snapshot (see cxd2880_read_status_fast()). The full
+ * status command keeps using the cxd2880_stats formatters.
+ */
+int cxd2880_status_format_json(const struct cxd2880_status *status,
+			       char *buf, size_t len);
+int cxd2880_status_format_table(const struct cxd2880_status *status,
+				char *buf, size_t len);
+
 #endif /* CXD2880_STATS_H */

@@ -20,6 +20,24 @@ extern "C" {
 
 #define CXD2880_API_VERSION 1
 
+/*
+ * Library diagnostics.
+ *
+ * The level controls messages the library writes to stderr; it has no effect
+ * on the kernel driver or on debugfs. The default is CXD2880_LOG_ERROR, so a
+ * normal run stays quiet. The setting is process wide.
+ */
+enum cxd2880_log_level {
+	CXD2880_LOG_NONE = 0,
+	CXD2880_LOG_ERROR = 1,
+	CXD2880_LOG_WARN = 2,
+	CXD2880_LOG_INFO = 3,
+	CXD2880_LOG_DEBUG = 4,
+};
+
+void cxd2880_set_log_level(enum cxd2880_log_level level);
+enum cxd2880_log_level cxd2880_get_log_level(void);
+
 enum cxd2880_std {
 	CXD2880_AUTO = 0,
 	CXD2880_DVBT = 3,
@@ -100,6 +118,7 @@ struct cxd2880_stats {
 	int dvbt_code_rate_lp;		/* enum cxd2880_dvbt_coderate */
 	int dvbt_tps_length_indicator;
 	int dvbt_tps_fnum;
+	int dvbt_spectrum_inv;		/* 0 normal, 1 inverted, -1 unknown */
 
 	/* DVB-T2 physical layer, -1/0 when unavailable. */
 	int dvbt2_cell_id;
@@ -115,6 +134,125 @@ struct cxd2880_stats {
 	uint32_t dvbt2_inband_ts_rate_bps;
 	int dvbt2_inband_ts_rate_valid;
 	int dvbt2_l1_change;		/* 0 or 1, -1 unavailable */
+	int dvbt2_plp_error;		/* 0 or 1, -1 unavailable */
+	int dvbt2_spectrum_inv;		/* 0 normal, 1 inverted, -1 unknown */
+
+	/* DVB-T2 L1 post signalling, valid when the *_valid flag is set. */
+	int dvbt2_l1_post_valid;
+	int dvbt2_l1_post_sub_slices;
+	int dvbt2_l1_post_num_plps;
+	int dvbt2_l1_post_num_aux;
+	int dvbt2_l1_post_rf_idx;
+	uint32_t dvbt2_l1_post_freq_hz;
+	int dvbt2_l1_post_freq_valid;
+	int dvbt2_l1_post_fef_type;
+	uint32_t dvbt2_l1_post_fef_length;
+	int dvbt2_l1_post_fef_intvl;
+
+	/* DVB-T2 base-band header, valid when dvbt2_bbheader_valid is set. */
+	int dvbt2_bbheader_valid;
+	int dvbt2_bbheader_stream;
+	int dvbt2_bbheader_single;
+	int dvbt2_bbheader_ccm;
+	int dvbt2_bbheader_issy_indicator;
+	int dvbt2_bbheader_null_deletion;
+	int dvbt2_bbheader_ext;
+	int dvbt2_bbheader_isi;
+	int dvbt2_bbheader_packet_length;
+	int dvbt2_bbheader_data_field_length;
+	int dvbt2_bbheader_sync_byte;
+	uint32_t dvbt2_bbheader_issy;
+	int dvbt2_bbheader_plp_mode;
+};
+
+/*
+ * struct cxd2880_dvbt_info - DVB-T physical layer snapshot.
+ *
+ * This is the payload of cxd2880_get_dvbt_info(). Integer fields use -1 when
+ * the monitor could not answer, for example before the mux is locked. Units
+ * match struct cxd2880_stats.
+ */
+struct cxd2880_dvbt_info {
+	int cell_id;			/* -1 when the TPS cell id is not ready */
+	int mode;			/* enum cxd2880_dvbt_mode */
+	int guard;			/* enum cxd2880_dvbt_guard */
+	int constellation;		/* enum cxd2880_dvbt_constellation */
+	int hierarchy;			/* enum cxd2880_dvbt_hierarchy */
+	int code_rate_hp;		/* enum cxd2880_dvbt_coderate */
+	int code_rate_lp;		/* enum cxd2880_dvbt_coderate */
+	int tps_length_indicator;
+	int tps_fnum;
+	int spectrum_inv;		/* 0 normal, 1 inverted, -1 unknown */
+	uint32_t packet_errors;
+	int packet_errors_valid;
+	int snr_mdb;			/* millidecibel, -1 unavailable */
+	int sampling_offset_ppm;
+	int sampling_offset_valid;
+	int signal_pct;			/* SSI 0..100 */
+};
+
+/* DVB-T2 L1 post signalling, see struct cxd2880_dvbt2_info. */
+struct cxd2880_dvbt2_l1_post_info {
+	int valid;
+	int sub_slices;
+	int num_plps;
+	int num_aux;
+	int rf_idx;
+	uint32_t freq_hz;
+	int freq_valid;
+	int fef_type;
+	uint32_t fef_length;
+	int fef_intvl;
+};
+
+/* DVB-T2 base-band header, see struct cxd2880_dvbt2_info. */
+struct cxd2880_dvbt2_bb_header_info {
+	int valid;
+	int stream_input;		/* enum cxd2880_dvbt2_stream */
+	int is_single_input_stream;
+	int is_constant_coding_modulation;
+	int issy_indicator;
+	int null_packet_deletion;
+	int ext;
+	int input_stream_identifier;
+	int user_packet_length;
+	int data_field_length;
+	int sync_byte;
+	uint32_t issy;
+	int plp_mode;			/* enum cxd2880_dvbt2_plp_mode */
+};
+
+/*
+ * struct cxd2880_dvbt2_info - DVB-T2 physical layer snapshot.
+ *
+ * This is the payload of cxd2880_get_dvbt2_info(). Integer fields use -1 when
+ * the monitor could not answer. The nested L1 post and base-band header blocks
+ * carry their own valid flag.
+ */
+struct cxd2880_dvbt2_info {
+	int cell_id;
+	int network_id;
+	int profile;			/* enum cxd2880_dvbt2_profile */
+	int version;			/* enum cxd2880_dvbt2_version */
+	int mode;			/* enum cxd2880_dvbt2_mode */
+	int guard;			/* enum cxd2880_dvbt2_guard */
+	int num_data_plps;
+	int active_plp_id;
+	int qam;			/* enum cxd2880_dvbt2_plp_constell */
+	int code_rate;			/* enum cxd2880_dvbt2_plp_code_rate */
+	uint32_t inband_ts_rate_bps;
+	int inband_ts_rate_valid;
+	int l1_change;			/* 0 or 1, -1 unavailable */
+	int plp_error;			/* 0 or 1, -1 unavailable */
+	int spectrum_inv;		/* 0 normal, 1 inverted, -1 unknown */
+	uint32_t packet_errors;
+	int packet_errors_valid;
+	int snr_mdb;			/* millidecibel, -1 unavailable */
+	int sampling_offset_ppm;
+	int sampling_offset_valid;
+	int signal_pct;			/* SSI 0..100 */
+	struct cxd2880_dvbt2_l1_post_info l1_post;
+	struct cxd2880_dvbt2_bb_header_info bb_header;
 };
 
 /*
@@ -344,6 +482,17 @@ int cxd2880_tune(struct cxd2880_dev *dev, uint32_t frequency_hz,
 
 int cxd2880_read_status(struct cxd2880_dev *dev, struct cxd2880_status *status);
 
+/*
+ * cxd2880_read_status_fast - the cheap subset of cxd2880_read_status().
+ *
+ * Reads only the demodulator sync state, so it skips the SNR monitor and the
+ * rest of the slow, lock-dependent measurements. The frequency, bandwidth,
+ * standard, sync and lock fields are filled like the full call; snr_mdb is
+ * -1. Use it from a tight polling loop that only needs lock progress.
+ */
+int cxd2880_read_status_fast(struct cxd2880_dev *dev,
+			     struct cxd2880_status *status);
+
 /* Signal strength as a percentage, for DVBv5 FE_SCALE_RELATIVE. */
 int cxd2880_read_signal(struct cxd2880_dev *dev, int *strength_percent);
 
@@ -500,6 +649,22 @@ int cxd2880_read_carrier_offset(struct cxd2880_dev *dev, int32_t *offset_hz);
 
 /* RF level in millidecibel-metres (0.001 dBm); available after tune2. */
 int cxd2880_read_rf_level(struct cxd2880_dev *dev, int *rf_level_mdbm);
+
+/*
+ * cxd2880_get_dvbt_info / cxd2880_get_dvbt2_info - read one system's monitors.
+ *
+ * The dedicated getters fill the physical layer block of the requested
+ * system. cxd2880_get_stats() is the combined snapshot and uses the same
+ * monitor calls. Each monitor that is not ready leaves its field unavailable
+ * instead of failing the call, and an inactive device fills the -1 defaults.
+ *
+ * Return: 0 on success, -EINVAL when the arguments are bad or the tuner is
+ * tuned to the other system, or another negative errno.
+ */
+int cxd2880_get_dvbt_info(struct cxd2880_dev *dev,
+			  struct cxd2880_dvbt_info *info);
+int cxd2880_get_dvbt2_info(struct cxd2880_dev *dev,
+			   struct cxd2880_dvbt2_info *info);
 
 /*
  * cxd2880_get_stats - read a kernel-parity monitor snapshot.

@@ -37,6 +37,7 @@ static void defaults(struct cxd2880_stats *s)
 	s->dvbt_code_rate_lp = -1;
 	s->dvbt_tps_length_indicator = -1;
 	s->dvbt_tps_fnum = -1;
+	s->dvbt_spectrum_inv = -1;
 	s->dvbt2_cell_id = -1;
 	s->dvbt2_network_id = -1;
 	s->dvbt2_profile = -1;
@@ -48,6 +49,10 @@ static void defaults(struct cxd2880_stats *s)
 	s->dvbt2_qam = -1;
 	s->dvbt2_code_rate = -1;
 	s->dvbt2_l1_change = -1;
+	s->dvbt2_plp_error = -1;
+	s->dvbt2_spectrum_inv = -1;
+	s->dvbt2_l1_post_valid = 0;
+	s->dvbt2_bbheader_valid = 0;
 }
 
 static void fill_dvbt2(struct cxd2880_stats *s)
@@ -93,6 +98,31 @@ static void fill_dvbt2(struct cxd2880_stats *s)
 	s->dvbt2_inband_ts_rate_bps = 12000000;
 	s->dvbt2_inband_ts_rate_valid = 1;
 	s->dvbt2_l1_change = 0;
+	s->dvbt2_plp_error = 1;
+	s->dvbt2_spectrum_inv = 0;
+	s->dvbt2_l1_post_valid = 1;
+	s->dvbt2_l1_post_sub_slices = 2;
+	s->dvbt2_l1_post_num_plps = 4;
+	s->dvbt2_l1_post_num_aux = 1;
+	s->dvbt2_l1_post_rf_idx = 0;
+	s->dvbt2_l1_post_freq_hz = 602000000;
+	s->dvbt2_l1_post_freq_valid = 1;
+	s->dvbt2_l1_post_fef_type = 0;
+	s->dvbt2_l1_post_fef_length = 0;
+	s->dvbt2_l1_post_fef_intvl = 0;
+	s->dvbt2_bbheader_valid = 1;
+	s->dvbt2_bbheader_stream = CXD2880_DVBT2_STREAM_TRANSPORT;
+	s->dvbt2_bbheader_single = 1;
+	s->dvbt2_bbheader_ccm = 0;
+	s->dvbt2_bbheader_issy_indicator = 0;
+	s->dvbt2_bbheader_null_deletion = 1;
+	s->dvbt2_bbheader_ext = 0;
+	s->dvbt2_bbheader_isi = 0;
+	s->dvbt2_bbheader_packet_length = 188;
+	s->dvbt2_bbheader_data_field_length = 1504;
+	s->dvbt2_bbheader_sync_byte = 0x47;
+	s->dvbt2_bbheader_issy = 0;
+	s->dvbt2_bbheader_plp_mode = CXD2880_DVBT2_PLP_MODE_NM;
 }
 
 static void fill_dvbt(struct cxd2880_stats *s)
@@ -114,6 +144,7 @@ static void fill_dvbt(struct cxd2880_stats *s)
 	s->dvbt_code_rate_lp = CXD2880_DVBT_CODERATE_1_2;
 	s->dvbt_tps_length_indicator = 12;
 	s->dvbt_tps_fnum = 5;
+	s->dvbt_spectrum_inv = 1;
 }
 
 static void check_dvbt2_json(void)
@@ -158,6 +189,17 @@ static void check_dvbt2_json(void)
 	CHECK(contains(buf, "\"code_rate\":\"2/3\""));
 	CHECK(contains(buf, "\"inband_ts_rate_bps\":12000000"));
 	CHECK(contains(buf, "\"l1_change\":0"));
+	CHECK(contains(buf, "\"plp_error\":1"));
+	CHECK(contains(buf, "\"spectrum_inv\":\"normal\""));
+	CHECK(contains(buf, "\"l1_post\":{\"valid\":1"));
+	CHECK(contains(buf, "\"sub_slices\":2"));
+	CHECK(contains(buf, "\"num_plps\":4"));
+	CHECK(contains(buf, "\"freq_hz\":602000000"));
+	CHECK(contains(buf, "\"bb_header\":{\"valid\":1"));
+	CHECK(contains(buf, "\"stream_input\":\"transport\""));
+	CHECK(contains(buf, "\"user_packet_length\":188"));
+	CHECK(contains(buf, "\"data_field_length\":1504"));
+	CHECK(contains(buf, "\"plp_mode\":\"normal\""));
 	CHECK(!contains(buf, "\"dvbt\":{"));
 	CHECK(buf[0] == '{');
 	CHECK(buf[strlen(buf) - 1] == '\n');
@@ -196,6 +238,13 @@ static void check_dvbt2_table(void)
 	CHECK(contains(buf, "Code rate            2/3"));
 	CHECK(contains(buf, "In-band TS rate      12000000 bps"));
 	CHECK(contains(buf, "L1 change            no"));
+	CHECK(contains(buf, "PLP error            yes"));
+	CHECK(contains(buf, "Spectrum             normal"));
+	CHECK(contains(buf, "L1 post              4 PLP, 1 aux, 2 slices"));
+	CHECK(contains(buf, "L1 post freq         602000000 Hz"));
+	CHECK(contains(buf, "BB stream            transport"));
+	CHECK(contains(buf, "BB packet length     188"));
+	CHECK(contains(buf, "BB data length       1504"));
 }
 
 static void check_dvbt(void)
@@ -218,6 +267,7 @@ static void check_dvbt(void)
 	CHECK(contains(json, "\"code_rate_lp\":\"1/2\""));
 	CHECK(contains(json, "\"tps_length_indicator\":12"));
 	CHECK(contains(json, "\"tps_fnum\":5"));
+	CHECK(contains(json, "\"spectrum_inv\":\"inverted\""));
 	CHECK(contains(json, "\"rf_level_mdbm\":null"));
 	CHECK(!contains(json, "\"dvbt2\":{"));
 
@@ -230,14 +280,15 @@ static void check_dvbt(void)
 	CHECK(contains(table, "Code rate LP         1/2"));
 	CHECK(contains(table, "TPS length           12"));
 	CHECK(contains(table, "TPS frame            5"));
+	CHECK(contains(table, "Spectrum             inverted"));
 	CHECK(contains(table, "RF level             n/a"));
 }
 
 static void check_unavailable(void)
 {
 	struct cxd2880_stats s;
-	char json[1024];
-	char table[1024];
+	char json[4096];
+	char table[4096];
 	int ret;
 
 	defaults(&s);
@@ -269,6 +320,201 @@ static void check_unavailable(void)
 	CHECK(contains(table, "Block errors         n/a"));
 	CHECK(contains(table, "PER                  n/a"));
 	CHECK(contains(table, "L1 change            n/a"));
+	CHECK(contains(table, "PLP error            n/a"));
+	CHECK(contains(table, "L1 post              n/a"));
+	CHECK(contains(table, "BB stream            n/a"));
+}
+
+static void fill_dvbt_info(struct cxd2880_dvbt_info *i)
+{
+	memset(i, 0, sizeof(*i));
+	i->cell_id = 8152;
+	i->mode = CXD2880_DVBT_MODE_8K;
+	i->guard = CXD2880_DVBT_GUARD_1_8;
+	i->constellation = CXD2880_DVBT_CONSTELLATION_64QAM;
+	i->hierarchy = CXD2880_DVBT_HIERARCHY_NON;
+	i->code_rate_hp = CXD2880_DVBT_CODERATE_3_4;
+	i->code_rate_lp = CXD2880_DVBT_CODERATE_1_2;
+	i->tps_length_indicator = 12;
+	i->tps_fnum = 5;
+	i->spectrum_inv = 1;
+	i->packet_errors = 7;
+	i->packet_errors_valid = 1;
+	i->snr_mdb = 19500;
+	i->sampling_offset_ppm = -2;
+	i->sampling_offset_valid = 1;
+	i->signal_pct = 91;
+}
+
+static void fill_dvbt2_info(struct cxd2880_dvbt2_info *i)
+{
+	memset(i, 0, sizeof(*i));
+	i->cell_id = 1234;
+	i->network_id = 5678;
+	i->profile = CXD2880_DVBT2_PROFILE_LITE;
+	i->version = CXD2880_DVBT2_V121;
+	i->mode = CXD2880_DVBT2_M16K;
+	i->guard = CXD2880_DVBT2_G19_256;
+	i->num_data_plps = 2;
+	i->active_plp_id = 1;
+	i->qam = CXD2880_DVBT2_QAM64;
+	i->code_rate = CXD2880_DVBT2_R3_4;
+	i->inband_ts_rate_bps = 18000000;
+	i->inband_ts_rate_valid = 1;
+	i->l1_change = 1;
+	i->plp_error = 0;
+	i->spectrum_inv = 0;
+	i->packet_errors = 0;
+	i->packet_errors_valid = 1;
+	i->snr_mdb = 21000;
+	i->sampling_offset_ppm = 4;
+	i->sampling_offset_valid = 1;
+	i->signal_pct = 96;
+	i->l1_post.valid = 1;
+	i->l1_post.sub_slices = 3;
+	i->l1_post.num_plps = 5;
+	i->l1_post.num_aux = 2;
+	i->l1_post.rf_idx = 1;
+	i->l1_post.freq_hz = 610000000;
+	i->l1_post.freq_valid = 1;
+	i->l1_post.fef_type = 0;
+	i->l1_post.fef_length = 10;
+	i->l1_post.fef_intvl = 2;
+	i->bb_header.valid = 1;
+	i->bb_header.stream_input = CXD2880_DVBT2_STREAM_TRANSPORT;
+	i->bb_header.is_single_input_stream = 1;
+	i->bb_header.is_constant_coding_modulation = 1;
+	i->bb_header.issy_indicator = 0;
+	i->bb_header.null_packet_deletion = 1;
+	i->bb_header.ext = 0;
+	i->bb_header.input_stream_identifier = 0;
+	i->bb_header.user_packet_length = 188;
+	i->bb_header.data_field_length = 1504;
+	i->bb_header.sync_byte = 0x47;
+	i->bb_header.issy = 0;
+	i->bb_header.plp_mode = CXD2880_DVBT2_PLP_MODE_HEM;
+}
+
+static void check_dvbt_info(void)
+{
+	struct cxd2880_dvbt_info i;
+	char json[2048];
+	char table[2048];
+
+	fill_dvbt_info(&i);
+	CHECK(cxd2880_dvbt_info_format_json(&i, json, sizeof(json)) == 0);
+	CHECK(contains(json, "\"cell_id\":8152"));
+	CHECK(contains(json, "\"mode\":\"8K\""));
+	CHECK(contains(json, "\"guard\":\"1/8\""));
+	CHECK(contains(json, "\"constellation\":\"64-QAM\""));
+	CHECK(contains(json, "\"code_rate_hp\":\"3/4\""));
+	CHECK(contains(json, "\"spectrum_inv\":\"inverted\""));
+	CHECK(contains(json, "\"packet_errors\":7"));
+	CHECK(contains(json, "\"snr_mdb\":19500"));
+	CHECK(contains(json, "\"sampling_offset_ppm\":-2"));
+	CHECK(contains(json, "\"signal_pct\":91"));
+
+	CHECK(cxd2880_dvbt_info_format_table(&i, table, sizeof(table)) == 0);
+	CHECK(contains(table, "Cell ID              8152"));
+	CHECK(contains(table, "Spectrum             inverted"));
+	CHECK(contains(table, "Packet errors        7"));
+	CHECK(contains(table, "SNR                  19.5 dB"));
+	CHECK(contains(table, "Sampling offset      -2 ppm"));
+	CHECK(contains(table, "Signal               91 %"));
+
+	memset(&i, 0, sizeof(i));
+	i.cell_id = -1;
+	i.mode = -1;
+	i.guard = -1;
+	i.constellation = -1;
+	i.hierarchy = -1;
+	i.code_rate_hp = -1;
+	i.code_rate_lp = -1;
+	i.tps_length_indicator = -1;
+	i.tps_fnum = -1;
+	i.spectrum_inv = -1;
+	i.snr_mdb = -1;
+	CHECK(cxd2880_dvbt_info_format_json(&i, json, sizeof(json)) == 0);
+	CHECK(contains(json, "\"spectrum_inv\":null"));
+	CHECK(contains(json, "\"packet_errors\":null"));
+	CHECK(contains(json, "\"snr_mdb\":null"));
+	CHECK(contains(json, "\"sampling_offset_ppm\":null"));
+	CHECK(cxd2880_dvbt_info_format_table(&i, table, sizeof(table)) == 0);
+	CHECK(contains(table, "Spectrum             n/a"));
+	CHECK(contains(table, "Packet errors        n/a"));
+}
+
+static void check_dvbt2_info(void)
+{
+	struct cxd2880_dvbt2_info i;
+	char json[4096];
+	char table[4096];
+
+	fill_dvbt2_info(&i);
+	CHECK(cxd2880_dvbt2_info_format_json(&i, json, sizeof(json)) == 0);
+	CHECK(contains(json, "\"cell_id\":1234"));
+	CHECK(contains(json, "\"profile\":\"lite\""));
+	CHECK(contains(json, "\"version\":\"1.2.1\""));
+	CHECK(contains(json, "\"mode\":\"16K\""));
+	CHECK(contains(json, "\"guard\":\"19/256\""));
+	CHECK(contains(json, "\"plp_error\":0"));
+	CHECK(contains(json, "\"spectrum_inv\":\"normal\""));
+	CHECK(contains(json, "\"l1_post\":{\"valid\":1"));
+	CHECK(contains(json, "\"sub_slices\":3"));
+	CHECK(contains(json, "\"num_plps\":5"));
+	CHECK(contains(json, "\"num_aux\":2"));
+	CHECK(contains(json, "\"freq_hz\":610000000"));
+	CHECK(contains(json, "\"fef_length\":10"));
+	CHECK(contains(json, "\"bb_header\":{\"valid\":1"));
+	CHECK(contains(json, "\"stream_input\":\"transport\""));
+	CHECK(contains(json, "\"constant_coding_modulation\":1"));
+	CHECK(contains(json, "\"user_packet_length\":188"));
+	CHECK(contains(json, "\"plp_mode\":\"high-efficiency\""));
+
+	CHECK(cxd2880_dvbt2_info_format_table(&i, table, sizeof(table)) == 0);
+	CHECK(contains(table, "Profile              lite"));
+	CHECK(contains(table, "PLP error            no"));
+	CHECK(contains(table, "L1 post              5 PLP, 2 aux, 3 slices"));
+	CHECK(contains(table, "L1 post freq         610000000 Hz"));
+	CHECK(contains(table, "BB stream            transport"));
+	CHECK(contains(table, "BB packet length     188"));
+	CHECK(contains(table, "BB data length       1504"));
+}
+
+static void check_fast_status(void)
+{
+	struct cxd2880_status st;
+	char json[1024];
+	char table[1024];
+
+	memset(&st, 0, sizeof(st));
+	st.frequency_hz = 602000000;
+	st.bandwidth_hz = 8000000;
+	st.standard = CXD2880_DVBT;
+	st.sync = 6;
+	st.ts_lock = 1;
+	st.has_signal = 1;
+	st.has_carrier = 1;
+	st.has_lock = 1;
+	st.snr_mdb = -1;
+
+	CHECK(cxd2880_status_format_json(&st, json, sizeof(json)) == 0);
+	CHECK(contains(json, "\"frequency_hz\":602000000"));
+	CHECK(contains(json, "\"system\":\"DVB-T\""));
+	CHECK(contains(json, "\"sync\":6"));
+	CHECK(contains(json, "\"has_lock\":1"));
+	CHECK(contains(json, "\"snr_mdb\":null"));
+
+	CHECK(cxd2880_status_format_table(&st, table, sizeof(table)) == 0);
+	CHECK(contains(table, "Frequency            602.000 MHz"));
+	CHECK(contains(table, "System               DVB-T"));
+	CHECK(contains(table, "TS lock              yes"));
+	CHECK(contains(table, "Lock                 yes"));
+	CHECK(contains(table, "SNR                  n/a"));
+
+	CHECK(cxd2880_status_format_json(NULL, json, sizeof(json)) == -EINVAL);
+	CHECK(cxd2880_status_format_json(&st, NULL, sizeof(json)) == -EINVAL);
+	CHECK(cxd2880_status_format_table(&st, json, 4) < 0);
 }
 
 static void check_errors(void)
@@ -291,6 +537,9 @@ int main(void)
 	check_dvbt2_table();
 	check_dvbt();
 	check_unavailable();
+	check_dvbt_info();
+	check_dvbt2_info();
+	check_fast_status();
 	check_errors();
 
 	if (failures) {
