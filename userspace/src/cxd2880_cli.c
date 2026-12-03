@@ -65,7 +65,7 @@ static void usage(FILE *f)
 "  -p, --plp N            DVB-T2 data PLP id (default: 0)\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --lock-timeout MS  how long to wait for a lock (default: 5000)\n"
-"      --pid N            pass only this PID (repeatable)\n"
+"      --pid N            pass only this PID (repeatable; >16 uses the host)\n"
 "      --negative         drop the PIDs instead of passing them\n"
 "  -t, --seconds N        stop after N seconds (default: until SIGINT)\n"
 "  -n, --packets N        stop after N TS packets\n"
@@ -181,6 +181,29 @@ static void print_ts_stats(struct cxd2880_dev *dev)
 		st.starts, (unsigned long long)st.packets,
 		(unsigned long long)st.bytes, st.overflow, st.underflow,
 		st.info_errors, st.read_errors, st.max_backlog);
+}
+
+static void print_pid_stats(struct cxd2880_dev *dev)
+{
+	struct cxd2880_pid_stats st;
+	size_t i;
+
+	if (cxd2880_get_pid_stats(dev, &st) || !st.filter_active)
+		return;
+	fprintf(stderr,
+		"cxd2880: pid filter %s%s pids=%zu pkts=%llu bytes=%llu dropped=%llu\n",
+		st.negative ? "negative" : "positive",
+		st.software ? " (software)" : "",
+		st.count, (unsigned long long)st.total_packets,
+		(unsigned long long)st.total_bytes,
+		(unsigned long long)st.dropped_packets);
+	for (i = 0; i < st.count && i < CXD2880_TS_PID_STATS_MAX; i++) {
+		if (!st.pid[i].packets)
+			continue;
+		fprintf(stderr, "cxd2880: pid 0x%04x pkts=%llu bytes=%llu\n",
+			st.pid[i].pid, (unsigned long long)st.pid[i].packets,
+			(unsigned long long)st.pid[i].bytes);
+	}
 }
 
 static int wait_for_lock(struct cxd2880_dev *dev, int timeout_ms,
@@ -2578,7 +2601,7 @@ int main(int argc, char **argv)
 	long long packets = 0;
 	int check = 0, scan = 0, probe = 0, stats = 0, quiet = 0;
 	int negative = 0;
-	uint16_t pids[16];
+	uint16_t pids[CXD2880_TS_SW_PIDS_MAX];
 	size_t pid_count = 0;
 	struct cxd2880_dev *dev = NULL;
 	struct cxd2880_status st;
@@ -2643,11 +2666,26 @@ int main(int argc, char **argv)
 			lock_timeout = atoi(optarg);
 			break;
 		case 3:
-			if (pid_count >= 16) {
-				fprintf(stderr, "cxd2880: at most 16 PIDs\n");
+			if (pid_count >= CXD2880_TS_SW_PIDS_MAX) {
+				fprintf(stderr, "cxd2880: at most %d PIDs\n",
+					CXD2880_TS_SW_PIDS_MAX);
 				return 2;
 			}
-			pids[pid_count++] = (uint16_t)strtoul(optarg, NULL, 0);
+			{
+				char *end;
+				unsigned long pid;
+
+				errno = 0;
+				pid = strtoul(optarg, &end, 0);
+				if (errno || end == optarg || *end ||
+				    pid > 0x1fff) {
+					fprintf(stderr,
+						"cxd2880: bad PID '%s'\n",
+						optarg);
+					return 2;
+				}
+				pids[pid_count++] = (uint16_t)pid;
+			}
 			break;
 		case 4:
 			negative = 1;
@@ -2816,6 +2854,7 @@ int main(int argc, char **argv)
 			fprintf(stderr, "cxd2880: %lld packets, %s\n", total,
 				stop_requested ? "stopped" : "done");
 			print_ts_stats(dev);
+			print_pid_stats(dev);
 		}
 	}
 
