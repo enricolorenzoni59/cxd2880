@@ -69,7 +69,8 @@ cc $(pkg-config --cflags cxd2880) tuner.c $(pkg-config --libs cxd2880)
 On Linux, `make` builds the library, the demo CLI, the optional DVB
 compatibility layer and the probe. On macOS, `make` builds
 `libcxd2880.dylib` and the demo CLI; the DVB layer and the probe are skipped
-because they need the Linux DVB UAPI. `make check` runs on both platforms.
+because they need the Linux DVB UAPI. `make check` runs on both platforms;
+on Linux, `make check-valgrind` runs the host tests under valgrind.
 
 ### CH347 USB-SPI (Linux and macOS)
 

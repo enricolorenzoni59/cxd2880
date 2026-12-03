@@ -5,6 +5,7 @@
 #   make            build the library and tools; on macOS build a dylib
 #                   and skip the Linux DVB compatibility layer and probe
 #   make check      parse and core tests, no tuner needed
+#   make check-valgrind  run the host tests under valgrind
 #   sudo make install
 
 PREFIX ?= /usr/local
@@ -104,7 +105,8 @@ TUI = cxd2880-tui
 TUI_SRCS = tui/cxd2880_tui.c tui/tui_model.c
 PROBE = cxd2880-dvb-probe
 
-.PHONY: all lib dvb cli tui check-tui probe pc check install uninstall clean FORCE
+.PHONY: all lib dvb cli tui check-tui probe pc check check-valgrind \
+	install uninstall clean FORCE
 
 all: $(ALL_TARGETS)
 
@@ -176,8 +178,8 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap \
 	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
-	$(BUILD)/test_bus_recover $(BUILD)/test_power $(BUILD)/test_plp \
-	$(USB_TESTS)
+	$(BUILD)/test_bus_recover $(BUILD)/test_discover \
+	$(BUILD)/test_power $(BUILD)/test_plp $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_scanout
@@ -193,6 +195,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	./$(BUILD)/test_spidev_lock
 	./$(BUILD)/test_multidev
 	./$(BUILD)/test_bus_recover
+	./$(BUILD)/test_discover
 ifneq ($(USB_TESTS),)
 	./$(BUILD)/test_ch347
 	./$(BUILD)/test_ch347_recover
@@ -211,6 +214,37 @@ endif
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_iqcap.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_log.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_plp.c
+
+# The whole host suite runs under valgrind. Every binary uses a fake transport,
+# makes no real I/O and finishes in well under a second natively, so there is
+# no slow or noisy test to exclude. The Python TS checker and the syntax-only
+# compiles are not C programs and are not part of this target.
+VALGRIND_TESTS = \
+	$(BUILD)/test_cli_parse \
+	$(BUILD)/test_psi \
+	$(BUILD)/test_checkpoint \
+	$(BUILD)/test_stats \
+	$(BUILD)/test_err \
+	$(BUILD)/test_lifecycle \
+	$(BUILD)/test_diag \
+	$(BUILD)/test_tscfg \
+	$(BUILD)/test_iqcap \
+	$(BUILD)/test_pidfilter \
+	$(BUILD)/test_spi_retry \
+	$(BUILD)/test_spidev_lock \
+	$(BUILD)/test_multidev \
+	$(BUILD)/test_discover \
+	$(BUILD)/test_power \
+	$(USB_TESTS)
+
+VALGRIND ?= valgrind
+VALGRIND_FLAGS ?= --error-exitcode=1 --leak-check=full --track-origins=yes
+
+check-valgrind: $(VALGRIND_TESTS)
+	@for t in $(VALGRIND_TESTS); do \
+		echo "valgrind $$t"; \
+		$(VALGRIND) $(VALGRIND_FLAGS) ./$$t || exit 1; \
+	done
 
 $(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
@@ -256,6 +290,9 @@ $(BUILD)/test_multidev: tests/test_multidev.c $(LIB_OBJS) | $(BUILD)
 
 $(BUILD)/test_bus_recover: tests/test_bus_recover.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
+
+$(BUILD)/test_discover: tests/test_discover.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_power: tests/test_power.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
