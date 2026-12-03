@@ -20,6 +20,8 @@
 #include "cxd2880_tnrdmd_dvbt.h"
 #include "cxd2880_tnrdmd_dvbt2.h"
 
+int cxd2880_fix_tuner_power(struct cxd2880_dev *dev);
+
 struct cxd2880_dev {
 	struct cxd2880_spidev sp;
 	struct cxd2880_io io;

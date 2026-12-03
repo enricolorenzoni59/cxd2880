@@ -143,7 +143,8 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(BUILD)/test_stats $(BUILD)/test_err $(BUILD)/test_lifecycle \
 	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap \
 	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
-	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev
+	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
+	$(BUILD)/test_power
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_checkpoint
@@ -157,6 +158,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	./$(BUILD)/test_spi_retry
 	./$(BUILD)/test_spidev_lock
 	./$(BUILD)/test_multidev
+	./$(BUILD)/test_power
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/libcxd2880.c
@@ -204,6 +206,9 @@ $(BUILD)/test_spidev_lock: tests/test_spidev_lock.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_multidev: tests/test_multidev.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_power: tests/test_power.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 # Hardware-only helpers; they need a tuner and are not part of `check`.

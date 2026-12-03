@@ -187,6 +187,18 @@ tuner left in an unknown state after a killed stream or an aborted low-speed
 SPI experiment. It needs the SPI device bound to spidev; rebind the kernel
 driver afterwards. A successful run reports the recovered chip ID.
 
+A different stuck state is a failed tuner power-on. SYS `0x2a` is the power
+control (0x00 on, 0x03 off) and SYS `0x2b` is the power request. A power-on
+attempt can stop after setting `0x2b=0x01` but before setting `0x2a=0x00`,
+usually because the power-good bit in SYS bank 0x0a reads low. The DVB-T tune
+path sees `0x2b=0x01` and assumes the tuner is already on, so it stays off and
+never locks; the chip ID, init registers and RF level still look fine.
+
+Before a DVB-T tune the library reads the two registers and, if the tuner is
+off while power was requested, writes `0x2b=0x01` and `0x2a=0x00` directly.
+That powers the tuner and restores lock without a reboot. The test is
+`tests/test_power.c`.
+
 ## RSSI gate
 
 The demodulator's RF level is readable after the second tune stage, before a

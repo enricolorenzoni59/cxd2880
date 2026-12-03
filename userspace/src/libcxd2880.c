@@ -457,6 +457,45 @@ cxd2880_map_profile(enum cxd2880_scan_profile profile)
 	}
 }
 
+/*
+ * Recover a failed tuner power-on.
+ *
+ * A power-on attempt can stop after setting SYS 0x2b (power requested) but
+ * before writing SYS 0x2a (power control), typically after the power-good
+ * status bit in SYS bank 0x0a stayed low. The DVB-T set_freq path trusts
+ * 0x2b and skips its own power-on sequence, so the tuner stays off and never
+ * locks. The hardware does start when 0x2a is written directly, so force the
+ * pair of registers before a DVB-T tune.
+ */
+int cxd2880_fix_tuner_power(struct cxd2880_dev *dev)
+{
+	u8 power = 0;
+	u8 on = 0x00;
+	u8 requested = 0x01;
+	int ret;
+
+	if (!dev)
+		return -EINVAL;
+
+	ret = cxd2880_reg_read(dev, CXD2880_REG_SYS, 0x00, 0x2a, &power, 1);
+	if (ret)
+		return ret;
+	if (power == 0x00)
+		return 0;
+
+	ret = cxd2880_reg_write(dev, CXD2880_REG_SYS, 0x00, 0x2b,
+				 &requested, 1);
+	if (ret)
+		return ret;
+	ret = cxd2880_reg_write(dev, CXD2880_REG_SYS, 0x00, 0x2a, &on, 1);
+	if (ret)
+		return ret;
+	msleep(5);
+	cxd2880_log_debug("tuner power stuck off (0x2a=0x%02x), forced on",
+			  power);
+	return 0;
+}
+
 static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 			    uint16_t plp_id, enum cxd2880_scan_profile profile)
 {
@@ -465,6 +504,12 @@ static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 
 	if (cxd2880_cancel_requested(dev))
 		return -ECANCELED;
+
+	if (std == CXD2880_DVBT) {
+		ret = cxd2880_fix_tuner_power(dev);
+		if (ret)
+			return ret;
+	}
 
 	ret = cxd2880_bw_map(dev->bw_hz, &bw);
 	if (ret)
