@@ -218,12 +218,26 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
 - 64,820 TS packets captured in five seconds, every packet starting with
   `0x47`, `ffprobe` sees `mpegts` with H.264 and MPEG audio
 - hardware PID filter: `--pid 0` produced only PID 0 packets
+- a 17-PID request fell back to the host-side filter: 63 packets kept,
+  82,239 dropped, per-PID counters correct
+- changing the PID filter during a live stream did not restart it
+  (`ts_starts` stayed 1)
 - `--system auto` fell back from DVB-T2 to DVB-T and locked
+- one-hour soak at 594 MHz: 59,241,435 packets, 0 sync errors, 0 continuity
+  errors, `overflow=0`, `underflow=0`
+- two HATs streamed from one process for 10 s: 162,386 and 162,384 packets,
+  no overflow or read errors
+- a second open of a busy tuner fails with `Device or resource busy`
+- side by side with the kernel driver on 594 MHz: both locked, kernel CNR
+  27.641 dB and userspace SNR 28.244 dB, RF -45.6 dBm on both, pre-BER zero
 
 ## Limits and next steps
 
 - Only the SPI TS output is implemented. The `TS`/`SDIO` output modes and the
   diversity (two-chip) mode are not.
+- A DVB-T2 mux is not receivable at the reference site, and the strongest
+  local mux is 24.7 Mbit/s, so DVB-T2 multi-PLP and the 35 Mbit/s target are
+  unverified. The 24-hour soak is a documented manual procedure.
 - `regs`, `cpucmd`, `lna`, `tsconfig`, `tsraw` and `iqcap` diagnostics are
   available; the sysfs-style diagnostics are not exposed yet.
 - There is no standard userspace DVB frontend ABI. Keeping the tuner in a

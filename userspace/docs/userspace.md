@@ -113,13 +113,25 @@ cxd2880_close(dev);
 ## Thread safety
 
 One `struct cxd2880_dev` is not thread-safe. Serialise calls on a device and
-open one device per tuner. The library does not take an internal lock around
-SPI transfers, because a recorder normally owns one tuner per thread and an
-extra lock would only add latency to the TS path.
+open one device per tuner. One process can drive several handles at once, one
+per tuner, each on its own thread; all state lives in the handle
+(`tests/test_multidev.c` checks that filters, counters and cancellation do not
+leak between handles, and `tests/hw/two_streams.c` runs the hardware case).
+
+Each handle holds an advisory `flock()` on its spidev node for as long as it is
+open. A second `cxd2880_open()` on the same node fails immediately with
+`-EBUSY`, and the CLI prints `Device or resource busy`, so two recorders
+cannot interleave transfers on one tuner. The lock only coordinates userspace
+processes: the kernel driver does not take it, so unbind the driver before
+opening the node from userspace.
+
+The library does not take an internal lock around SPI transfers, because a
+recorder normally owns one tuner per thread and an extra lock would only add
+latency to the TS path.
 
 The single exception is `cxd2880_cancel()`, which is safe to call from
-another thread or a signal handler: it only sets an atomic flag that the scan
-engine checks between candidates. A scan holds the device, so the device
+another thread or a signal handler: it only sets a per-device flag that the
+tune phases, the TS read loop and the scan engine check. A scan holds the device, so the device
 cannot stream while a scan is running. To scan and record at the same time,
 use two tuners.
 

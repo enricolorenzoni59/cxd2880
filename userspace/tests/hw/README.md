@@ -9,6 +9,10 @@ scripts below need a tuner and an aerial.
 | `check_stream.py` | validate an MPEG-TS on stdin and print a JSON summary |
 | `capture_rate.sh` | capture N seconds from one tuner and validate the TS |
 | `scan_compare.sh` | compare a scan against a reference frequency list |
+| `two_streams.c` | stream two tuners from one process |
+| `reconfig.c` | change the PID filter during a live stream |
+| `kinfo.c` | print a kernel DVB frontend status for the comparison run |
+| `tscheck.c` | fast MPEG-TS continuity validator for long soaks |
 | `test_check_stream.py` | synthetic-packet unit tests, no hardware |
 
 `check_stream.py` and `scan_compare.sh` need Python 3. The shell scripts need
@@ -178,6 +182,72 @@ candidates, for example when comparing the raw grid rather than the muxes.
 
 Exit codes: `0` match, `1` missing/extra frequency or provider mismatch, `2`
 usage, scan or reference-file error.
+
+## Streaming helpers
+
+`make -C userspace hw-tools` builds `two_streams`, `reconfig` and `tscheck` in
+`userspace/build/`; on Linux it also builds `kinfo` (it needs the DVB UAPI
+headers). They link against the local library, so run them with
+`LD_LIBRARY_PATH=userspace`.
+
+`two_streams` needs two free spidev nodes (unbind the kernel driver from both).
+Each thread opens its own handle, tunes the same mux and reads until the
+deadline:
+
+```sh
+sudo sh -c 'echo spi0.0 > /sys/bus/spi/drivers/cxd2880/unbind'
+sudo sh -c 'echo spidev > /sys/bus/spi/devices/spi0.0/driver_override'
+sudo sh -c 'echo spidev > /sys/bus/spi/devices/spi1.0/driver_override'
+sudo sh -c 'echo spi0.0 > /sys/bus/spi/drivers/spidev/bind'
+sudo sh -c 'echo spi1.0 > /sys/bus/spi/drivers/spidev/bind'
+LD_LIBRARY_PATH=userspace userspace/build/two_streams \
+  /dev/spidev0.0 /dev/spidev1.0 594M t 10
+# /dev/spidev0.0: ret=0 packets=162386 overflow=0 read_errors=0
+# /dev/spidev1.0: ret=0 packets=162384 overflow=0 read_errors=0
+# ok: two streams
+```
+
+`reconfig` changes the PID filter after two seconds and keeps reading:
+
+```sh
+LD_LIBRARY_PATH=userspace userspace/build/reconfig /dev/spidev1.0 594M t
+# before=18 after=25 starts=1->1 count=4 pids=0,17,257,258
+# ok: reconfigure while streaming
+```
+
+`kinfo` tunes a kernel adapter and prints one JSON line, for the
+userspace-vs-kernel run on the same mux from the second HAT:
+
+```sh
+userspace/build/kinfo /dev/dvb/adapter0/frontend0 594M t
+# {"source":"kernel",...,"lock":1,"cnr_mdb":27641,"strength_rel":-45625,...}
+```
+
+## 24-hour soak
+
+The longest automated host run is a one-hour stream. For the release soak,
+start the same command detached on the reference board and keep the log:
+
+```sh
+cd userspace
+sudo sh -c 'echo spi1.0 > /sys/bus/spi/drivers/cxd2880/unbind'
+sudo sh -c 'echo spidev > /sys/bus/spi/devices/spi1.0/driver_override'
+sudo sh -c 'echo spi1.0 > /sys/bus/spi/drivers/spidev/bind'
+
+nohup sh -c 'LD_LIBRARY_PATH=. chrt -f 10 ./cxd2880 --bus /dev/spidev1.0 \
+  --freq 594M --system t --seconds 86400 2>/tmp/soak24h.log | \
+  chrt -f 10 ./build/tscheck >/tmp/soak24h.check' >/dev/null 2>&1 &
+
+# after 24 hours
+cat /tmp/soak24h.log /tmp/soak24h.check
+```
+
+`tscheck` is the C validator built by `make -C userspace hw-tools` (or pipe
+into `check_stream.py` for a slower run). Pass criteria:
+`overflow=0`, `underflow=0`, `read_err=0`, validator `sync=0 cc=0`, and the
+process still alive at the end. Rebind the kernel driver afterwards. Do not
+run this while another process owns the same tuner: `flock()` makes the
+second open fail with `-EBUSY`.
 
 ## rpi251 reference run
 
