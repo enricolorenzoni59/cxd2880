@@ -45,6 +45,7 @@ PKG_CONFIG ?= pkg-config
 USB_CPPFLAGS := $(shell $(PKG_CONFIG) --cflags libusb-1.0)
 USB_LDLIBS := $(shell $(PKG_CONFIG) --libs libusb-1.0)
 USB_OBJS = $(BUILD)/cxd2880_ch347.o
+USB_TESTS = $(BUILD)/test_ch347
 CPPFLAGS += -DCXD2880_HAVE_CH347 $(USB_CPPFLAGS)
 else
 LIB = libcxd2880.so.$(ABI_VERSION)
@@ -150,7 +151,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap \
 	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
-	$(BUILD)/test_power
+	$(BUILD)/test_power $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_checkpoint
@@ -164,6 +165,9 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	./$(BUILD)/test_spi_retry
 	./$(BUILD)/test_spidev_lock
 	./$(BUILD)/test_multidev
+ifneq ($(USB_TESTS),)
+	./$(BUILD)/test_ch347
+endif
 	./$(BUILD)/test_power
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
@@ -215,6 +219,9 @@ $(BUILD)/test_multidev: tests/test_multidev.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_power: tests/test_power.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
+
+$(BUILD)/test_ch347: tests/test_ch347.c $(SPI_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 # Hardware-only helpers; they need a tuner and are not part of `check`.

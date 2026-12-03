@@ -91,6 +91,16 @@ supported clock. The default request of 50000000 Hz selects 30 MHz. Use
 The chip ID probe always uses 937500 Hz. Close other applications that are
 using the CH347 SPI interface before running the CLI.
 
+For an experimental 60 MHz SPI clock, pass `--speed 60000000` explicitly.
+This exceeds the CXD2880's 50 MHz SPI limit. The following example captured
+a roughly 40 Mbit/s DVB-T2 multiplex for 30 seconds via the CH347T on a Mac,
+with no MPEG-TS continuity errors or tuner buffer overruns:
+
+```sh
+userspace/cxd2880 tsraw --bus ch347 --speed 60000000 \
+  --freq 546M --system t2 --plp 0 --seconds 30 --out mux.ts
+```
+
 ## Use
 
 ```sh

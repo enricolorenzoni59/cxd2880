@@ -24,7 +24,7 @@
 #define CH347_SET_CS 0xc1
 #define CH347_READ 0xc3
 #define CH347_WRITE 0xc4
-#define CH347_MAX_XFER 4096U
+#define CH347_MAX_XFER 188000U /* Up to 1000 MPEG-TS packets. */
 
 struct cxd2880_ch347 {
 	libusb_context *context;
@@ -57,22 +57,26 @@ static int send_packet(struct cxd2880_ch347 *usb, u8 *packet, int len)
 	return transferred == len ? 0 : -EIO;
 }
 
+/* Return the payload length of one reply, or a negative errno. */
 static int receive_packet(struct cxd2880_ch347 *usb, u8 command, u8 *data,
-			  unsigned int len)
+			  unsigned int capacity)
 {
 	u8 packet[CH347_PACKET];
 	int transferred = 0;
+	unsigned int len;
 	int ret = libusb_bulk_transfer(usb->handle, CH347_EP_IN, packet,
 				       sizeof(packet), &transferred,
 				       CH347_TIMEOUT_MS);
 
 	if (ret)
 		return usb_error(ret);
-	if (transferred != (int)(CH347_HEADER + len) || packet[0] != command ||
-	    (unsigned int)(packet[1] | (packet[2] << 8)) != len)
+	if (transferred <= CH347_HEADER || packet[0] != command)
+		return -EIO;
+	len = packet[1] | (packet[2] << 8);
+	if (len != (unsigned int)(transferred - CH347_HEADER) || len > capacity)
 		return -EIO;
 	memcpy(data, packet + CH347_HEADER, len);
-	return 0;
+	return len;
 }
 
 static int send_with_ack(struct cxd2880_ch347 *usb, u8 *packet, int len)
@@ -83,7 +87,7 @@ static int send_with_ack(struct cxd2880_ch347 *usb, u8 *packet, int len)
 	if (ret)
 		return ret;
 	ret = receive_packet(usb, packet[0], &status, sizeof(status));
-	if (ret)
+	if (ret < 0)
 		return ret;
 	return status == 0 ? 0 : -EIO;
 }
@@ -122,18 +126,22 @@ static int write_spi(struct cxd2880_ch347 *usb, const u8 *data, u32 size)
 
 static int read_spi(struct cxd2880_ch347 *usb, u8 *data, u32 size)
 {
-	while (size > 0) {
-		u32 len = size > CH347_PAYLOAD ? CH347_PAYLOAD : size;
-		u8 packet[] = { CH347_READ, 4, 0, len & 0xff, len >> 8, 0, 0 };
-		int ret = send_packet(usb, packet, sizeof(packet));
+	u8 command[] = { CH347_READ, 4, 0, size & 0xff, (size >> 8) & 0xff,
+			(size >> 16) & 0xff, size >> 24 };
+	int ret;
 
-		if (ret)
+	if (!size)
+		return 0;
+	ret = send_packet(usb, command, sizeof(command));
+	if (ret)
+		return ret;
+	/* One SPI read request can return several short USB packets. */
+	while (size > 0) {
+		ret = receive_packet(usb, CH347_READ, data, size);
+		if (ret < 0)
 			return ret;
-		ret = receive_packet(usb, CH347_READ, data, len);
-		if (ret)
-			return ret;
-		data += len;
-		size -= len;
+		data += ret;
+		size -= ret;
 	}
 	return 0;
 }
@@ -226,10 +234,10 @@ int cxd2880_ch347_open(struct cxd2880_spidev *sp, u32 speed_hz)
 	struct cxd2880_ch347 *usb;
 	int ret;
 
-	if (speed_hz && speed_hz < 468750U)
-		return -EINVAL;
-	if (!speed_hz || speed_hz > 50000000U)
+	if (!speed_hz)
 		speed_hz = 50000000U;
+	if (speed_hz < 468750U || speed_hz > 60000000U)
+		return -EINVAL;
 
 	usb = calloc(1, sizeof(*usb));
 	if (!usb)
