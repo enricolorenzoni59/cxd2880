@@ -223,6 +223,21 @@ userspace/build/kinfo /dev/dvb/adapter0/frontend0 594M t
 # {"source":"kernel",...,"lock":1,"cnr_mdb":27641,"strength_rel":-45625,...}
 ```
 
+## Tuner power state
+
+If a tuner has a good chip ID and RF level but never locks, check the power
+registers before assuming a hardware fault:
+
+```sh
+cxd2880 regs --bus spi1.0 --target sys --bank 0 --addr 0x2a --len 2
+```
+
+`00 01` means on. `03 01` means the power-on sequence stopped after requesting
+power: the tuner is still off while `0x2b` says on. The library recovers this
+automatically before a DVB-T tune by writing `0x2a=0x00`; a subsequent
+`cxd2880 status` or stream locks again. If the tuner still does not lock and
+0x2a is 0, treat it as an RF/hardware problem (reseat/power cycle).
+
 ## DVB-T2
 
 DVB-T2 is the same tune path with `--system t2`; no extra option is needed.

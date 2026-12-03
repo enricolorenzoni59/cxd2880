@@ -155,6 +155,23 @@ kernel driver afterwards if needed. In the tested case it restored a tuner
 that returned random IDs to `0x6a` and let the kernel driver attach adapter1
 again.
 
+### Tuner stuck in power-off
+
+A failed power-on can leave the tuner off (`SYS 0x2a=0x03`) while the power
+request bit still says on (`SYS 0x2b=0x01`). The Sony DVB-T tune path trusts
+0x2b and skips its own power-on sequence, so the tuner never locks even though
+the chip ID, init registers and RF level all look healthy.
+
+The library now detects that state before a DVB-T tune and writes 0x2a=0
+directly, which powers the tuner and restores lock. The check is cheap and is
+also covered by `tests/test_power.c`:
+
+```sh
+cxd2880 regs --bus spi1.0 --target sys --bank 0 --addr 0x2a --len 2
+# 03 01  <- stuck: 0x2a off, 0x2b on
+cxd2880 status --bus spi1.0 --freq 594M --system t --json   # recovers
+```
+
 ## Library API
 
 The public header is `include/cxd2880.h`. The shape follows a DVB frontend:
