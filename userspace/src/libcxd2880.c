@@ -177,19 +177,25 @@ int cxd2880_discover(const char *bus, char **paths, size_t max)
 
 		ret = cxd2880_probe(CXD2880_CH347_PATH, &id);
 		if (ret == 0) {
-			paths[0] = strdup(CXD2880_CH347_PATH);
-			return paths[0] ? 1 : -ENOMEM;
-		}
-		if (ret != -ENODEV || (bus && *bus))
+			if ((size_t)found < max) {
+				paths[found] = strdup(CXD2880_CH347_PATH);
+				if (!paths[found])
+					return -ENOMEM;
+				found++;
+			}
+			if (bus && *bus)
+				return found;
+		} else if (ret != -ENODEV || (bus && *bus)) {
 			return ret == -ENODEV ? 0 : ret;
+		}
 	}
 #endif
 	memset(&globbuf, 0, sizeof(globbuf));
 	ret = glob("/dev/spidev*", 0, NULL, &globbuf);
 	if (ret == GLOB_NOMATCH)
-		return 0;
+		return found;
 	if (ret)
-		return -ENOENT;
+		return found > 0 ? found : -ENOENT;
 
 	for (i = 0; i < globbuf.gl_pathc && (size_t)found < max; i++) {
 		uint8_t id;

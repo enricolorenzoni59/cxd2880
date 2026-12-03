@@ -41,19 +41,19 @@ The CLI and `libcxd2880.so` do not depend on it.
 
 ## Host platforms
 
-Linux is the supported hardware host: the transport opens `/dev/spidevB.C`.
-On macOS the same core and public API build as `libcxd2880.dylib`, and the
-demo CLI builds too, but the spidev transport is stubbed and returns
-`ENOTSUP`; the DVB compatibility layer and `cxd2880-dvb-probe` are Linux-only
-because they include the Linux DVB UAPI. A future USB-SPI backend can fill
-the same `struct cxd2880_spi` boundary on macOS.
+Linux and macOS are supported hosts. Linux can use `/dev/spidevB.C` or a
+CH347 USB-SPI bridge; macOS uses the CH347 (the spidev transport is stubbed
+and returns `ENOTSUP`). The same core and public API build on both platforms,
+as `libcxd2880.so` and `libcxd2880.dylib`. The DVB compatibility layer and
+`cxd2880-dvb-probe` are Linux-only because they include the Linux DVB UAPI.
 
 ## API lifecycle
 
 The public header is `include/cxd2880.h`. The intended sequence is:
 
-1. **Find a tuner.** `cxd2880_discover(bus, paths, max)` probes the existing
-   `/dev/spidev*` nodes and returns those that answer with a CXD2880 chip ID.
+1. **Find a tuner.** `cxd2880_discover(bus, paths, max)` probes the CH347 when
+   available and the existing `/dev/spidev*` nodes, and returns those that
+   answer with a CXD2880 chip ID.
    `bus` may be `NULL` for every node, a bus token such as `spi1`, or an exact
    path. `cxd2880_probe(path, &chip_id)` checks one node without opening a
    device. A node owned by the kernel `cxd2880` driver does not appear,
@@ -185,7 +185,8 @@ conservative fallback until the L1-derived periods are ported.
 ES1.11 and ES1.0x variants without trusting the chip ID. It is meant for a
 tuner left in an unknown state after a killed stream or an aborted low-speed
 SPI experiment. It needs the SPI device bound to spidev; rebind the kernel
-driver afterwards. A successful run reports the recovered chip ID.
+driver afterwards, or select the CH347 transport. A successful run reports
+the recovered chip ID.
 
 A different stuck state is a failed tuner power-on. SYS `0x2a` is the power
 control (0x00 on, 0x03 off) and SYS `0x2b` is the power request. A power-on

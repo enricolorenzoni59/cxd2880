@@ -76,7 +76,7 @@ static void usage(FILE *f)
 "       cxd2880 iqcap --freq HZ --samples N [--out FILE] [--json]\n"
 "       cxd2880 tsconfig [--show] [--pid N ...] [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS). Default: scan\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB). Default: scan\n"
 "  -c, --cs N             chip select on --bus (default: scan the bus)\n"
 "  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
 "  -w, --bw HZ            bandwidth, 8M by default\n"
@@ -337,7 +337,7 @@ static void status_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 status [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS) (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
 "  -w, --bw HZ            bandwidth, 8M by default\n"
@@ -587,7 +587,7 @@ static void regs_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 regs [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS) (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --target sys|dmd   register target (required)\n"
@@ -770,7 +770,7 @@ static void cpucmd_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 cpucmd [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS) (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --cmd HEX          command bytes, high byte first (required)\n"
@@ -887,7 +887,7 @@ static void lna_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 lna [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS) (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --off-on N         off-to-on threshold 0..255\n"
@@ -1029,7 +1029,7 @@ static void tsraw_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 tsraw [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS) (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
 "  -w, --bw HZ            bandwidth, 8M by default\n"
@@ -1289,7 +1289,7 @@ static void iqcap_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 iqcap [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS) (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "  -f, --freq HZ          centre frequency, 608M/608MHz/608000000\n"
 "  -w, --bw HZ            bandwidth, 8M by default\n"
@@ -1564,7 +1564,7 @@ static void tsconfig_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 tsconfig [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS) (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --show             print the current configuration (default)\n"
@@ -2061,7 +2061,7 @@ static void scan_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 scan [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS) (default: first)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB) (default: first)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --band uhf|vhf3    band preset (default: uhf)\n"
@@ -2674,7 +2674,7 @@ static void reset_usage(FILE *f)
 	fprintf(f,
 "usage: cxd2880 reset [options]\n"
 "\n"
-"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (macOS)\n"
+"  -b, --bus TOKEN        spi0, /dev/spidev0.1 or ch347 (USB)\n"
 "  -c, --cs N             chip select on --bus\n"
 "      --speed HZ         SPI clock, 50M by default\n"
 "      --variant auto|6a|62  silicon variant to try (default: auto)\n"

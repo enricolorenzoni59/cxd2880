@@ -1,7 +1,7 @@
 # libcxd2880 — userspace CXD2880 driver
 
 `libcxd2880` drives the Sony CXD2880 DVB-T/T2 demodulator from userspace
-through `/dev/spidevB.C` on Linux or a CH347 USB–SPI bridge on macOS.
+through `/dev/spidevB.C` or a CH347 USB–SPI bridge, on Linux and macOS.
 
 The register-level core is the same Sony code that is in `kmod/`, compiled
 unchanged against small userspace shims. This directory adds the device
@@ -45,9 +45,11 @@ Output:
 - `userspace/include/cxd2880.h`
 - `userspace/libcxd2880-dvb.so` and `userspace/cxd2880-dvb-probe` on Linux
   only (they need the Linux DVB UAPI headers)
+- CH347 USB-SPI support in the library and CLI when `libusb-1.0` is
+  available, on Linux and macOS
 
 `make install` honours `PREFIX` and `DESTDIR` (default `/usr/local`) and also
-installs the pkg-config file, the udev rule and `cxd2880(1)`. To build against
+installs the pkg-config file, the udev rules and `cxd2880(1)`. To build against
 the library:
 
 ```sh
@@ -69,20 +71,39 @@ compatibility layer and the probe. On macOS, `make` builds
 `libcxd2880.dylib` and the demo CLI; the DVB layer and the probe are skipped
 because they need the Linux DVB UAPI. `make check` runs on both platforms.
 
-### macOS with a CH347
+### CH347 USB-SPI (Linux and macOS)
 
-Install the build dependencies and connect one CH347 in USB bulk SPI mode.
-If `libusb-1.0` is missing, `make` prints a warning and builds the core and
-CLI without CH347 support; `--bus ch347` is then unavailable. CI runs the
-same build and checks on `macos-latest` (currently the macOS 26 arm64 image).
-Connect the CXD2880 to the bridge's CS0, SCK, MOSI and MISO signals with a
-common ground and compatible logic levels.
+Connect one CH347 in USB bulk SPI mode. Connect the CXD2880 to the bridge's
+CS0, SCK, MOSI and MISO signals with a common ground and compatible logic
+levels. If `libusb-1.0` is missing, `make` prints a warning and builds the
+core and CLI without CH347 support; `--bus ch347` is then unavailable.
+
+Linux:
+
+```sh
+sudo apt install libusb-1.0-0-dev pkg-config
+make -C userspace
+sudo make -C userspace install   # installs the udev rules
+# or run as root without the udev rules
+userspace/cxd2880 --probe --bus ch347
+```
+
+The CH347 may be claimed by the `ch341` kernel driver; libusb detaches it
+automatically before claiming the SPI interface. The udev rules grant the
+active seat access to the USB device.
+
+macOS:
 
 ```sh
 brew install pkgconf libusb
 make -C userspace
 userspace/cxd2880 --scan
 userspace/cxd2880 --probe --bus ch347
+```
+
+On both platforms:
+
+```sh
 userspace/cxd2880 regs --bus ch347 --target sys --bank 0 --addr 0xfd
 ```
 
@@ -98,8 +119,8 @@ At 30 MHz a full multiplex tops out around 28 Mbit/s; the 40 Mbit/s test mux
 below overflows at that clock. For an experimental 60 MHz SPI clock, pass
 `--speed 60000000` explicitly. This exceeds the CXD2880's 50 MHz SPI limit.
 The following example captured a roughly 40 Mbit/s DVB-T2 multiplex for
-30 seconds via the CH347T on a Mac, with no MPEG-TS continuity errors or tuner
-buffer overruns:
+30 seconds via a CH347T, with no MPEG-TS continuity errors or tuner buffer
+overruns:
 
 ```sh
 userspace/cxd2880 tsraw --bus ch347 --speed 60000000 \
@@ -115,8 +136,9 @@ session for the preview and diagnostics. The TUI build needs `pkg-config`
 and `json-c`; video preview requires `ffmpeg` on PATH.
 
 ```sh
-# macOS, in addition to the CH347 build dependencies above
-brew install json-c ffmpeg
+# in addition to the CH347 build dependencies above
+# macOS: brew install json-c ffmpeg
+# Debian/Ubuntu: sudo apt install libjson-c-dev ffmpeg
 make -C userspace tui
 userspace/cxd2880-tui --bus ch347 --speed 60000000
 ```
@@ -156,7 +178,7 @@ Useful options:
 | `--bus spi0` | scan every CS on SPI0 |
 | `--bus spi0 --cs 0` | force `/dev/spidev0.0` |
 | `--bus /dev/spidev1.0` | exact Linux node |
-| `--bus ch347` | USB–SPI bridge on macOS, CS0 |
+| `--bus ch347` | USB–SPI bridge, CS0 |
 | `--freq 602M` | centre frequency (`M`, `MHz` and raw Hz are accepted) |
 | `--bw 8M` | bandwidth, 8 MHz by default |
 | `--system t\|t2\|auto` | delivery system; `auto` tries T2, then T |

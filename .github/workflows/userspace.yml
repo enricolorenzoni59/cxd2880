@@ -53,6 +53,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: CH347 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
+
       - name: Toolchain
         run: cc --version && make --version && python3 --version
 
@@ -77,6 +82,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: CH347 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
 
       - name: Build and run the checks with sanitizers
         run: |
@@ -123,6 +133,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: CH347 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
+
       - name: Build the package
         run: ./userspace/packaging/build-deb.sh
 
@@ -140,6 +155,7 @@ jobs:
           grep -Eq 'bin/cxd2880-dvb-probe$' "$RUNNER_TEMP/contents.txt"
           grep -Eq 'man1/cxd2880\.1$' "$RUNNER_TEMP/contents.txt"
           grep -Eq 'udev/rules\.d/99-cxd2880\.rules$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'udev/rules\.d/99-cxd2880-ch347\.rules$' "$RUNNER_TEMP/contents.txt"
 
   staged-install:
     name: staged install and example link

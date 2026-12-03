@@ -50,6 +50,11 @@ int libusb_open(libusb_device *dev, libusb_device_handle **handle)
 	return 0;
 }
 
+int libusb_set_auto_detach_kernel_driver(libusb_device_handle *handle, int enable)
+{
+	return 0;
+}
+
 void libusb_close(libusb_device_handle *handle) { }
 
 int libusb_claim_interface(libusb_device_handle *handle, int interface)

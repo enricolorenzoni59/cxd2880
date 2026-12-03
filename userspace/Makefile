@@ -41,17 +41,6 @@ SHARED_LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(LIB) \
 	-Wl,-current_version,$(ABI_VERSION).0.0
 RPATH = -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
 INSTALL_UDEV = 0
-PKG_CONFIG ?= pkg-config
-USB_OK := $(shell $(PKG_CONFIG) --exists libusb-1.0 2>/dev/null && echo yes)
-ifeq ($(USB_OK),yes)
-USB_CPPFLAGS := $(shell $(PKG_CONFIG) --cflags libusb-1.0)
-USB_LDLIBS := $(shell $(PKG_CONFIG) --libs libusb-1.0)
-USB_OBJS = $(BUILD)/cxd2880_ch347.o
-USB_TESTS = $(BUILD)/test_ch347 $(BUILD)/test_ch347_recover
-CPPFLAGS += -DCXD2880_HAVE_CH347 $(USB_CPPFLAGS)
-else
-$(warning libusb-1.0 not found; building without CH347 USB-SPI support)
-endif
 else
 LIB = libcxd2880.so.$(ABI_VERSION)
 # Linker name, what -lcxd2880 resolves to. It points at the real soname file.
@@ -63,6 +52,21 @@ INSTALL_BINS = $(CLI) $(PROBE)
 SHARED_LDFLAGS = -shared -Wl,-soname,$(LIB)
 RPATH = -Wl,-rpath,'$$ORIGIN'
 INSTALL_UDEV = 1
+endif
+
+# The CH347 USB-SPI transport is portable libusb. Build it when the headers
+# and library are available on either platform; otherwise keep the core and
+# the spidev backend.
+PKG_CONFIG ?= pkg-config
+USB_OK := $(shell $(PKG_CONFIG) --exists libusb-1.0 2>/dev/null && echo yes)
+ifeq ($(USB_OK),yes)
+USB_CPPFLAGS := $(shell $(PKG_CONFIG) --cflags libusb-1.0)
+USB_LDLIBS := $(shell $(PKG_CONFIG) --libs libusb-1.0)
+USB_OBJS = $(BUILD)/cxd2880_ch347.o
+USB_TESTS = $(BUILD)/test_ch347 $(BUILD)/test_ch347_recover
+CPPFLAGS += -DCXD2880_HAVE_CH347 $(USB_CPPFLAGS)
+else
+$(warning libusb-1.0 not found; building without CH347 USB-SPI support)
 endif
 
 CC ?= cc
@@ -97,7 +101,6 @@ DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
 CLI = cxd2880
 TUI = cxd2880-tui
-PKG_CONFIG ?= pkg-config
 TUI_SRCS = tui/cxd2880_tui.c tui/tui_model.c
 PROBE = cxd2880-dvb-probe
 
@@ -285,7 +288,9 @@ install: all
 	install -m 0644 $(PC) $(DESTDIR)$(PCDIR)/
 	install -m 0644 man/cxd2880.1 $(DESTDIR)$(MANDIR)/man1/
 	if [ "$(INSTALL_UDEV)" = 1 ]; then \
-		install -m 0644 udev/99-cxd2880.rules $(DESTDIR)$(UDEVDIR)/; \
+		for r in udev/*.rules; do \
+			install -m 0644 "$$r" $(DESTDIR)$(UDEVDIR)/; \
+		done; \
 	fi
 
 uninstall:
@@ -298,7 +303,8 @@ uninstall:
 	rm -f $(DESTDIR)$(PCDIR)/$(PC)
 	rm -f $(DESTDIR)$(MANDIR)/man1/cxd2880.1
 	if [ "$(INSTALL_UDEV)" = 1 ]; then \
-		rm -f $(DESTDIR)$(UDEVDIR)/99-cxd2880.rules; \
+		rm -f $(DESTDIR)$(UDEVDIR)/99-cxd2880.rules \
+			$(DESTDIR)$(UDEVDIR)/99-cxd2880-ch347.rules; \
 	fi
 
 clean:

@@ -80,13 +80,20 @@ for f in \
 	/usr/bin/cxd2880 \
 	/usr/bin/cxd2880-dvb-probe \
 	/usr/share/man/man1/cxd2880.1 \
-	/usr/lib/udev/rules.d/99-cxd2880.rules
+	/usr/lib/udev/rules.d/99-cxd2880.rules \
+	/usr/lib/udev/rules.d/99-cxd2880-ch347.rules
 do
 	if [ ! -e "$root$f" ]; then
 		echo "build-deb.sh: missing $f after install" >&2
 		exit 1
 	fi
 done
+
+depends=libc6
+if command -v pkg-config >/dev/null 2>&1 &&
+	pkg-config --exists libusb-1.0 2>/dev/null; then
+	depends="$depends, libusb-1.0-0"
+fi
 
 installed_size=$(du -sk "$root" | cut -f1)
 mkdir -p "$root/DEBIAN"
@@ -97,13 +104,14 @@ Architecture: $arch
 Maintainer: Enrico Lorenzoni <enrico@example.invalid>
 Section: misc
 Priority: optional
-Depends: libc6
+Depends: $depends
 Installed-Size: $installed_size
 Description: userspace driver for the Sony CXD2880 DVB-T/T2 demodulator
- libcxd2880 drives the demodulator directly over /dev/spidevB.C, without a
- kernel module or DKMS build. This package contains the shared library, the
- optional DVB compatibility layer, the cxd2880(1) CLI, the backend probe, the
- public header, pkg-config metadata, the udev rule and the manual page.
+ libcxd2880 drives the demodulator over /dev/spidevB.C or a CH347 USB-SPI
+ bridge, without a kernel module or DKMS build. This package contains the
+ shared library, the optional DVB compatibility layer, the cxd2880(1) CLI,
+ the backend probe, the public header, pkg-config metadata, the udev rules
+ and the manual page.
 EOF
 
 # Debian md5sums cover regular files; the linker symlink is intentionally not

@@ -43,7 +43,7 @@ is the demonstration command-line client for
 .BR libcxd2880 .
 It drives a Sony CXD2880 DVB-T/T2 demodulator through
 .I /dev/spidevB.C
-on Linux or through a CH347 USB\(enSPI bridge on macOS.
+or through a CH347 USB\(enSPI bridge, on Linux and macOS.
 .PP
 It has five modes:
 .TP
@@ -88,7 +88,8 @@ streams the pre-PID-filter transport stream, and
 captures bounded I/Q records, and
 .B reset
 replays the chip init sequence without trusting the chip ID after a wedged
-stream. Run it with the SPI node bound to spidev.
+stream. On Linux run it with the SPI node bound to spidev, or select the
+CH347 transport.
 .SH OPTIONS
 .SS Common options
 .TP
@@ -98,8 +99,8 @@ SPI bus to use: a bus name such as
 a bus and chip select such as
 .BR spi0.1 ,
 or an exact device node such as
-.IR /dev/spidev0.1
-on Linux. On macOS, use
+.IR /dev/spidev0.1 ,
+or use
 .B ch347
 for one CH347 in bulk SPI mode with the tuner on CS0.
 Without this option, the client probes the available buses and uses the first

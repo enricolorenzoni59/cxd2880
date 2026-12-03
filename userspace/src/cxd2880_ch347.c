@@ -197,6 +197,8 @@ static int recover_bridge(struct cxd2880_ch347 *usb)
 	ret = open_bridge(usb);
 	if (ret)
 		return ret;
+	/* Linux may bind ch341 to the interface; detach it before claiming. */
+	(void)libusb_set_auto_detach_kernel_driver(usb->handle, 1);
 	ret = libusb_claim_interface(usb->handle, usb->interface);
 	if (ret) {
 		libusb_close(usb->handle);
@@ -322,6 +324,8 @@ int cxd2880_ch347_open(struct cxd2880_spidev *sp, u32 speed_hz)
 	if (ret)
 		goto exit_usb;
 
+	/* Linux may bind ch341 to the interface; detach it before claiming. */
+	(void)libusb_set_auto_detach_kernel_driver(usb->handle, 1);
 	ret = libusb_claim_interface(usb->handle, usb->interface);
 	if (ret) {
 		ret = usb_error(ret);
