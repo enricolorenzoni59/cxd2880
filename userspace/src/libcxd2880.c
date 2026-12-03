@@ -25,6 +25,7 @@
 #include "cxd2880_io.h"
 #include "cxd2880_devio_spi.h"
 #include "cxd2880_log.h"
+#include "cxd2880_plp.h"
 #include "cxd2880_tnrdmd.h"
 #include "cxd2880_tnrdmd_dvbt.h"
 #include "cxd2880_tnrdmd_dvbt2.h"
@@ -1165,12 +1166,92 @@ static int cxd2880_scan_plps(struct cxd2880_dev *dev, unsigned int dwell_ms,
 	}
 }
 
+struct cxd2880_scan_plp_ctx {
+	struct cxd2880_dev *dev;
+	const struct cxd2880_scan_params *params;
+	cxd2880_scan_cb cb;
+	void *opaque;
+	uint32_t freq_hz;
+	uint32_t bw_hz;
+	enum cxd2880_std std;
+	struct cxd2880_status st;
+	int emitted;
+	int stop;
+};
+
+static int cxd2880_scan_plp_probe(void *opaque, uint16_t plp, int *ts_lock)
+{
+	struct cxd2880_scan_plp_ctx *ctx = opaque;
+	int synced = 0;
+	int ret;
+
+	ret = cxd2880_tune_profile(ctx->dev, ctx->freq_hz, ctx->bw_hz,
+				   ctx->std, plp, ctx->params->profile);
+	if (ret)
+		return ret;
+	ret = cxd2880_scan_wait(ctx->dev, ctx->params->dwell_ms,
+				&ctx->st, &synced);
+	if (ret < 0)
+		return ret;
+	*ts_lock = ctx->st.has_lock;
+	return 0;
+}
+
+static int cxd2880_scan_plp_report(void *opaque, uint16_t plp, int ts_lock)
+{
+	struct cxd2880_scan_plp_ctx *ctx = opaque;
+
+	(void)ts_lock;
+	if (cxd2880_scan_emit(ctx->dev, ctx->params, ctx->cb, ctx->opaque,
+			      ctx->freq_hz, ctx->bw_hz, ctx->std,
+			      ctx->params->profile, plp, &ctx->st, &ctx->stop))
+		ctx->emitted = 1;
+	return ctx->stop;
+}
+
+/*
+ * Retune and validate every data PLP. All of them are reported, not just the
+ * first one that locks; report_rf and the signal/SNR gates still decide what
+ * reaches the callback.
+ */
+static int cxd2880_scan_walk_plps(struct cxd2880_dev *dev,
+				  const struct cxd2880_scan_params *params,
+				  cxd2880_scan_cb cb, void *opaque,
+				  uint32_t freq_hz, uint32_t bw_hz,
+				  enum cxd2880_std std,
+				  const uint16_t *plps, size_t nplps,
+				  int *emitted, int *stop)
+{
+	struct cxd2880_scan_plp_ctx ctx;
+	struct cxd2880_plp_ops ops = {
+		.probe = cxd2880_scan_plp_probe,
+		.report = cxd2880_scan_plp_report,
+	};
+	int skip_unlocked;
+	int ret;
+
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.dev = dev;
+	ctx.params = params;
+	ctx.cb = cb;
+	ctx.opaque = opaque;
+	ctx.freq_hz = freq_hz;
+	ctx.bw_hz = bw_hz;
+	ctx.std = std;
+
+	skip_unlocked = params->require_ts_lock && !params->report_rf;
+	ret = cxd2880_plp_walk(plps, nplps, &ops, &ctx, skip_unlocked, NULL);
+	*emitted = ctx.emitted;
+	*stop = ctx.stop;
+	return ret;
+}
+
 int cxd2880_scan(struct cxd2880_dev *dev,
 		 const struct cxd2880_scan_params *params,
 		 cxd2880_scan_cb cb, void *opaque)
 {
 	enum cxd2880_std systems[2];
-	size_t nsystems = 0, bw_i, off_i, plp_i, fi;
+	size_t nsystems = 0, bw_i, off_i, fi;
 	size_t nfreqs;
 	uint32_t freq;
 	int use_channels;
@@ -1306,60 +1387,27 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 								return ret;
 							if (ret)
 								continue;
-							for (plp_i = 0; plp_i < nplps; plp_i++) {
-								struct cxd2880_status pst;
-								int psynced = 0;
-
-								ret = cxd2880_tune_profile(dev, try_hz,
-									params->bandwidths_hz[bw_i], sys,
-									plps[plp_i], params->profile);
-								if (ret == -ECANCELED)
-									return ret;
-								if (ret)
-									continue;
-								ret = cxd2880_scan_wait(dev, params->dwell_ms,
-											&pst, &psynced);
-								if (ret < 0)
-									return ret;
-								if (cxd2880_scan_emit(dev, params, cb, opaque,
-										      try_hz,
-										      params->bandwidths_hz[bw_i],
-										      sys, params->profile,
-										      plps[plp_i], &pst, &stop)) {
-									emitted = 1;
-									if (stop)
-										return 0;
-									break;
-								}
-							}
+							ret = cxd2880_scan_walk_plps(dev, params, cb, opaque,
+										    try_hz,
+										    params->bandwidths_hz[bw_i],
+										    sys, plps, nplps,
+										    &emitted, &stop);
+							if (ret)
+								return ret;
+							if (stop)
+								return 0;
 						} else if (sys == CXD2880_DVBT2 &&
 							   params->plp_mode == CXD2880_SCAN_PLP_LIST) {
-							for (plp_i = 0; plp_i < params->n_plps && !emitted;
-							     plp_i++) {
-								struct cxd2880_status pst;
-								int psynced = 0;
-
-								ret = cxd2880_tune_profile(dev, try_hz,
-									params->bandwidths_hz[bw_i], sys,
-									params->plps[plp_i], params->profile);
-								if (ret == -ECANCELED)
-									return ret;
-								if (ret)
-									continue;
-								ret = cxd2880_scan_wait(dev, params->dwell_ms,
-											&pst, &psynced);
-								if (ret < 0)
-									return ret;
-								if (cxd2880_scan_emit(dev, params, cb, opaque,
-										      try_hz,
-										      params->bandwidths_hz[bw_i],
-										      sys, params->profile,
-										      params->plps[plp_i], &pst, &stop)) {
-									emitted = 1;
-									if (stop)
-										return 0;
-								}
-							}
+							ret = cxd2880_scan_walk_plps(dev, params, cb, opaque,
+										    try_hz,
+										    params->bandwidths_hz[bw_i],
+										    sys, params->plps,
+										    params->n_plps,
+										    &emitted, &stop);
+							if (ret)
+								return ret;
+							if (stop)
+								return 0;
 						} else {
 							int plp = sys == CXD2880_DVBT2 ? -1 : -1;
 

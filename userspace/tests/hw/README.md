@@ -9,6 +9,9 @@ scripts below need a tuner and an aerial.
 | `check_stream.py` | validate an MPEG-TS on stdin and print a JSON summary |
 | `capture_rate.sh` | capture N seconds from one tuner and validate the TS |
 | `scan_compare.sh` | compare a scan against a reference frequency list |
+| `scan_plps.sh` | scan one DVB-T2 mux with `--plp all` and check every data PLP id |
+| `scan_plps.py` | validator behind `scan_plps.sh`, also usable on saved JSON |
+| `test_scan_plps.py` | synthetic tests for the PLP validator, no hardware |
 | `two_streams.c` | stream two tuners from one process |
 | `reconfig.c` | change the PID filter during a live stream |
 | `kinfo.c` | print a kernel DVB frontend status for the comparison run |
@@ -183,6 +186,40 @@ candidates, for example when comparing the raw grid rather than the muxes.
 Exit codes: `0` match, `1` missing/extra frequency or provider mismatch, `2`
 usage, scan or reference-file error.
 
+## scan_plps.sh
+
+Run a single DVB-T2 frequency with `--plp all` and check that every data PLP
+in the L1-post list reached TS lock and was reported:
+
+```sh
+./scan_plps.sh BUS FREQUENCY PLP [PLP ...] [-- scan options...]
+./scan_plps.sh spi1.0 626M 0
+CXD2880=userspace/cxd2880 ./scan_plps.sh spi1.0 626M 0 1 2 \
+  -- --dwell 3000 --identify
+```
+
+The script always adds `--system t2 --plp all --json --require-ts-lock`,
+pins the scan to the one frequency and passes the remaining arguments through
+to `cxd2880 scan`. It then feeds the JSON to `scan_plps.py`, which compares
+the `plp` values of the locked results with the expected ids. Missing, extra
+and duplicate PLPs fail. Output is one compact JSON line:
+
+```json
+{"ok":true,"expected":[0,1,2],"found":[0,1,2],"missing":[],"extra":[],"duplicates":[],"scan_results":3,"locked_results":3,"locked_plps":[0,1,2]}
+```
+
+Exit codes: `0` match, `1` missing/extra/duplicate PLP, `2` usage, scan or
+validator error. `scan_plps.py PLP[,PLP...] JSON_FILE` can also be used on a
+saved `--json` run.
+
+This check needs a real multi-PLP mux. The Rai Mux B at 626 MHz used for the
+other DVB-T2 runs is single-PLP, so only its one data PLP can be expected.
+The discovery code and the per-PLP walk are covered without a tuner by
+`tests/test_plp.c` (fake register transport: multiple PLPs, the empty list,
+a PLP that fails its TS-lock check, and `--plp all` reporting all PLPs) and
+`tests/hw/test_scan_plps.py`. That is synthetic coverage, not a hardware
+acceptance run: no multi-PLP mux has been available to run this script.
+
 ## Streaming helpers
 
 `make -C userspace hw-tools` builds `two_streams`, `reconfig` and `tscheck` in
@@ -267,8 +304,9 @@ LD_LIBRARY_PATH=userspace userspace/cxd2880 --bus spi1.0 --freq 626M \
   --system t2 --seconds 15 --pid 0 --pid 0x11 --pid 0x1000
 ```
 
-The mux has one data PLP, so this does not exercise multi-PLP. DVB-T2 SNR is
-read after the sync state settles; `status` retries for up to one second.
+The mux has one data PLP, so `scan_plps.sh spi0.0 626M 0` exercises the
+single-PLP path only; it cannot validate `--plp all`. DVB-T2 SNR is read after
+the sync state settles; `status` retries for up to one second.
 
 ## Kernel comparison
 

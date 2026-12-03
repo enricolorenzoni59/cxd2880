@@ -14,6 +14,15 @@ All notable changes to this project are documented here. The format follows
   handle faulted on `-ENODEV`, `-EPIPE` or `-EIO` without reopening the bus
   from the hot path. Host tests inject those errors, partial transfers and
   timeouts, including 1000 repeated read/close and failed-open cycles.
+- Host coverage for DVB-T2 multi-PLP discovery and per-PLP validation with a
+  fake register transport (`userspace/tests/test_plp.c`), and
+  `userspace/tests/hw/scan_plps.sh` to check a `--plp all` run against a list
+  of expected data PLP ids. The hardware check still needs a multi-PLP mux.
+
+### Fixed
+
+- `cxd2880 scan --plp all` and `--plp LIST` retune and report every data PLP
+  instead of stopping at the first one that reaches TS lock.
 
 ## [v1.4.1-rebuild.7] - 2026-12-02
 

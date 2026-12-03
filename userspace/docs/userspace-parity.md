@@ -112,18 +112,20 @@ not a parity requirement.
 | Kernel feature | Userspace API | CLI | Test / status | Notes |
 |---|---|---|---|---|
 | B1. Scanner engine | `struct cxd2880_scan_params`, `cxd2880_scan()` | `scan` with `--band`, `--start`, `--end`, `--step`, `--channels`, `--bw`, `--offset`, `--retries`, `--dwell`, `--max-seconds` | done | Candidate grid, per-candidate tune/poll, sync/TS-lock/SNR/signal/RF/carrier recording, fine offsets and retry policy. A candidate stops at the first system/bandwidth/offset that reports, so a stronger result is not overwritten. Two HATs can split the grid. |
-| B2. DVB-T2 PLP discovery | `CXD2880_SCAN_PLP_AUTO/ALL/LIST`, `cxd2880_tnrdmd_dvbt2_mon_data_plps` | `--profile`, `--plp auto\|all\|LIST` | partial | Profile any/base/lite, PLP auto and the L1-post data-PLP list with a per-PLP retune and TS-lock check are implemented. Automatic fallback from a failed PLP auto to an explicit list is manual, and no hardware multi-PLP mux has validated the per-PLP results. |
+| B2. DVB-T2 PLP discovery | `CXD2880_SCAN_PLP_AUTO/ALL/LIST`, `cxd2880_tnrdmd_dvbt2_mon_data_plps` | `--profile`, `--plp auto\|all\|LIST` | partial | Profile any/base/lite, PLP auto and the L1-post data-PLP list with a per-PLP retune and TS-lock check are implemented. Every PLP in the list is now reported, not just the first one that locks. `tests/test_plp.c` covers discovery (including the split read above 62 PLPs), an empty list, a PLP that fails its TS-lock check and `--plp all` with a fake register transport. Automatic fallback from a failed PLP auto to an explicit list is manual, and no hardware multi-PLP mux has run `tests/hw/scan_plps.sh` yet. |
 | B3. Mux identification | PSI parser; `cell_id/onid/tsid/provider/network` result fields | `--identify`, `--identify-ms` | partial | PAT/SDT/NIT are filtered after a lock and fill ONID, TSID, provider and network; `cell_id` comes from TPS or L1 pre. Service names and EIT are not collected, and a mux without a NIT leaves the network empty. |
 | B4. Output, resume and cancellation | scan callback, checkpoint helpers | `--json`, `--csv`, `--out`, `--checkpoint`, `--resume`, `--dry-run`, SIGINT | done | Human table, JSON lines and CSV; progress on stderr and results on stdout; atomic checkpoint append and frequency-keyed resume; dry-run grid; SIGINT cancels between candidates. |
-| B5. Acceptance | — | — | partial | On rpi251 the UHF sweep found the 10 local muxes in 37 s (42 s with identification), well under the 3-minute target, and two HATs did it in 22 s. JSON output and resume are documented and exercised. The "same muxes as the kernel driver" and multi-PLP acceptance runs are not recorded. |
+| B5. Acceptance | — | — | partial | On rpi251 the UHF sweep found the 10 local muxes in 37 s (42 s with identification), well under the 3-minute target, and two HATs did it in 22 s. JSON output and resume are documented and exercised. Multi-PLP acceptance has synthetic coverage plus `tests/hw/scan_plps.sh`, but the hardware run needs a multi-PLP mux and is not recorded. |
 
 ## Known gaps and blocked items
 
 - **I/Q capture**, `status_fast` and a library log level are implemented; the
   remaining diagnostic gap is kernel debugfs log-level control.
-- **DVB-T2 multi-PLP** discovery exists but has not been validated on a
-  multi-PLP mux: the Rai Mux B at 626 MHz is single-PLP. DVB-T2 itself is
-  validated on `rpi244`; `rpi251` has no DVB-T2 signal.
+- **DVB-T2 multi-PLP** discovery exists and is covered on the host by
+  `tests/test_plp.c` (fake register transport) and `tests/hw/scan_plps.sh`
+  (validator for `--plp all`), but it has not been validated on a multi-PLP
+  mux: the Rai Mux B at 626 MHz is single-PLP. DVB-T2 itself is validated on
+  `rpi244`; `rpi251` has no DVB-T2 signal.
 - **24-hour soak** is running on the reference board after the `v1.0.0` tag;
   the procedure is documented in `tests/hw/README.md`. The recorded soaks are
   10 minutes and 1 hour at 24.7 Mbit/s plus a 10-minute 36.0 Mbit/s DVB-T2
