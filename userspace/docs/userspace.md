@@ -117,7 +117,7 @@ open one device per tuner. The library does not take an internal lock around
 SPI transfers, because a recorder normally owns one tuner per thread and an
 extra lock would only add latency to the TS path.
 
-The single exception is `cxd2880_scan_cancel()`, which is safe to call from
+The single exception is `cxd2880_cancel()`, which is safe to call from
 another thread or a signal handler: it only sets an atomic flag that the scan
 engine checks between candidates. A scan holds the device, so the device
 cannot stream while a scan is running. To scan and record at the same time,

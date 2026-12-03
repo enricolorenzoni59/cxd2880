@@ -98,6 +98,11 @@ Useful options:
 | `--seconds N` | stop after N seconds |
 | `--stats` | one status line per second on stderr |
 | `--check` | tune and report, do not stream |
+| `--version` | print the tool and API version |
+
+Streaming and scanning can be interrupted with SIGINT/SIGTERM; an in-flight
+tune or TS read is cancelled and the command exits cleanly. Transient SPI
+transfer errors are retried with a short backoff.
 
 `--scan` only probes the SPI nodes that exist, so a bus whose node is bound to
 the kernel `cxd2880` driver is invisible to the tool: the kernel driver and
