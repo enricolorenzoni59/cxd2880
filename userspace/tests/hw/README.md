@@ -223,6 +223,25 @@ userspace/build/kinfo /dev/dvb/adapter0/frontend0 594M t
 # {"source":"kernel",...,"lock":1,"cnr_mdb":27641,"strength_rel":-45625,...}
 ```
 
+## Kernel comparison
+
+With one HAT left on the kernel driver and the other bound to spidev, tune the
+same mux on both:
+
+```sh
+# kernel side (adapter0)
+LD_LIBRARY_PATH=userspace userspace/build/kinfo /dev/dvb/adapter0/frontend0 594M t
+# userspace side (second HAT)
+LD_LIBRARY_PATH=userspace userspace/cxd2880 status --bus /dev/spidev1.0 \
+  --freq 594M --system t --json
+```
+
+On rpi251 at 594 MHz both locked; the kernel reported CNR 27.641 dB and RF
+-45.625 dBm, the userspace library SNR 28.244 dB and RF -45.500 dBm, and both
+had zero pre-BER. `kinfo` prints the raw counters, so a noisy mux can be
+compared the same way. The kernel frontend for this driver does not expose
+carrier offset or post-BER, so those fields have no kernel counterpart.
+
 ## 24-hour soak
 
 The longest automated host run is a one-hour stream. For the release soak,
