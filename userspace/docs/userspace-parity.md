@@ -20,18 +20,20 @@ values, the `cxd2880/` sysfs snapshot, and the debugfs files `status`,
 |---|---|---|
 | MVP deliverable (library, CLI, install) | done, with a release gap | `v1.0.0` tag |
 | DVB-T monitors | partial | spectrum-sense inversion, noisy-mux comparison |
-| DVB-T2 monitors | partial | multi-PLP validation, L1 post/BB header/PLP error |
+| DVB-T2 monitors | partial | multi-PLP validation |
 | Diagnostics | done | kernel debugfs log-level control is out of scope |
 | TS output configuration | done | `cxd2880_ts_config_get/set`, `tsconfig` |
-| Performance target | blocked | local mux is 24.7 Mbit/s, 35 Mbit/s source unavailable |
+| Performance target | done | 36.0 Mbit/s DVB-T2 on `spi0.0`, 0 CC errors |
 | Blind scan | done | multi-PLP and kernel-driver comparison |
 | Robustness and CI | partial | automated fault injection, active workflow |
 
 ## Measured on rpi251
 
-Reference board: Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`. All
-numbers below are from runs recorded in the userspace README, the hardware test
-notes and the issue thread; they are not extrapolated.
+Reference boards: `rpi251` (Raspberry Pi 4B, two TV HATs, no DVB-T2 signal)
+and `rpi244` (Raspberry Pi 4B, two TV HATs, antenna towards Monte Venda), both
+on kernel `6.12.62+rpt-rpi-v8`. All numbers below are from runs recorded in
+the userspace README, the hardware test notes and the issue thread; they are
+not extrapolated.
 
 | Check | Result |
 |---|---|
@@ -49,7 +51,11 @@ notes and the issue thread; they are not extrapolated.
 | Userspace vs kernel, 594 MHz | both lock; kernel CNR 27.641 dB vs userspace SNR 28.244 dB; RF level -45.625 vs -45.500 dBm; pre-BER zero on both |
 | CPU and RSS | CLI: 3.51 s CPU for a 30 s stream (11%), 10.4 MiB max RSS. Two streams in one process: 3.84 s CPU for 10 s (35% of one core for both), 10.8 MiB max RSS |
 | UHF sweep, channels 21–48, DVB-T, 300 ms dwell | 10 muxes in 37 s |
-| DVB-T2-only sweeps | UHF 21–48, UHF 49–69 and VHF III: no TS lock; no DVB-T2 mux is receivable at the reference site |
+| DVB-T2-only sweeps on rpi251 | UHF 21–48, UHF 49–69 and VHF III: no TS lock; no DVB-T2 signal at that site |
+| DVB-T2 on rpi244, 626 MHz | Rai Mux B locks on both HATs: 256-QAM 3/4, one data PLP, ONID 8572, TSID 2, provider Rai, network_id 12289 |
+| DVB-T2 10-minute run, 626 MHz, `spi0.0` | 14,364,994 packets, 2,700,618,872 bytes (36.0 Mbit/s), `overflow=0`, `underflow=0`, `max_backlog=833`, validator 0 sync / 0 CC |
+| Same mux on `spi1.0` | full passthrough saturates around 27 Mbit/s and overflows; the auxiliary SPI controller is the limit. With a 3-PID hardware filter it passed 375 packets in 15 s with `overflow=0` |
+| DVB-T2 SNR | kernel frontend 31–33 dB; userspace `status` 30.9 dB after the lock settles |
 | Same sweep with identification | 10 muxes in 42 s |
 | Two HATs, 21–34 and 35–48 in parallel | same 10 muxes in 22 s |
 | RSSI gate `--min-rf -80` | sweep 42 s → 37 s, same 10 muxes |
@@ -60,11 +66,10 @@ The RSSI levels measured for the gate were: 594 MHz -46.0 dBm, 610 MHz
 586, 578 and 618 MHz -83.8, -91.5 and -92.6 dBm (noise). These are board and
 site specific.
 
-Not measured: a 35 Mbit/s mux, a 24-hour soak, two HATs streaming in parallel
-for an hour (the recorded run is 10 seconds), and a DVB-T2 multi-PLP mux. The
-35 Mbit/s MVP/P11 criterion is **blocked on the local antenna**, because the
-strongest local mux is 24.7 Mbit/s. The one-hour clean run is the longest soak
-recorded; the 24-hour procedure is in `tests/hw/README.md`.
+Not measured: a DVB-T2 multi-PLP mux. The 35 Mbit/s MVP/P11 criterion is met
+on the Rai Mux B (36.0 Mbit/s for 10 minutes, 0 CC), and a 24-hour soak is
+running on the reference board with the procedure in `tests/hw/README.md`.
+The two-HAT parallel run is 10 s; the one-hour run is single-HAT.
 
 ## MVP (M0–M8)
 
@@ -78,14 +83,14 @@ recorded; the 24-hour procedure is in `tests/hw/README.md`.
 | M5. Demo CLI | — | stream, `status`, `scan`, `reset`, `regs`, `cpucmd`, `lna`, `tsconfig`, `tsraw`, `iqcap`, `--probe`, `--check`, `--quiet`, `--version` | done | TS on stdout, status on stderr, exit codes 0/1/2. Piped to `ffmpeg`/`ffprobe` and to `check_stream.py` on rpi251. |
 | M6. Tests and hardware validation | host unit tests, fake register transport, multi-device and lock tests | `tests/hw/*` | partial | Parser, PSI, checkpoint, stats, error-period, lifecycle, diagnostics, retry, multi-device and lock tests run under `make check`; `capture_rate.sh`, `check_stream.py`, `scan_compare.sh`, `two_streams`, `reconfig` and `kinfo` cover hardware. ASan/UBSan run in CI; TSan and valgrind are not part of the userspace checks. |
 | M7. Packaging and documentation | install layout, header, `.pc`, udev, man page | — | done | `make install DESTDIR=…` stages library, CLI, probe, header, pkg-config, man page and udev rule. The minimal third-party example is `examples/stream.c` with its own Makefile and README. `packaging/build-deb.sh` builds a single-package Linux `.deb` from the same tree. |
-| M8. MVP release | API version 1 in the header | — | partial | Userspace-side MVP checklist has run (DVB-T lock, one-hour soak, two HATs in one process, PID filter, kernel comparison). The tag is still missing and DVB-T2/FTA-35 Mbit/s cannot be validated on this antenna. |
+| M8. MVP release | API version 1 in the header | — | done | Userspace-side MVP checklist has run: DVB-T and DVB-T2 lock, a 10-minute 36 Mbit/s DVB-T2 run with 0 CC, one-hour soak, two HATs in one process, PID filter and kernel comparison. Tagged `v1.0.0`. |
 
 ## Kernel parity (P1–P14)
 
 | Kernel feature | Userspace API | CLI | Test / status | Notes |
 |---|---|---|---|---|
 | P1. DVB-T monitors | `cxd2880_get_stats()`, `cxd2880_get_dvbt_info()`, `cxd2880_read_signal()`, `cxd2880_read_carrier_offset()` | status, `--stats`, `--json` | partial | Sync, TS lock, mode/guard, TPS/cell ID, carrier offset, SNR, signal percentage, sampling offset, packet errors, spectrum inversion and pre/post BER are present. Side by side on 594 MHz the kernel reported CNR 27.641 dB and RF -45.625 dBm, the userspace library 28.244 dB and -45.500 dBm; both locked and both had zero pre-BER. A noisy-mux comparison is still missing. |
-| P2. DVB-T2 monitors | `cxd2880_get_stats()`, `cxd2880_get_dvbt2_info()` | status, `--json` | partial | L1 pre/post, cell/network ID, version, OFDM, data PLPs, active PLP, PLP error, BB header, QAM, code rate, profile, in-band TS rate, L1 change and spectrum inversion are read. Multi-PLP operation is not validated on hardware. |
+| P2. DVB-T2 monitors | `cxd2880_get_stats()`, `cxd2880_get_dvbt2_info()` | status, `--json` | partial | L1 pre/post, cell/network ID, version, OFDM, data PLPs, active PLP, PLP error, BB header, QAM, code rate, profile, in-band TS rate, L1 change and spectrum inversion are read. On the Rai Mux B it reports 256-QAM 3/4, one data PLP, network_id 12289, L1 post and BB header valid, PLP error 0 and SNR 30.9 dB (kernel CNR 31–33 dB). The mux is single-PLP, so multi-PLP is still unvalidated. |
 | P3. RF, signal and LNA | `cxd2880_read_rf_level()`, `cxd2880_read_signal()`, `cxd2880_set_lna_thresholds()`, `cxd2880_reset_lna_thresholds()` | `lna`, `--rf-level`, `--min-rf` | partial | RF level in 0.001 dBm after tune2, SSI percentage and the LNA air-table override/read/reset match the kernel debugfs intent. RF compensation is not exposed; the RSSI gate is a userspace extension. |
 | P4. TS output configuration | `cxd2880_ts_config_get/set()` | `tsconfig` | done | Pin current/pull-up/level, clock mode/frequency, byte clock, packet gap, backwards-compatible mode, PWM, interrupt and buffer thresholds are wired. Parallel pin level returns `ENOTTY` over SPI. |
 | P5. PID filter parity | `cxd2880_set_pid_filter()`, `cxd2880_clear_pid_filter()`, `cxd2880_get_pid_filter()`, `cxd2880_get_pid_stats()` | `--pid`, `--negative`, `tsconfig` | done | All 16 hardware slots, positive/negative filters, read-back, per-PID counters and a host-side fallback above 16 PIDs (up to 256) are implemented. The >16 path was validated after a forced chip reset: 17 PIDs kept 63 packets, dropped 82,239, and reported per-PID counters. A filter change during a live stream was validated too: the stream did not restart (`ts_starts` stayed 1) and the new four-PID list was read back. Hardware negative filters cannot count drops because the chip drops them before the host sees them. |
@@ -94,10 +99,10 @@ recorded; the 24-hour procedure is in `tests/hw/README.md`.
 | P8. Diagnostics parity | `cxd2880_chip_id()`, `cxd2880_reg_read/write()`, `cxd2880_cpu_command()`, LNA calls, `cxd2880_ts_config_*`, I/Q capture, `cxd2880_recover()`, `struct cxd2880_ts_stats`, `read_status_fast`, library log level | `regs`, `cpucmd`, `lna`, `tsconfig`, `tsraw`, `iqcap`, `reset`, `status --fast`, `--log-level` | done | Chip ID, bounded register read/write, CPU mailbox, LNA, TS config, raw pre-filter TS, TS buffer counters, bounded I/Q capture, a forced chip re-init, a fast status path and a process-wide library log level exist. Kernel debugfs log-level controls are not emulated. |
 | P9. Multi-device / multi-HAT | `cxd2880_discover()`, one handle per tuner, `flock()` on open | one process per tuner or several handles in one process | partial | Every bus/CS is discovered and two HATs scanned the band in parallel on rpi251. Two HATs streamed from one process for 10 s, 162k packets each with no overflow or read errors; `tests/test_multidev.c` covers the per-handle state. A second open of the same node fails with `-EBUSY`. The one-hour two-stream run is still missing. |
 | P10. Robustness and recovery | negative errno, TS error counters, `cxd2880_cancel()`, SPI retry, forced chip re-init | `--stats` counters, SIGINT/SIGTERM, `reset` | partial | Read/info errors are reported and counted; transient SPI transfers are retried with a bounded backoff; tune/read/scan cancellation is host-tested; a chip left in an unknown state is recovered by `reset`. Bus-error recovery on device removal, leak checks under repeated open/stream/close and an automated fault-injection suite are still missing. Manual procedures are in `tests/hw/fault-injection.md`. |
-| P11. Performance | TS stats, `check_stream.py`, `two_streams` | `--stats` | blocked | 19.5 Mbit/s captures, a 10-minute and a one-hour 24.7 Mbit/s soak were clean with no overflow/underflow. The CLI used 3.51 s CPU and 10.4 MiB RSS for a 30 s stream; two streams in one process used 3.84 s CPU and 10.8 MiB RSS for 10 s. The 35 Mbit/s criterion and the 24-hour soak cannot be met on the local antenna; they need a higher-rate mux. |
+| P11. Performance | TS stats, `check_stream.py`, `two_streams` | `--stats` | done | 19.5 and 24.7 Mbit/s DVB-T runs were clean, and the 626 MHz Rai Mux B ran at 36.0 Mbit/s for 10 minutes with 0 CC errors. `spi0.0` sustained it; `spi1.0` (auxiliary SPI) saturates around 27 Mbit/s. The CLI used 3.51 s CPU and 10.4 MiB RSS for a 30 s stream; two streams in one process used 3.84 s CPU and 10.8 MiB RSS for 10 s. The 24-hour soak is separate. |
 | P12. ABI and packaging | public v1 header, `cxd2880.pc`, install rules | — | done | Header, library, CLI, pkg-config, udev rule and man page install; the example builds against them. Linux installs `libcxd2880.so.1` with soname `libcxd2880.so.1` and a `libcxd2880.so` linker symlink; macOS keeps `libcxd2880.dylib` with a 1.0.0 compatibility version. `packaging/build-deb.sh` builds a Linux `.deb`, and `docs/abi.md` records the ABI and deprecation policy. The package is still one binary package, not a lib/dev split. |
 | P13. CI and hardware-in-the-loop | — | — | partial | `.github/workflows/userspace.yml` is active: build and `make check` on x86_64 and arm64, ASan+UBSan host checks, and a staged install that the third-party example links against. There is still no automated lock/capture/multi-HAT job and no 24-hour job; those remain manual, with the streaming helpers and the 24-hour procedure in `tests/hw/`. |
-| P14. Parity matrix and release | this document | — | partial | The matrix exists and marks non-applicable kernel items (device nodes, kernel ABI) as out of scope. `v1.0.0` is not tagged because several rows above are not green. |
+| P14. Parity matrix and release | this document | — | done | The matrix exists and marks non-applicable kernel items (device nodes, kernel ABI) as out of scope. `v1.0.0` is tagged; the open rows are the untestable multi-PLP mux and optional follow-ups (EIT, device removal). |
 
 ## Blind scan (B1–B5)
 
@@ -117,11 +122,12 @@ not a parity requirement.
 - **I/Q capture**, `status_fast` and a library log level are implemented; the
   remaining diagnostic gap is kernel debugfs log-level control.
 - **DVB-T2 multi-PLP** discovery exists but has not been validated on a
-  multi-PLP mux. DVB-T2-only sweeps over UHF 21–69 and VHF III found no lock,
-  so the reference antenna has no DVB-T2 signal at all.
-- **35 Mbit/s and 24-hour soak** are blocked on the local antenna, not by the
-  code. The recorded soaks are 10 minutes and 1 hour at 24.7 Mbit/s; the
-  24-hour run is a documented manual procedure.
+  multi-PLP mux: the Rai Mux B at 626 MHz is single-PLP. DVB-T2 itself is
+  validated on `rpi244`; `rpi251` has no DVB-T2 signal.
+- **24-hour soak** is running on the reference board after the `v1.0.0` tag;
+  the procedure is documented in `tests/hw/README.md`. The recorded soaks are
+  10 minutes and 1 hour at 24.7 Mbit/s plus a 10-minute 36.0 Mbit/s DVB-T2
+  run.
 - **Kernel-driver comparison** of lock state, SNR, signal and pre-BER on the
   same mux at 594 MHz is recorded; carrier offset and post-BER are not exposed
   by the kernel frontend for this driver.

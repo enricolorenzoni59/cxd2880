@@ -223,6 +223,38 @@ userspace/build/kinfo /dev/dvb/adapter0/frontend0 594M t
 # {"source":"kernel",...,"lock":1,"cnr_mdb":27641,"strength_rel":-45625,...}
 ```
 
+## DVB-T2
+
+DVB-T2 is the same tune path with `--system t2`; no extra option is needed.
+The Rai Mux B is on UHF channel 40 (626 MHz) from Monte Venda and is a
+single-PLP mux:
+
+```sh
+# status and identification
+LD_LIBRARY_PATH=userspace userspace/cxd2880 status --bus spi0.0 \
+  --freq 626M --system t2 --json
+LD_LIBRARY_PATH=userspace userspace/cxd2880 scan --bus spi0.0 --channels 40 \
+  --system t2 --identify --json
+
+# 10-minute full-mux capture, validated on the fly
+LD_LIBRARY_PATH=userspace sudo chrt -f 10 userspace/cxd2880 --bus spi0.0 \
+  --freq 626M --system t2 --seconds 600 2>/tmp/t2.log | \
+  sudo chrt -f 10 userspace/build/tscheck
+```
+
+On rpi244 this gave 14,364,994 packets / 2,700,618,872 bytes in 10 minutes
+(36.0 Mbit/s), `overflow=0`, `underflow=0`, and `sync=0 cc=0`. The full mux
+only fits on `spi0.0`; `spi1.0` saturates around 27 Mbit/s. For a few PIDs use
+the hardware filter, which also works on `spi1.0`:
+
+```sh
+LD_LIBRARY_PATH=userspace userspace/cxd2880 --bus spi1.0 --freq 626M \
+  --system t2 --seconds 15 --pid 0 --pid 0x11 --pid 0x1000
+```
+
+The mux has one data PLP, so this does not exercise multi-PLP. DVB-T2 SNR is
+read after the sync state settles; `status` retries for up to one second.
+
 ## Kernel comparison
 
 With one HAT left on the kernel driver and the other bound to spidev, tune the

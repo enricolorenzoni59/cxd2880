@@ -281,18 +281,21 @@ for 256 KiB and falls back to 4 KiB, so the ceiling is discovered at open time
 rather than assumed. The demo CLI reads in 188,000-byte blocks with a 100 ms
 poll timeout; the library polls the backlog every 5 ms.
 
-Measured on rpi251 at 594 MHz (24.7 Mbit/s):
+Measured on rpi251 at 594 MHz (24.7 Mbit/s) and rpi244 at 626 MHz (DVB-T2,
+36.0 Mbit/s):
 
 | Consumer | CPU | Max RSS |
 |---|---|---|
 | CLI, 30 s stream | 3.51 s (11% of one core) | 10.4 MiB |
 | Two streams in one process, 10 s | 3.84 s total (35% of one core) | 10.8 MiB |
 
-The one-hour soak stayed at `overflow=0`, `underflow=0`, `read_err=0` with a
-peak backlog of 732 packets, so the defaults have headroom at this mux rate.
-A 35 Mbit/s mux is not available to confirm the same margin; the caller can
-raise the block size up to the buffer ceiling, and `chrt -f` was only needed
-for the soak validator, not for the library.
+The one-hour DVB-T soak stayed at `overflow=0`, `underflow=0`, `read_err=0`
+with a peak backlog of 732 packets. The 10-minute DVB-T2 run at 36.0 Mbit/s
+also stayed at zero errors with a peak backlog of 833. On that board `spi0.0`
+sustained 36 Mbit/s while `spi1.0` (auxiliary SPI) saturated near 27 Mbit/s;
+use the main SPI controller for full-mux captures, or a PID filter on the
+auxiliary one. `chrt -f 10` was used on both ends of the soak pipeline so a
+scheduling hiccup in the validator cannot starve the reader.
 
 ## Limitations
 

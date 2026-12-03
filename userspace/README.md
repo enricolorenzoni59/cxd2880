@@ -230,15 +230,31 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
 - a second open of a busy tuner fails with `Device or resource busy`
 - side by side with the kernel driver on 594 MHz: both locked, kernel CNR
   27.641 dB and userspace SNR 28.244 dB, RF -45.6 dBm on both, pre-BER zero
+- DVB-T2 lock on the Rai Mux B at 626 MHz (channel 40) from Monte Venda on
+  `rpi244`: 256-QAM 3/4, one data PLP, ONID 8572, TSID 2, provider Rai
+- 10-minute DVB-T2 run at 626 MHz: 14,364,994 packets, 2,700,618,872 bytes
+  (36.0 Mbit/s), `overflow=0`, `underflow=0`, `max_backlog=833`, 0 sync
+  errors, 0 continuity errors. This is the first mux above the 35 Mbit/s
+  target, and it meets the 10-minute MVP criterion.
+- throughput depends on the SPI controller: `spi0.0` sustained 36 Mbit/s,
+  while `spi1.0` (auxiliary SPI) saturated around 27 Mbit/s and overflowed on
+  the same mux. The PID filter makes `spi1.0` usable for a handful of PIDs:
+  T2 with PIDs 0/0x11/0x1000 passed 375 packets in 15 s with `overflow=0`
+- DVB-T2 SNR is read after the sync state settles; `status` retries for up to
+  one second and reports the same ballpark as the kernel CNR (30.9 dB vs
+  31-33 dB)
 
 ## Limits and next steps
 
 - Only the SPI TS output is implemented. The `TS`/`SDIO` output modes and the
   diversity (two-chip) mode are not.
-- A DVB-T2 mux is not receivable at the reference site: T2-only sweeps over
-  UHF 21–69 and VHF III found no lock. The strongest local mux is 24.7 Mbit/s,
-  so DVB-T2 multi-PLP and the 35 Mbit/s target are unverified. The 24-hour
-  soak is a documented manual procedure.
+- The rpi251 site has no DVB-T2 signal (T2-only sweeps over UHF 21–69 and VHF
+  III found no lock); the rpi244 site receives the Rai Mux B at 626 MHz, and
+  that is where DVB-T2 and the 35 Mbit/s target are validated. The mux has a
+  single data PLP, so multi-PLP operation is still unverified. DVB-T2 SNR is
+  available once the sync state settles; a status snapshot taken at the first
+  lock waits for it instead of returning an empty value. The 24-hour soak is
+  running on the reference board and its procedure is documented.
 - `regs`, `cpucmd`, `lna`, `tsconfig`, `tsraw` and `iqcap` diagnostics are
   available; the sysfs-style diagnostics are not exposed yet.
 - There is no standard userspace DVB frontend ABI. Keeping the tuner in a
