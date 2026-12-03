@@ -85,6 +85,10 @@ jobs:
 
   macos:
     name: macOS build and check
+    # Hosted macOS runners are not available to every account. Enable the
+    # job with the repository variable CXD2880_MACOS_CI=true once a runner
+    # (hosted or self-hosted with the macos-13 label) is available.
+    if: vars.CXD2880_MACOS_CI == 'true'
     runs-on: macos-13
     timeout-minutes: 20
     steps:
