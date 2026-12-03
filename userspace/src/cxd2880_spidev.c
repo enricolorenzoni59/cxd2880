@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifdef __linux__
@@ -28,6 +29,55 @@
 #define SPI_IOC_WR_BUFSIZ _IOW(SPI_IOC_MAGIC, 7, __u32)
 #endif
 
+static int cxd2880_spi_transient(int err)
+{
+	switch (err) {
+	case -EINTR:
+	case -EIO:
+	case -ETIMEDOUT:
+	case -EAGAIN:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+int cxd2880_spi_retry_decision(int err, unsigned int attempt,
+			       unsigned int max_attempts,
+			       unsigned int *backoff_ms)
+{
+	unsigned int delay;
+	unsigned int i;
+
+	if (err >= 0 || !cxd2880_spi_transient(err))
+		return 0;
+	if (max_attempts < 2 || attempt >= max_attempts)
+		return 0;
+
+	/* Exponential backoff, short and capped: 2, 4, 8, 16, 20 ms. */
+	delay = CXD2880_SPI_RETRY_BACKOFF_MS;
+	for (i = 1; i < attempt && delay < CXD2880_SPI_RETRY_BACKOFF_MAX_MS; i++)
+		delay *= 2;
+	if (delay > CXD2880_SPI_RETRY_BACKOFF_MAX_MS)
+		delay = CXD2880_SPI_RETRY_BACKOFF_MAX_MS;
+	if (backoff_ms)
+		*backoff_ms = delay;
+	return 1;
+}
+
+#ifdef __linux__
+static void cxd2880_spi_backoff(unsigned int ms)
+{
+	struct timespec ts = {
+		.tv_sec = (time_t)(ms / 1000),
+		.tv_nsec = (long)(ms % 1000) * 1000000L,
+	};
+
+	while (nanosleep(&ts, &ts) < 0 && errno == EINTR)
+		;
+}
+#endif
+
 static int cxd2880_spidev_write(struct cxd2880_spi *spi,
 				const u8 *data, u32 size)
 {
@@ -39,10 +89,21 @@ static int cxd2880_spidev_write(struct cxd2880_spi *spi,
 		.speed_hz = spi->flags,
 		.bits_per_word = 8,
 	};
+	unsigned int attempt;
 
-	if (ioctl(sp->fd, SPI_IOC_MESSAGE(1), &tr) < 0)
-		return -errno;
-	return 0;
+	for (attempt = 1; ; attempt++) {
+		unsigned int backoff = 0;
+		int err;
+
+		if (ioctl(sp->fd, SPI_IOC_MESSAGE(1), &tr) >= 0)
+			return 0;
+		err = -errno;
+		if (!cxd2880_spi_retry_decision(err, attempt,
+						 sp->retry_attempts,
+						 &backoff))
+			return err;
+		cxd2880_spi_backoff(backoff);
+	}
 #else
 	(void)sp;
 	(void)data;
@@ -71,10 +132,21 @@ static int cxd2880_spidev_write_read(struct cxd2880_spi *spi,
 			.bits_per_word = 8,
 		},
 	};
+	unsigned int attempt;
 
-	if (ioctl(sp->fd, SPI_IOC_MESSAGE(2), tr) < 0)
-		return -errno;
-	return 0;
+	for (attempt = 1; ; attempt++) {
+		unsigned int backoff = 0;
+		int err;
+
+		if (ioctl(sp->fd, SPI_IOC_MESSAGE(2), tr) >= 0)
+			return 0;
+		err = -errno;
+		if (!cxd2880_spi_retry_decision(err, attempt,
+						 sp->retry_attempts,
+						 &backoff))
+			return err;
+		cxd2880_spi_backoff(backoff);
+	}
 #else
 	(void)sp;
 	(void)tx_data;
@@ -99,6 +171,7 @@ int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 		return -EINVAL;
 
 	memset(sp, 0, sizeof(*sp));
+	sp->retry_attempts = CXD2880_SPI_DEFAULT_ATTEMPTS;
 	if (speed_hz == 0)
 		speed_hz = CXD2880_DEFAULT_SPEED_HZ;
 
