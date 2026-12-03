@@ -33,6 +33,7 @@
 static volatile sig_atomic_t stop_requested;
 static struct cxd2880_dev *scan_dev;
 static struct cxd2880_dev *iqcap_dev;
+static struct cxd2880_dev *active_dev;
 
 static void on_signal(int sig)
 {
@@ -42,6 +43,21 @@ static void on_signal(int sig)
 		cxd2880_scan_cancel(scan_dev);
 	if (iqcap_dev)
 		cxd2880_iqcap_cancel(iqcap_dev);
+	if (active_dev)
+		cxd2880_cancel(active_dev);
+}
+
+static void install_signals(void)
+{
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	signal(SIGPIPE, on_signal);
+}
+
+static void print_version(FILE *f)
+{
+	fprintf(f, "cxd2880 %s (API %d)\n", cxd2880_version(),
+		CXD2880_API_VERSION);
 }
 
 static void usage(FILE *f)
@@ -75,6 +91,7 @@ static void usage(FILE *f)
 "      --scan             list the CXD2880 tuners on the SPI buses\n"
 "      --probe            read the chip id and exit\n"
 "  -q, --quiet            no status output\n"
+"  -V, --version          print the library version and exit\n"
 "  -h, --help             this text\n"
 "\n"
 "The MPEG-TS stream is written to stdout; status messages go to stderr.\n"
@@ -215,8 +232,11 @@ static int wait_for_lock(struct cxd2880_dev *dev, int timeout_ms,
 	uint64_t deadline = now_ms() + (uint64_t)timeout_ms;
 
 	for (;;) {
-		int ret = cxd2880_read_status(dev, st);
+		int ret;
 
+		if (stop_requested)
+			return -ECANCELED;
+		ret = cxd2880_read_status(dev, st);
 		if (ret)
 			return ret;
 		if (st->has_lock)
@@ -1125,24 +1145,38 @@ static int tsraw_main(int argc, char **argv)
 	if (!quiet)
 		fprintf(stderr, "cxd2880: tsraw on %s\n", path);
 
+	install_signals();
+	active_dev = dev;
+	if (stop_requested) {
+		active_dev = NULL;
+		cxd2880_close(dev);
+		return 0;
+	}
+
 	ret = cxd2880_tune(dev, freq, bw, std, (uint16_t)plp);
 	if (ret) {
+		if (ret == -ECANCELED && stop_requested) {
+			active_dev = NULL;
+			cxd2880_close(dev);
+			return 0;
+		}
 		fprintf(stderr, "cxd2880: tune: %s\n", cxd2880_strerror(ret));
 		goto fail;
 	}
 
 	ret = wait_for_lock(dev, lock_timeout, &st);
 	if (ret < 0) {
+		if (ret == -ECANCELED && stop_requested) {
+			active_dev = NULL;
+			cxd2880_close(dev);
+			return 0;
+		}
 		fprintf(stderr, "cxd2880: status: %s\n", cxd2880_strerror(ret));
 		goto fail;
 	}
 	if (!ret && !quiet)
 		fprintf(stderr, "cxd2880: no lock after %d ms, capturing anyway\n",
 			lock_timeout);
-
-	signal(SIGINT, on_signal);
-	signal(SIGTERM, on_signal);
-	signal(SIGPIPE, on_signal);
 
 	buf = malloc(188 * 1000);
 	if (!buf) {
@@ -1168,6 +1202,8 @@ static int tsraw_main(int argc, char **argv)
 
 			n = cxd2880_read_ts(dev, buf, 188 * 1000, 100);
 			if (n < 0) {
+				if (n == -ECANCELED && stop_requested)
+					break;
 				fprintf(stderr, "cxd2880: read TS: %s\n",
 					cxd2880_strerror((int)n));
 				ret = -1;
@@ -1199,6 +1235,7 @@ static int tsraw_main(int argc, char **argv)
 	}
 
 	free(buf);
+	active_dev = NULL;
 	cxd2880_close(dev);
 	if (close_out)
 		close(out_fd);
@@ -1206,6 +1243,7 @@ static int tsraw_main(int argc, char **argv)
 
 fail:
 	free(buf);
+	active_dev = NULL;
 	if (dev)
 		cxd2880_close(dev);
 	if (close_out)
@@ -2744,6 +2782,7 @@ int main(int argc, char **argv)
 		{ "probe", no_argument, NULL, 8 },
 		{ "log-level", required_argument, NULL, 9 },
 		{ "quiet", no_argument, NULL, 'q' },
+		{ "version", no_argument, NULL, 'V' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
@@ -2764,7 +2803,7 @@ int main(int argc, char **argv)
 	struct cxd2880_status st;
 	int opt, ret;
 
-	while ((opt = getopt_long(argc, argv, "b:c:f:w:s:p:t:n:qh", options,
+	while ((opt = getopt_long(argc, argv, "b:c:f:w:s:p:t:n:qVh", options,
 				  NULL)) != -1) {
 		switch (opt) {
 		case 'b':
@@ -2813,6 +2852,9 @@ int main(int argc, char **argv)
 		case 'q':
 			quiet = 1;
 			break;
+		case 'V':
+			print_version(stdout);
+			return 0;
 		case 'h':
 			usage(stdout);
 			return 0;
@@ -2915,8 +2957,21 @@ int main(int argc, char **argv)
 	if (!quiet)
 		fprintf(stderr, "cxd2880: tuned bus %s\n", path);
 
+	install_signals();
+	active_dev = dev;
+	if (stop_requested) {
+		active_dev = NULL;
+		cxd2880_close(dev);
+		return 0;
+	}
+
 	ret = cxd2880_tune(dev, freq, bw, std, (uint16_t)plp);
 	if (ret) {
+		if (ret == -ECANCELED && stop_requested) {
+			active_dev = NULL;
+			cxd2880_close(dev);
+			return 0;
+		}
 		fprintf(stderr, "cxd2880: tune: %s\n", cxd2880_strerror(ret));
 		goto fail;
 	}
@@ -2933,6 +2988,11 @@ int main(int argc, char **argv)
 
 	ret = wait_for_lock(dev, lock_timeout, &st);
 	if (ret < 0) {
+		if (ret == -ECANCELED && stop_requested) {
+			active_dev = NULL;
+			cxd2880_close(dev);
+			return 0;
+		}
 		fprintf(stderr, "cxd2880: status: %s\n", cxd2880_strerror(ret));
 		goto fail;
 	}
@@ -2945,16 +3005,13 @@ int main(int argc, char **argv)
 	}
 
 	if (check) {
+		active_dev = NULL;
 		cxd2880_close(dev);
 		return ret ? 0 : 1;
 	}
 
 	/* wait_for_lock() returns 1 on success; from here ret is the stream error. */
 	ret = 0;
-
-	signal(SIGINT, on_signal);
-	signal(SIGTERM, on_signal);
-	signal(SIGPIPE, on_signal);
 
 	{
 		uint8_t *buf = malloc(188 * 1000);
@@ -2979,6 +3036,8 @@ int main(int argc, char **argv)
 
 			n = cxd2880_read_ts(dev, buf, 188 * 1000, 100);
 			if (n < 0) {
+				if (n == -ECANCELED && stop_requested)
+					break;
 				fprintf(stderr, "cxd2880: read TS: %s\n",
 					cxd2880_strerror((int)n));
 				ret = -1;
@@ -3026,10 +3085,12 @@ int main(int argc, char **argv)
 		}
 	}
 
+	active_dev = NULL;
 	cxd2880_close(dev);
 	return ret ? 1 : 0;
 
 fail:
+	active_dev = NULL;
 	cxd2880_close(dev);
 	return 1;
 }
