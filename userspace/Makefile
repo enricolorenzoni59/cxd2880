@@ -200,7 +200,7 @@ $(BUILD)/test_pidfilter: tests/test_pidfilter.c $(LIB_OBJS) | $(BUILD)
 $(BUILD)/test_spi_retry: tests/test_spi_retry.c src/cxd2880_spidev.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
-$(BUILD)/test_spidev_lock: tests/test_spidev_lock.c src/cxd2880_spidev.c | $(BUILD)
+$(BUILD)/test_spidev_lock: tests/test_spidev_lock.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_multidev: tests/test_multidev.c $(LIB_OBJS) | $(BUILD)

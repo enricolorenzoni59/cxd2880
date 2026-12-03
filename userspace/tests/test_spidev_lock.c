@@ -14,9 +14,20 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "cxd2880.h"
 #include "cxd2880_spidev.h"
 
 static int failures;
+
+static int count_fds(void)
+{
+	int fd, n = 0;
+
+	for (fd = 0; fd < 1024; fd++)
+		if (fcntl(fd, F_GETFD) != -1)
+			n++;
+	return n;
+}
 
 #define CHECK(cond) do { \
 	if (!(cond)) { \
@@ -52,6 +63,26 @@ int main(void)
 	CHECK(ret == 0);
 
 	CHECK(cxd2880_spidev_unlock(b) == 0);
+
+	/*
+	 * A failed open must close its fd and free its handle. A regular file
+	 * is not a spidev node, so the ioctl setup fails after open().
+	 */
+	{
+		int before = count_fds();
+		int i;
+
+		for (i = 0; i < 200; i++) {
+			struct cxd2880_dev *dev = NULL;
+			uint8_t id;
+
+			CHECK(cxd2880_open(&dev, path, 0) < 0);
+			CHECK(dev == NULL);
+			CHECK(cxd2880_probe(path, &id) < 0);
+		}
+		CHECK(count_fds() == before);
+	}
+
 	close(a);
 	close(b);
 	unlink(path);
