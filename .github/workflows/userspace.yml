@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Host-only CI for the userspace driver under userspace/.
+#
+# It covers build + make check on x86_64 and arm64, an ASan/UBSan run of the
+# host checks, and a staged install that the third-party example compiles and
+# links against. Hardware and kernel-driver comparison stay manual; see
+# userspace/tests/hw/.
+#
+# The paths filter keeps this workflow off kernel-only changes. Kernel CI lives
+# in ci.yml, kernel-matrix.yml and kernel-tests.yml and is not touched here.
+
+name: userspace
+
+on:
+  push:
+    paths:
+      - 'userspace/**'
+      - 'kmod/**'
+      - '.github/workflows/userspace.yml'
+  pull_request:
+    paths:
+      - 'userspace/**'
+      - 'kmod/**'
+      - '.github/workflows/userspace.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: userspace-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-and-check:
+    name: build and check (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          # GitHub-hosted arm64 runners are available to public repositories.
+          # Drop this entry if the repository cannot use them.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        run: cc --version && make --version && python3 --version
+
+      - name: Build
+        run: make -C userspace -j"$(getconf _NPROCESSORS_ONLN)"
+
+      - name: Host checks
+        run: make -C userspace check
+
+  sanitizers:
+    name: ASan + UBSan host checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CC: clang
+      CFLAGS: -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+      LDFLAGS: -fsanitize=address,undefined
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build and run the checks with sanitizers
+        run: |
+          make -C userspace clean
+          make -C userspace check
+
+  deb-package:
+    name: build the Linux .deb
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Build the package
+        run: ./userspace/packaging/build-deb.sh
+
+      - name: Check the package contents
+        run: |
+          deb=$(ls userspace/packaging/dist/*.deb)
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb" > "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'libcxd2880\.so\.1$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'libcxd2880\.so -> libcxd2880\.so\.1$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'libcxd2880-dvb\.so$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'include/cxd2880\.h$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'pkgconfig/cxd2880\.pc$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'bin/cxd2880$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'bin/cxd2880-dvb-probe$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'man1/cxd2880\.1$' "$RUNNER_TEMP/contents.txt"
+          grep -Eq 'udev/rules\.d/99-cxd2880\.rules$' "$RUNNER_TEMP/contents.txt"
+
+  staged-install:
+    name: staged install and example link
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install into a staging tree
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          make -C userspace clean
+          make -C userspace
+          make -C userspace install DESTDIR="$stage" PREFIX=/usr/local
+
+          test -f "$stage/usr/local/lib/libcxd2880.so.1"
+          test -L "$stage/usr/local/lib/libcxd2880.so"
+          test -f "$stage/usr/local/lib/libcxd2880-dvb.so"
+          test -f "$stage/usr/local/include/cxd2880.h"
+          test -f "$stage/usr/local/lib/pkgconfig/cxd2880.pc"
+          test -f "$stage/usr/local/bin/cxd2880"
+          test -f "$stage/usr/local/bin/cxd2880-dvb-probe"
+          test -f "$stage/usr/local/share/man/man1/cxd2880.1"
+          test -f "$stage/usr/local/lib/udev/rules.d/99-cxd2880.rules"
+
+      - name: Check the soname and the linker symlink
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          readelf -d "$stage/usr/local/lib/libcxd2880.so.1" |
+            grep -E 'SONAME.*\[libcxd2880\.so\.1\]'
+          link="$(readlink "$stage/usr/local/lib/libcxd2880.so")"
+          test "$link" = "libcxd2880.so.1"
+
+      - name: pkg-config sanity
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          PKG_CONFIG_PATH="$stage/usr/local/lib/pkgconfig" \
+            pkg-config --exists cxd2880
+          PKG_CONFIG_PATH="$stage/usr/local/lib/pkgconfig" \
+            pkg-config --modversion cxd2880
+          PKG_CONFIG_PATH="$stage/usr/local/lib/pkgconfig" \
+            pkg-config --libs cxd2880 | grep -- '-lcxd2880'
+
+      - name: Build the third-party example against the staged tree
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          make -C userspace/examples \
+            CXD2880_CFLAGS="-I$stage/usr/local/include" \
+            CXD2880_LIBS="-L$stage/usr/local/lib -lcxd2880"
+
+      - name: Run the example through the staged library
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          LD_LIBRARY_PATH="$stage/usr/local/lib" \
+            ./userspace/examples/stream --help > /dev/null
+          LD_LIBRARY_PATH="$stage/usr/local/lib" ldd \
+            ./userspace/examples/stream | grep 'libcxd2880\.so\.1'
