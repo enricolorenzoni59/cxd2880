@@ -142,7 +142,8 @@ $(BUILD)/%.o: ../kmod/%.c | $(BUILD)
 check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(BUILD)/test_stats $(BUILD)/test_err $(BUILD)/test_lifecycle \
 	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap \
-	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry
+	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
+	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_checkpoint
@@ -154,6 +155,8 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	./$(BUILD)/test_iqcap
 	./$(BUILD)/test_pidfilter
 	./$(BUILD)/test_spi_retry
+	./$(BUILD)/test_spidev_lock
+	./$(BUILD)/test_multidev
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/libcxd2880.c
@@ -196,6 +199,32 @@ $(BUILD)/test_pidfilter: tests/test_pidfilter.c $(LIB_OBJS) | $(BUILD)
 
 $(BUILD)/test_spi_retry: tests/test_spi_retry.c src/cxd2880_spidev.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_spidev_lock: tests/test_spidev_lock.c src/cxd2880_spidev.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_multidev: tests/test_multidev.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+# Hardware-only helpers; they need a tuner and are not part of `check`.
+HW_TOOLS = $(BUILD)/two_streams $(BUILD)/reconfig $(BUILD)/tscheck
+ifeq ($(shell uname -s),Linux)
+HW_TOOLS += $(BUILD)/kinfo
+endif
+
+hw-tools: $(HW_TOOLS)
+
+$(BUILD)/two_streams: tests/hw/two_streams.c $(LIB) $(LIB_LINK) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $< -L. -lcxd2880 $(RPATH)
+
+$(BUILD)/reconfig: tests/hw/reconfig.c $(LIB) $(LIB_LINK) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $< -L. -lcxd2880 $(RPATH)
+
+$(BUILD)/kinfo: tests/hw/kinfo.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $<
+
+$(BUILD)/tscheck: tests/hw/tscheck.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $<
 
 install: all
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR) \

@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
@@ -157,6 +158,20 @@ static int cxd2880_spidev_write_read(struct cxd2880_spi *spi,
 #endif
 }
 
+int cxd2880_spidev_trylock(int fd)
+{
+	if (flock(fd, LOCK_EX | LOCK_NB) == 0)
+		return 0;
+	if (errno == EWOULDBLOCK || errno == EAGAIN)
+		return -EBUSY;
+	return -errno;
+}
+
+int cxd2880_spidev_unlock(int fd)
+{
+	return flock(fd, LOCK_UN) == 0 ? 0 : -errno;
+}
+
 int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 			u32 speed_hz)
 {
@@ -178,6 +193,16 @@ int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 	fd = open(path, O_RDWR);
 	if (fd < 0)
 		return -errno;
+
+	/* One writer per tuner: a second open fails fast with -EBUSY. */
+	{
+		int lock = cxd2880_spidev_trylock(fd);
+
+		if (lock) {
+			close(fd);
+			return lock;
+		}
+	}
 
 #ifdef __linux__
 	if (ioctl(fd, SPI_IOC_WR_MODE, &mode) < 0 ||
