@@ -7,6 +7,7 @@ cxd2880-dvb-probe
 cxd2880.pc
 tests/test_cli_parse
 libcxd2880.dylib
-
+cxd2880-tui
+cxd2880-tui.dSYM/
 build-asan/
 *.dSYM/

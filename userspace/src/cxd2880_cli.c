@@ -89,6 +89,7 @@ static void usage(FILE *f)
 "  -t, --seconds N        stop after N seconds (default: until SIGINT)\n"
 "  -n, --packets N        stop after N TS packets\n"
 "      --stats            print status to stderr every second\n"
+"      --stats-json       emit live diagnostic JSON on stderr\n"
 "      --check            tune and report, do not stream\n"
 "      --log-level L      library diagnostics: none|error|warn|info|debug\n"
 "      --scan             list the CXD2880 tuners on the SPI buses\n"
@@ -212,6 +213,27 @@ static void print_ts_stats(struct cxd2880_dev *dev)
 		st.starts, (unsigned long long)st.packets,
 		(unsigned long long)st.bytes, st.overflow, st.underflow,
 		st.info_errors, st.read_errors, st.max_backlog);
+}
+
+static void print_live_json(struct cxd2880_dev *dev, uint64_t timestamp_ms)
+{
+	struct cxd2880_stats stats;
+	struct cxd2880_ts_stats ts;
+	char diagnostics[4096];
+
+	if (cxd2880_get_stats(dev, &stats) ||
+	    cxd2880_stats_format_json(&stats, diagnostics, sizeof(diagnostics)) ||
+	    cxd2880_get_ts_stats(dev, &ts))
+		return;
+	diagnostics[strcspn(diagnostics, "\n")] = 0;
+	fprintf(stderr, "{\"event\":\"diagnostics\",\"time_ms\":%llu,"
+		"\"rf\":%s,\"ts\":{\"packets\":%llu,\"bytes\":%llu,"
+		"\"overflow\":%u,\"underflow\":%u,\"info_errors\":%u,"
+		"\"read_errors\":%u,\"max_backlog\":%u}}\n",
+		(unsigned long long)timestamp_ms, diagnostics,
+		(unsigned long long)ts.packets, (unsigned long long)ts.bytes,
+		ts.overflow, ts.underflow, ts.info_errors, ts.read_errors,
+		ts.max_backlog);
 }
 
 static void print_pid_stats(struct cxd2880_dev *dev)
@@ -2788,6 +2810,7 @@ int main(int argc, char **argv)
 		{ "seconds", required_argument, NULL, 't' },
 		{ "packets", required_argument, NULL, 'n' },
 		{ "stats", no_argument, NULL, 5 },
+		{ "stats-json", no_argument, NULL, 10 },
 		{ "check", no_argument, NULL, 6 },
 		{ "scan", no_argument, NULL, 7 },
 		{ "probe", no_argument, NULL, 8 },
@@ -2807,7 +2830,7 @@ int main(int argc, char **argv)
 	long seconds = 0;
 	long long packets = 0;
 	int check = 0, scan = 0, probe = 0, stats = 0, quiet = 0;
-	int negative = 0;
+	int negative = 0, stats_json = 0;
 	uint16_t pids[CXD2880_TS_SW_PIDS_MAX];
 	size_t pid_count = 0;
 	struct cxd2880_dev *dev = NULL;
@@ -2911,6 +2934,9 @@ int main(int argc, char **argv)
 			break;
 		case 8:
 			probe = 1;
+			break;
+		case 10:
+			stats_json = 1;
 			break;
 		case 9: {
 			enum cxd2880_log_level level;
@@ -3026,7 +3052,7 @@ int main(int argc, char **argv)
 
 	{
 		uint8_t *buf = malloc(188 * 1000);
-		uint64_t deadline = 0, last_status = now_ms();
+		uint64_t deadline = 0, last_status = now_ms(), last_json = 0;
 		long long total = 0;
 
 		if (!buf) {
@@ -3044,6 +3070,11 @@ int main(int argc, char **argv)
 				break;
 			if (deadline && now_ms() >= deadline)
 				break;
+
+			if (stats_json && now_ms() - last_json >= STATUS_INTERVAL_MS) {
+				last_json = now_ms();
+				print_live_json(dev, last_json);
+			}
 
 			n = cxd2880_read_ts(dev, buf, 188 * 1000, 100);
 			if (n < 0) {

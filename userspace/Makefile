@@ -91,9 +91,12 @@ DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
 CLI = cxd2880
+TUI = cxd2880-tui
+PKG_CONFIG ?= pkg-config
+TUI_SRCS = tui/cxd2880_tui.c tui/tui_model.c
 PROBE = cxd2880-dvb-probe
 
-.PHONY: all lib dvb cli probe pc check install uninstall clean FORCE
+.PHONY: all lib dvb cli tui check-tui probe pc check install uninstall clean FORCE
 
 all: $(ALL_TARGETS)
 
@@ -118,6 +121,19 @@ cli: $(CLI)
 $(CLI): $(CLI_SRCS) $(LIB) $(LIB_LINK)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $(CLI_SRCS) \
 		-L. -lcxd2880 $(RPATH)
+
+tui: $(TUI)
+
+$(TUI): $(TUI_SRCS) tui/tui_model.h $(CLI)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE `$(PKG_CONFIG) --cflags json-c` \
+		-o $@ $(TUI_SRCS) `$(PKG_CONFIG) --libs json-c`
+
+check-tui: $(BUILD)/test_tui
+	./$(BUILD)/test_tui
+
+$(BUILD)/test_tui: tests/test_tui.c tui/tui_model.c tui/tui_model.h | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -D_GNU_SOURCE -Itui `$(PKG_CONFIG) --cflags json-c` \
+		-o $@ tests/test_tui.c tui/tui_model.c `$(PKG_CONFIG) --libs json-c`
 
 probe: $(PROBE)
 
@@ -277,4 +293,4 @@ uninstall:
 	fi
 
 clean:
-	rm -rf $(BUILD) $(LIB) $(LIB_LINK) $(DVB_LIB) $(CLI) $(PROBE) $(PC)
+	rm -rf $(BUILD) $(LIB) $(LIB_LINK) $(DVB_LIB) $(CLI) $(TUI) $(PROBE) $(PC)

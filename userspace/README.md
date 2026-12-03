@@ -101,6 +101,37 @@ userspace/cxd2880 tsraw --bus ch347 --speed 60000000 \
   --freq 546M --system t2 --plp 0 --seconds 30 --out mux.ts
 ```
 
+## Antenna TUI
+
+The optional native C text interface scans for muxes, previews the first video
+service as grayscale ASCII, and shows live RF, SNR, signal strength, lock,
+BER/PER, carrier offset, and transport-stream counters. It uses the same tuner
+session for the preview and diagnostics. The TUI build needs `pkg-config`
+and `json-c`; video preview requires `ffmpeg` on PATH.
+
+```sh
+# macOS, in addition to the CH347 build dependencies above
+brew install json-c ffmpeg
+make -C userspace tui
+userspace/cxd2880-tui --bus ch347 --speed 60000000
+```
+
+Press **s** to scan, **Up/Down** (or **k/j**) to select a mux, and **Enter**
+to tune. Press **m** for the mux list, **Esc** to return to live view or cancel
+a scan, and **q** to quit. Scan results merge into
+`${XDG_STATE_HOME:-$HOME/.local/state}/cxd2880/muxes.json`.
+Use `--cache FILE` to keep separate lists. The default scan covers UHF;
+`--band all` includes VHF III and `--channels 22,30` limits a UHF scan to a
+short channel list.
+
+The UI scheduler targets 120 Hz by default and writes only changed rows.
+Ghostty receives synchronized screen updates. The video preview displays the
+latest decoded frame at the source rate, while demodulator metrics update once
+a second. The status bar reports the UI scheduler rate and decoded video rate
+separately.
+
+Run `make -C userspace check-tui` for the antenna TUI unit tests.
+
 ## Use
 
 ```sh
