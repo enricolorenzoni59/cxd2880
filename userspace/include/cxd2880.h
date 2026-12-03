@@ -19,6 +19,10 @@ extern "C" {
 #endif
 
 #define CXD2880_API_VERSION 1
+#define CXD2880_VERSION_STRING "1"
+
+/* Version of the library, matching the pkg-config version. */
+const char *cxd2880_version(void);
 
 /*
  * Library diagnostics.
@@ -487,6 +491,17 @@ void cxd2880_iqcap_cancel(struct cxd2880_dev *dev);
 void cxd2880_iqcap_free(struct cxd2880_iqcap *cap);
 
 /*
+ * cxd2880_cancel - ask the current tune, read or scan to stop early.
+ *
+ * Sets a flag checked between tune phases, in the TS read/poll loop and
+ * between scan candidates. The call only performs a plain atomic store, so it
+ * is safe to use from a signal handler. cxd2880_scan_cancel() is an alias.
+ * A new cxd2880_tune() clears the flag; a cancelled tune or read returns
+ * -ECANCELED.
+ */
+void cxd2880_cancel(struct cxd2880_dev *dev);
+
+/*
  * cxd2880_tune - run the two-phase tune and leave the TS flowing.
  * @standard: CXD2880_DVBT2, CXD2880_DVBT or CXD2880_AUTO. AUTO tries
  *            DVB-T2 first and falls back to DVB-T when nothing locks.
@@ -835,7 +850,7 @@ int cxd2880_scan(struct cxd2880_dev *dev,
 		 const struct cxd2880_scan_params *params,
 		 cxd2880_scan_cb cb, void *opaque);
 
-/* Thread-safe: sets the cancel flag checked between candidates. */
+/* Thread-safe alias for cxd2880_cancel(); kept for scan callers. */
 void cxd2880_scan_cancel(struct cxd2880_dev *dev);
 
 const char *cxd2880_strerror(int err);
