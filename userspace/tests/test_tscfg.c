@@ -287,8 +287,25 @@ static void check_pid_filter(void)
 	CHECK(filter.pid[0].pid == 0x100);
 	CHECK(filter.pid[15].pid == 0x10f);
 
+	/* More than the 16 hardware slots falls back to the host filter. */
 	CHECK(cxd2880_set_pid_filter(&dev, pids, CXD2880_TS_PID_SLOTS + 1,
-				     0) == -E2BIG);
+				     0) == 0);
+	{
+		struct cxd2880_pid_stats st;
+
+		CHECK(cxd2880_get_pid_stats(&dev, &st) == 0);
+		CHECK(st.filter_active == 1);
+		CHECK(st.software == 1);
+		CHECK(st.count == CXD2880_TS_PID_SLOTS + 1);
+		CHECK(st.pid[0].pid == 0x100);
+		CHECK(st.pid[CXD2880_TS_PID_SLOTS].pid == 0x200);
+	}
+	/* The chip holds pass-all; the read-back shows the null PID. */
+	CHECK(cxd2880_get_pid_filter(&dev, &filter) == 0);
+	CHECK(filter.count == 1);
+	CHECK(filter.negative == 1);
+	CHECK(filter.pid[0].pid == 0x1fff);
+
 	CHECK(cxd2880_set_pid_filter(&dev, pids, 0, 0) == 0);
 	CHECK(cxd2880_get_pid_filter(&dev, &filter) == 0);
 	CHECK(filter.count == 0);

@@ -324,6 +324,96 @@ int cxd2880_chip_id(struct cxd2880_dev *dev, uint8_t *chip_id)
 	return 0;
 }
 
+/*
+ * Reset the PID counters from the current filter metadata. The caller either
+ * has just installed a filter or has just started a new stream.
+ */
+static void cxd2880_pid_stats_reset(struct cxd2880_dev *dev)
+{
+	size_t i;
+
+	memset(&dev->pid_stats, 0, sizeof(dev->pid_stats));
+	dev->pid_stats.filter_active = dev->pid_filter_active;
+	dev->pid_stats.negative = dev->pid_filter_negative;
+	dev->pid_stats.software = dev->pid_filter_software;
+	dev->pid_stats.count = dev->pid_filter_count;
+	for (i = 0; i < dev->pid_filter_count; i++)
+		dev->pid_stats.pid[i].pid = dev->pid_filter_pids[i];
+}
+
+static void cxd2880_pid_filter_store(struct cxd2880_dev *dev,
+				     const uint16_t *pids, size_t count,
+				     int negative, int software)
+{
+	dev->pid_filter_active = count > 0;
+	dev->pid_filter_negative = negative ? 1 : 0;
+	dev->pid_filter_software = software;
+	dev->pid_filter_count = count;
+	if (count)
+		memcpy(dev->pid_filter_pids, pids, count * sizeof(pids[0]));
+	cxd2880_pid_stats_reset(dev);
+}
+
+static int cxd2880_pid_index(const struct cxd2880_dev *dev, uint16_t pid)
+{
+	size_t i;
+
+	for (i = 0; i < dev->pid_filter_count; i++) {
+		if (dev->pid_filter_pids[i] == pid)
+			return (int)i;
+	}
+	return -1;
+}
+
+/*
+ * Apply the effective filter to a block of TS packets and update the
+ * accounting. Hardware filters need no compaction: the chip already dropped
+ * the unwanted packets, so only the counters are refreshed. A host-side
+ * filter compacts the kept packets towards the start of @buf.
+ *
+ * Return: number of packets left in @buf.
+ */
+static size_t cxd2880_filter_ts_block(struct cxd2880_dev *dev, u8 *buf,
+				      size_t pkts)
+{
+	size_t i, kept = 0;
+
+	if (!dev->pid_filter_active)
+		return pkts;
+
+	for (i = 0; i < pkts; i++) {
+		u8 *pkt = buf + i * 188;
+		uint16_t pid = (uint16_t)(((uint16_t)(pkt[1] & 0x1f) << 8) |
+					  pkt[2]);
+		int idx = cxd2880_pid_index(dev, pid);
+		int keep = 1;
+
+		if (dev->pid_filter_software) {
+			int match = idx >= 0;
+
+			keep = dev->pid_filter_negative ? !match : match;
+		}
+
+		if (idx >= 0) {
+			dev->pid_stats.pid[idx].packets++;
+			dev->pid_stats.pid[idx].bytes += 188;
+		}
+
+		if (keep) {
+			if (kept != i)
+				memmove(buf + kept * 188, pkt, 188);
+			kept++;
+		} else {
+			dev->pid_stats.dropped_packets++;
+			dev->pid_stats.dropped_bytes += 188;
+		}
+	}
+
+	dev->pid_stats.total_packets += kept;
+	dev->pid_stats.total_bytes += (uint64_t)kept * 188;
+	return kept;
+}
+
 static int cxd2880_clear_ts_buffer(struct cxd2880_dev *dev)
 {
 	u8 cmd = 0x03;
@@ -341,6 +431,7 @@ static int cxd2880_clear_ts_buffer(struct cxd2880_dev *dev)
 	dev->ts_underflow = 0;
 	dev->ts_max_backlog = 0;
 	dev->ts_starts++;
+	cxd2880_pid_stats_reset(dev);
 	return 0;
 }
 
@@ -1048,6 +1139,7 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 {
 	int waited = 0;
 	int ret;
+	int64_t deadline;
 
 	if (!dev || !buf || buflen < 188)
 		return -EINVAL;
@@ -1057,6 +1149,8 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 		if (ret)
 			return ret;
 	}
+
+	deadline = cxd2880_now_ms() + (timeout_ms > 0 ? timeout_ms : 0);
 
 	for (;;) {
 		unsigned int pkts = 0;
@@ -1080,6 +1174,15 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 			ret = cxd2880_read_ts_block(dev, buf, want);
 			if (ret)
 				return ret;
+			want = (unsigned int)cxd2880_filter_ts_block(dev, buf,
+								     want);
+			if (want == 0) {
+				/* Everything was filtered out on the host. */
+				if (timeout_ms == 0 ||
+				    cxd2880_now_ms() >= deadline)
+					return 0;
+				continue;
+			}
 			dev->ts_packets += want;
 			dev->ts_bytes += (uint64_t)want * 188;
 			return (ssize_t)want * 188;
@@ -1107,6 +1210,16 @@ int cxd2880_get_ts_stats(struct cxd2880_dev *dev,
 	stats->overflow = dev->ts_overflow;
 	stats->underflow = dev->ts_underflow;
 	stats->max_backlog = dev->ts_max_backlog;
+	return 0;
+}
+
+int cxd2880_get_pid_stats(struct cxd2880_dev *dev,
+			  struct cxd2880_pid_stats *stats)
+{
+	if (!dev || !stats)
+		return -EINVAL;
+
+	memcpy(stats, &dev->pid_stats, sizeof(*stats));
 	return 0;
 }
 
@@ -1141,27 +1254,53 @@ static int cxd2880_write_pid_filter(struct cxd2880_dev *dev,
 int cxd2880_set_pid_filter(struct cxd2880_dev *dev, const uint16_t *pids,
 			   size_t count, int negative)
 {
+	static const uint16_t null_pid = 0x1fff;
 	size_t i;
+	int ret;
 
 	if (!dev || (!pids && count))
 		return -EINVAL;
-	if (count > CXD2880_HW_PID_SLOTS)
+	if (count > CXD2880_TS_SW_PIDS_MAX)
 		return -E2BIG;
 	for (i = 0; i < count; i++) {
 		if (pids[i] > 0x1fff)
 			return -ERANGE;
 	}
-	return cxd2880_write_pid_filter(dev, pids, count, negative);
+
+	if (count > CXD2880_HW_PID_SLOTS) {
+		/*
+		 * Too many PIDs for the 16 hardware slots. Put the chip in
+		 * pass-all mode and keep the real filter in software. If the
+		 * hardware write fails the previous filter (and its counters)
+		 * stays in place.
+		 */
+		ret = cxd2880_write_pid_filter(dev, &null_pid, 1, 1);
+		if (ret)
+			return ret;
+		cxd2880_pid_filter_store(dev, pids, count, negative, 1);
+		return 0;
+	}
+
+	ret = cxd2880_write_pid_filter(dev, pids, count, negative);
+	if (ret)
+		return ret;
+	cxd2880_pid_filter_store(dev, pids, count, negative, 0);
+	return 0;
 }
 
 int cxd2880_clear_pid_filter(struct cxd2880_dev *dev)
 {
 	static const uint16_t null_pid = 0x1fff;
+	int ret;
 
 	if (!dev)
 		return -EINVAL;
 	/* Negative filter on the null PID: everything else reaches the host. */
-	return cxd2880_write_pid_filter(dev, &null_pid, 1, 1);
+	ret = cxd2880_write_pid_filter(dev, &null_pid, 1, 1);
+	if (ret)
+		return ret;
+	cxd2880_pid_filter_store(dev, NULL, 0, 0, 0);
+	return 0;
 }
 
 int cxd2880_get_pid_filter(struct cxd2880_dev *dev,

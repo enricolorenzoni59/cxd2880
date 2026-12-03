@@ -362,10 +362,20 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
  * The demodulator has 16 filter slots. Each slot is either disabled or holds
  * one 13-bit PID. A positive filter passes only the listed PIDs; a negative
  * filter passes everything except them. Slots can be reprogrammed at any time
- * with cxd2880_set_pid_filter(). A request for more than
- * CXD2880_TS_PID_SLOTS entries fails with -E2BIG instead of being truncated.
+ * with cxd2880_set_pid_filter().
+ *
+ * A request of at most CXD2880_TS_PID_SLOTS entries is programmed into the
+ * hardware filter. A larger request, up to CXD2880_TS_SW_PIDS_MAX entries,
+ * puts the hardware into its pass-all mode and keeps the list in software;
+ * cxd2880_read_ts() then drops the unwanted packets on the host. Requests
+ * beyond CXD2880_TS_SW_PIDS_MAX fail with -E2BIG instead of being truncated.
+ *
+ * The handle is not thread-safe. A filter change is safe between reads, but
+ * do not call cxd2880_set_pid_filter() or cxd2880_clear_pid_filter() while a
+ * cxd2880_read_ts() is in flight on the same handle.
  */
 #define CXD2880_TS_PID_SLOTS 16
+#define CXD2880_TS_SW_PIDS_MAX 256
 
 struct cxd2880_ts_pid {
 	uint16_t pid;
@@ -388,7 +398,9 @@ int cxd2880_clear_pid_filter(struct cxd2880_dev *dev);
  *
  * @filter receives the negative flag and the enabled slots, compacted in
  * hardware order. Disabled slots are not reported. This reads the chip, so it
- * also sees a filter installed by a previous process.
+ * also sees a filter installed by a previous process. When a host-side
+ * software filter is active the hardware holds pass-all, so use
+ * cxd2880_get_pid_stats() to read back the effective list.
  *
  * Return: 0, or a negative errno.
  */
@@ -514,6 +526,51 @@ struct cxd2880_ts_stats {
 /* Counters for the TS buffer protocol; reset when a stream starts. */
 int cxd2880_get_ts_stats(struct cxd2880_dev *dev,
 			 struct cxd2880_ts_stats *stats);
+
+#define CXD2880_TS_PID_STATS_MAX CXD2880_TS_SW_PIDS_MAX
+
+/* Per-PID packet and byte count; @pid is zero when the entry is unused. */
+struct cxd2880_pid_count {
+	uint16_t pid;
+	uint64_t packets;
+	uint64_t bytes;
+};
+
+/*
+ * struct cxd2880_pid_stats - accounting for the active PID filter.
+ *
+ * @filter_active is 0 when no filter is installed, in which case the rest of
+ * the struct is zero. @software is 1 when the list is applied on the host
+ * because it did not fit the 16 hardware slots. @count is the number of
+ * entries in @pid, in request order.
+ *
+ * @total_packets and @total_bytes count the packets cxd2880_read_ts()
+ * returned to the caller. @dropped_packets and @dropped_bytes count the
+ * packets the host-side filter discarded; they stay zero for a hardware
+ * filter, because the demodulator drops those before the host sees them.
+ *
+ * Each @pid entry counts every returned packet with that PID. In a negative
+ * software filter the listed PIDs are the dropped ones, so their entries
+ * count drops rather than returned packets.
+ *
+ * The counters reset when the filter is set or cleared and when a new stream
+ * starts (the first read after a tune or a wake).
+ */
+struct cxd2880_pid_stats {
+	int filter_active;
+	int negative;
+	int software;
+	size_t count;
+	uint64_t total_packets;
+	uint64_t total_bytes;
+	uint64_t dropped_packets;
+	uint64_t dropped_bytes;
+	struct cxd2880_pid_count pid[CXD2880_TS_PID_STATS_MAX];
+};
+
+/* Copy the current PID-filter counters; see struct cxd2880_pid_stats. */
+int cxd2880_get_pid_stats(struct cxd2880_dev *dev,
+			  struct cxd2880_pid_stats *stats);
 
 /* DVB-T2 profile for a tune; ignored for DVB-T. */
 enum cxd2880_scan_profile {

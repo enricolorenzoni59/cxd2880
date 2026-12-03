@@ -38,6 +38,13 @@ struct cxd2880_dev {
 	uint32_t ts_overflow;
 	uint32_t ts_underflow;
 	uint32_t ts_max_backlog;
+	/* Effective PID filter and its accounting. */
+	int pid_filter_active;
+	int pid_filter_negative;
+	int pid_filter_software;
+	size_t pid_filter_count;
+	uint16_t pid_filter_pids[CXD2880_TS_SW_PIDS_MAX];
+	struct cxd2880_pid_stats pid_stats;
 	volatile int scan_cancel;
 	volatile sig_atomic_t iqcap_cancel;
 	/* LNA threshold override, re-bound after every tuner create. */
