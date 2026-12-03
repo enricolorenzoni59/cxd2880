@@ -167,6 +167,14 @@ snapshot after a successful tune, not accumulated into a frontend-style cache.
 DVB-T measurement periods are ported from the kernel driver; DVB-T2 uses the
 conservative fallback until the L1-derived periods are ported.
 
+## Recovery
+
+`cxd2880 reset` opens a spidev node and replays the SYS init sequence for the
+ES1.11 and ES1.0x variants without trusting the chip ID. It is meant for a
+tuner left in an unknown state after a killed stream or an aborted low-speed
+SPI experiment. It needs the SPI device bound to spidev; rebind the kernel
+driver afterwards. A successful run reports the recovered chip ID.
+
 ## RSSI gate
 
 The demodulator's RF level is readable after the second tune stage, before a

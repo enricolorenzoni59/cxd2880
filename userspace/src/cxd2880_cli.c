@@ -77,7 +77,9 @@ static void usage(FILE *f)
 "  -q, --quiet            no status output\n"
 "  -h, --help             this text\n"
 "\n"
-"The MPEG-TS stream is written to stdout; status messages go to stderr.\n");
+"The MPEG-TS stream is written to stdout; status messages go to stderr.\n"
+"\n"
+"Subcommands: scan, status, list, reset, regs, cpucmd, lna, tsconfig, tsraw, iqcap.\n");
 }
 
 static uint64_t now_ms(void)
@@ -2595,10 +2597,116 @@ static int scan_main(int argc, char **argv)
 	return ret ? 1 : 0;
 }
 
+
+static void reset_usage(FILE *f)
+{
+	fprintf(f,
+"usage: cxd2880 reset [options]\n"
+"\n"
+"  -b, --bus TOKEN        spi0, spi0.1 or /dev/spidev0.1\n"
+"  -c, --cs N             chip select on --bus\n"
+"      --speed HZ         SPI clock, 50M by default\n"
+"      --variant auto|6a|62  silicon variant to try (default: auto)\n"
+"      --attempts N       attempts per variant (default: 3)\n"
+"      --json             print a JSON result\n"
+"  -q, --quiet            no status output\n"
+"  -h, --help             this text\n"
+"\n"
+"Replays the SYS init sequence without trusting the chip ID. Run it with the\n"
+"SPI device bound to spidev, then rebind the kernel driver if needed.\n");
+}
+
+static int reset_main(int argc, char **argv)
+{
+	static const struct option opts[] = {
+		{ "bus", required_argument, NULL, 'b' },
+		{ "cs", required_argument, NULL, 'c' },
+		{ "speed", required_argument, NULL, 1 },
+		{ "variant", required_argument, NULL, 2 },
+		{ "attempts", required_argument, NULL, 3 },
+		{ "json", no_argument, NULL, 4 },
+		{ "quiet", no_argument, NULL, 'q' },
+		{ "help", no_argument, NULL, 'h' },
+		{ NULL, 0, NULL, 0 },
+	};
+	const char *bus = NULL;
+	int cs = -1;
+	uint32_t speed = DEFAULT_SPEED_HZ;
+	enum cxd2880_recover_variant variant = CXD2880_RECOVER_AUTO;
+	unsigned int attempts = 3;
+	int json = 0, quiet = 0, opt, ret;
+	char path[256];
+	uint8_t id = 0;
+
+	optind = 1;
+	while ((opt = getopt_long(argc, argv, "b:c:qh", opts, NULL)) != -1) {
+		switch (opt) {
+		case 'b':
+			bus = optarg;
+			break;
+		case 'c':
+			cs = atoi(optarg);
+			break;
+		case 'q':
+			quiet = 1;
+			break;
+		case 'h':
+			reset_usage(stdout);
+			return 0;
+		case 1:
+			speed = (uint32_t)strtoul(optarg, NULL, 0);
+			break;
+		case 2:
+			if (!strcmp(optarg, "auto"))
+				variant = CXD2880_RECOVER_AUTO;
+			else if (!strcmp(optarg, "6a"))
+				variant = CXD2880_RECOVER_ES1_11;
+			else if (!strcmp(optarg, "62"))
+				variant = CXD2880_RECOVER_ES1_0X;
+			else {
+				fprintf(stderr, "cxd2880: bad variant '%s'\n",
+					optarg);
+				return 2;
+			}
+			break;
+		case 3:
+			attempts = (unsigned int)strtoul(optarg, NULL, 0);
+			break;
+		case 4:
+			json = 1;
+			break;
+		default:
+			reset_usage(stderr);
+			return 2;
+		}
+	}
+
+	ret = resolve_bus(bus, cs, path, sizeof(path));
+	if (ret) {
+		fprintf(stderr, "cxd2880: no spidev node: %s\n",
+			cxd2880_strerror(ret));
+		return 1;
+	}
+
+	ret = cxd2880_recover(path, speed, variant, attempts, &id);
+	if (ret) {
+		fprintf(stderr, "cxd2880: recover %s: %s\n", path,
+			cxd2880_strerror(ret));
+		return 1;
+	}
+	if (json)
+		printf("{\"path\":\"%s\",\"chip_id\":%u}\n", path, id);
+	else if (!quiet)
+		printf("recovered %s chip=0x%02x\n", path, id);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "scan"))
 		return scan_main(argc - 1, argv + 1);
+	if (argc > 1 && !strcmp(argv[1], "reset"))
+		return reset_main(argc - 1, argv + 1);
 	if (argc > 1 && !strcmp(argv[1], "list"))
 		return scan_tuners(argc > 2 ? argv[2] : NULL);
 	if (argc > 1 && !strcmp(argv[1], "status"))

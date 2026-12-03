@@ -78,7 +78,8 @@ LIB_OBJS = $(BUILD)/libcxd2880.o $(BUILD)/cxd2880_spidev.o \
 	$(BUILD)/cxd2880_psi.o $(BUILD)/cxd2880_checkpoint.o \
 	$(BUILD)/cxd2880_stats.o $(BUILD)/cxd2880_err.o \
 	$(BUILD)/cxd2880_diag.o $(BUILD)/cxd2880_tscfg.o \
-	$(BUILD)/cxd2880_iqcap.o $(BUILD)/cxd2880_log.o $(CORE_OBJS)
+	$(BUILD)/cxd2880_iqcap.o $(BUILD)/cxd2880_log.o \
+	$(BUILD)/cxd2880_recover.o $(CORE_OBJS)
 DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c

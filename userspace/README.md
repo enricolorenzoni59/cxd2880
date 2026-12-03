@@ -114,6 +114,22 @@ and PID-filter settings; `tsraw` streams the pre-PID-filter TS. The stream
 and `tsraw` summaries also report the TS buffer counters: starts, packets,
 overflow, underflow, info/read errors and maximum backlog.
 
+## Recovery after a wedged chip
+
+If a killed stream or a low-speed SPI experiment leaves the tuner in an
+unknown state, bind the SPI device to `spidev` and replay the init sequence:
+
+```sh
+cxd2880 reset --bus /dev/spidev1.0 --json
+# {"path":"/dev/spidev1.0","chip_id":106}
+```
+
+`reset` does not trust the chip ID: it runs the SYS init for the ES1.11 and
+ES1.0x variants, up to three attempts, and reports the ID it finds. Rebind the
+kernel driver afterwards if needed. In the tested case it restored a tuner
+that returned random IDs to `0x6a` and let the kernel driver attach adapter1
+again.
+
 ## Library API
 
 The public header is `include/cxd2880.h`. The shape follows a DVB frontend:

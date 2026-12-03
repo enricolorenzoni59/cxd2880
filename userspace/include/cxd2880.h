@@ -265,6 +265,24 @@ struct cxd2880_dvbt2_info {
  */
 int cxd2880_probe(const char *spi_path, uint8_t *chip_id);
 
+enum cxd2880_recover_variant {
+	CXD2880_RECOVER_AUTO = 0,
+	CXD2880_RECOVER_ES1_0X,
+	CXD2880_RECOVER_ES1_11,
+};
+
+/*
+ * cxd2880_recover - re-run the chip init sequence without trusting the chip ID.
+ *
+ * For a tuner left in an unknown state (for example after a killed stream),
+ * this opens the spidev node directly and replays the SYS init sequence for
+ * the requested variant, trying again a few times. It does not need the
+ * kernel driver and must be run while the SPI device is bound to spidev.
+ */
+int cxd2880_recover(const char *spi_path, uint32_t speed_hz,
+		    enum cxd2880_recover_variant variant, unsigned int attempts,
+		    uint8_t *chip_id);
+
 /*
  * cxd2880_discover - probe the /dev/spidev* nodes of a bus.
  * @bus: a bus token ("spi0", "/dev/spidev0.0", ...) or NULL for every node.
