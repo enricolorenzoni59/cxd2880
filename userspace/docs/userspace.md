@@ -272,6 +272,28 @@ rules and the header deprecation policy are in
 [abi.md](abi.md). `packaging/build-deb.sh` stages the same install tree into a
 Linux `.deb`; see [packaging/README.md](../packaging/README.md).
 
+## Performance and buffers
+
+`cxd2880_read_ts()` copies whole 188-byte packets only. A request is capped by
+the caller's buffer, by `CXD2880_MAX_TS_PKT` (1000 packets, 188 kB) and by the
+spidev buffer size reported by `SPI_IOC_WR_BUFSIZ`; the library asks the kernel
+for 256 KiB and falls back to 4 KiB, so the ceiling is discovered at open time
+rather than assumed. The demo CLI reads in 188,000-byte blocks with a 100 ms
+poll timeout; the library polls the backlog every 5 ms.
+
+Measured on rpi251 at 594 MHz (24.7 Mbit/s):
+
+| Consumer | CPU | Max RSS |
+|---|---|---|
+| CLI, 30 s stream | 3.51 s (11% of one core) | 10.4 MiB |
+| Two streams in one process, 10 s | 3.84 s total (35% of one core) | 10.8 MiB |
+
+The one-hour soak stayed at `overflow=0`, `underflow=0`, `read_err=0` with a
+peak backlog of 732 packets, so the defaults have headroom at this mux rate.
+A 35 Mbit/s mux is not available to confirm the same margin; the caller can
+raise the block size up to the buffer ceiling, and `chrt -f` was only needed
+for the soak validator, not for the library.
+
 ## Limitations
 
 - Only the SPI transport-stream output is implemented. The parallel and
