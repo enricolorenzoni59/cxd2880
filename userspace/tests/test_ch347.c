@@ -6,11 +6,13 @@
 
 #include <libusb.h>
 
+#include "cxd2880_ch347.h"
 #include "cxd2880_spidev.h"
 
 static unsigned int step;
 static unsigned int divisor;
 static int malformed;
+static int reopen_fails;
 
 /* One CH347T with a claimed SPI interface. No real USB calls are made. */
 int libusb_init(libusb_context **ctx) { *ctx = NULL; return 0; }
@@ -38,6 +40,8 @@ int libusb_get_device_descriptor(libusb_device *dev,
 
 int libusb_open(libusb_device *dev, libusb_device_handle **handle)
 {
+	if (reopen_fails)
+		return LIBUSB_ERROR_NO_DEVICE;
 	*handle = NULL;
 	return 0;
 }
@@ -134,7 +138,10 @@ static void test_read(u32 speed, unsigned int expected_divisor, int bad_reply)
 	step = 0;
 	divisor = expected_divisor;
 	malformed = bad_reply;
+	reopen_fails = 0;
 	assert(cxd2880_spidev_open(&sp, "ch347", speed) == 0);
+	/* Fail the reopen in the malformed-reply test: the fault must latch. */
+	reopen_fails = bad_reply;
 	ret = sp.spi.write_read(&sp.spi, prefix, sizeof(prefix), data, sizeof(data));
 	if (bad_reply) {
 		assert(ret == -EIO && step == 9);
@@ -147,6 +154,7 @@ static void test_read(u32 speed, unsigned int expected_divisor, int bad_reply)
 			assert(data[i] == (i < 507 ? 0xa5 : 0x5a));
 	}
 	cxd2880_spidev_close(&sp);
+	reopen_fails = 0;
 }
 
 int main(void)
@@ -154,6 +162,9 @@ int main(void)
 	struct cxd2880_spidev sp;
 
 	assert(cxd2880_spidev_open(&sp, "ch347", 60000001U) == -EINVAL);
+	assert(cxd2880_ch347_timeout_ms(937500U, 188000U) >= 2500U);
+	assert(cxd2880_ch347_timeout_ms(30000000U, 188000U) < 1500U);
+	assert(cxd2880_ch347_timeout_ms(0, 0) >= 1000U);
 	test_read(0, 1, 0);
 	test_read(60000000U, 0, 0);
 	test_read(30000000U, 1, 1);

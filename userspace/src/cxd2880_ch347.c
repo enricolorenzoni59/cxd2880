@@ -16,7 +16,6 @@
 #define CH347F_PID 0x55de
 #define CH347_EP_OUT 0x06
 #define CH347_EP_IN 0x86
-#define CH347_TIMEOUT_MS 1000
 #define CH347_HEADER 3
 #define CH347_PAYLOAD 507
 #define CH347_PACKET (CH347_HEADER + CH347_PAYLOAD)
@@ -25,13 +24,29 @@
 #define CH347_READ 0xc3
 #define CH347_WRITE 0xc4
 #define CH347_MAX_XFER 188000U /* Up to 1000 MPEG-TS packets. */
+#define CH347_TIMEOUT_BASE_MS 1000U
+#define CH347_TIMEOUT_MAX_MS 15000U
 
 struct cxd2880_ch347 {
 	libusb_context *context;
 	libusb_device_handle *handle;
 	int interface;
 	int fault;
+	unsigned int speed_hz;
 };
+
+unsigned int cxd2880_ch347_timeout_ms(unsigned int speed_hz,
+				      unsigned int bytes)
+{
+	unsigned long long ms;
+
+	if (!speed_hz)
+		speed_hz = 30000000U;
+	ms = (unsigned long long)bytes * 8ULL * 1000ULL / speed_hz;
+	if (ms > CH347_TIMEOUT_MAX_MS - CH347_TIMEOUT_BASE_MS)
+		return CH347_TIMEOUT_MAX_MS;
+	return CH347_TIMEOUT_BASE_MS + (unsigned int)ms;
+}
 
 static int usb_error(int ret)
 {
@@ -50,7 +65,7 @@ static int send_packet(struct cxd2880_ch347 *usb, u8 *packet, int len)
 {
 	int transferred = 0;
 	int ret = libusb_bulk_transfer(usb->handle, CH347_EP_OUT, packet, len,
-				       &transferred, CH347_TIMEOUT_MS);
+				       &transferred, CH347_TIMEOUT_BASE_MS);
 
 	if (ret)
 		return usb_error(ret);
@@ -62,11 +77,12 @@ static int receive_packet(struct cxd2880_ch347 *usb, u8 command, u8 *data,
 			  unsigned int capacity)
 {
 	u8 packet[CH347_PACKET];
+	unsigned int timeout = cxd2880_ch347_timeout_ms(usb->speed_hz,
+							capacity);
 	int transferred = 0;
 	unsigned int len;
 	int ret = libusb_bulk_transfer(usb->handle, CH347_EP_IN, packet,
-				       sizeof(packet), &transferred,
-				       CH347_TIMEOUT_MS);
+				       sizeof(packet), &transferred, timeout);
 
 	if (ret)
 		return usb_error(ret);
@@ -146,16 +162,13 @@ static int read_spi(struct cxd2880_ch347 *usb, u8 *data, u32 size)
 	return 0;
 }
 
-static int ch347_transfer(struct cxd2880_spi *spi, const u8 *tx, u32 tx_size,
-			  u8 *rx, u32 rx_size)
-{
-	struct cxd2880_ch347 *usb = spi->user;
-	int ret, end;
+static int configure_spi(struct cxd2880_ch347 *usb, u32 speed_hz);
+static int open_bridge(struct cxd2880_ch347 *usb);
 
-	if (usb->fault)
-		return usb->fault;
-	if (tx_size > CH347_MAX_XFER || rx_size > CH347_MAX_XFER)
-		return -EMSGSIZE;
+static int ch347_do_transfer(struct cxd2880_ch347 *usb, const u8 *tx,
+			     u32 tx_size, u8 *rx, u32 rx_size)
+{
+	int ret, end;
 
 	ret = select_chip(usb, 1);
 	if (!ret)
@@ -164,8 +177,65 @@ static int ch347_transfer(struct cxd2880_spi *spi, const u8 *tx, u32 tx_size,
 		ret = read_spi(usb, rx, rx_size);
 	end = select_chip(usb, 0);
 
-	/* A failed transfer can leave an unread reply. Reopen before reuse. */
-	usb->fault = ret ? ret : end;
+	return ret ? ret : end;
+}
+
+/*
+ * A failed transfer can leave an unread reply or a stalled endpoint. Close
+ * and reopen the bridge, reconfigure SPI and retry the transfer once. This is
+ * the USB equivalent of the spidev retry; a second failure latches the fault.
+ */
+static int recover_bridge(struct cxd2880_ch347 *usb)
+{
+	int ret;
+
+	if (usb->handle) {
+		libusb_release_interface(usb->handle, usb->interface);
+		libusb_close(usb->handle);
+		usb->handle = NULL;
+	}
+	ret = open_bridge(usb);
+	if (ret)
+		return ret;
+	ret = libusb_claim_interface(usb->handle, usb->interface);
+	if (ret) {
+		libusb_close(usb->handle);
+		usb->handle = NULL;
+		return usb_error(ret);
+	}
+	ret = configure_spi(usb, usb->speed_hz);
+	if (!ret)
+		ret = select_chip(usb, 0);
+	if (ret) {
+		libusb_release_interface(usb->handle, usb->interface);
+		libusb_close(usb->handle);
+		usb->handle = NULL;
+	}
+	return ret;
+}
+
+static int ch347_transfer(struct cxd2880_spi *spi, const u8 *tx, u32 tx_size,
+			  u8 *rx, u32 rx_size)
+{
+	struct cxd2880_ch347 *usb = spi->user;
+	int ret;
+
+	if (usb->fault)
+		return usb->fault;
+	if (tx_size > CH347_MAX_XFER || rx_size > CH347_MAX_XFER)
+		return -EMSGSIZE;
+
+	ret = ch347_do_transfer(usb, tx, tx_size, rx, rx_size);
+	if (!ret)
+		return 0;
+	if (ret == -EINVAL || ret == -EMSGSIZE)
+		return usb->fault = ret;
+
+	usb->fault = ret;
+	if (recover_bridge(usb) == 0) {
+		ret = ch347_do_transfer(usb, tx, tx_size, rx, rx_size);
+		usb->fault = ret;
+	}
 	return usb->fault;
 }
 
@@ -191,6 +261,7 @@ static int configure_spi(struct cxd2880_ch347 *usb, u32 speed_hz)
 	while (divisor < 7 && (60000000U >> divisor) > speed_hz)
 		divisor++;
 	packet[15] = divisor << 3;
+	usb->speed_hz = 60000000U >> divisor;
 	return send_with_ack(usb, packet, sizeof(packet));
 }
 
@@ -264,6 +335,7 @@ int cxd2880_ch347_open(struct cxd2880_spidev *sp, u32 speed_hz)
 
 	sp->ch347 = usb;
 	sp->max_xfer = CH347_MAX_XFER;
+	sp->spi.flags = usb->speed_hz;
 	sp->spi.write = ch347_write;
 	sp->spi.write_read = ch347_transfer;
 	sp->spi.user = usb;
@@ -284,8 +356,12 @@ void cxd2880_ch347_close(struct cxd2880_spidev *sp)
 {
 	struct cxd2880_ch347 *usb = sp->ch347;
 
-	libusb_release_interface(usb->handle, usb->interface);
-	libusb_close(usb->handle);
+	if (!usb)
+		return;
+	if (usb->handle) {
+		libusb_release_interface(usb->handle, usb->interface);
+		libusb_close(usb->handle);
+	}
 	libusb_exit(usb->context);
 	free(usb);
 	sp->ch347 = NULL;

@@ -132,8 +132,9 @@ are equivalent.
 .B \-\-speed \fIHZ\fR
 SPI clock in Hz. The default request is 50 MHz. The CH347 rounds it down
 to a supported clock, giving 30 MHz with the default request.
-On the CH347, request 60000000 explicitly for experimental operation
-above the CXD2880's 50 MHz limit.
+On the CH347, 30 MHz sustains about 28 Mbit/s; a full multiplex above that
+needs 60000000, which is above the CXD2880's 50 MHz limit and is
+experimental.
 .TP
 .BR \-q ", " \-\-quiet
 Suppress progress and status output on standard error.

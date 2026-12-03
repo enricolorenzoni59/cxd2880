@@ -42,11 +42,16 @@ SHARED_LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(LIB) \
 RPATH = -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
 INSTALL_UDEV = 0
 PKG_CONFIG ?= pkg-config
+USB_OK := $(shell $(PKG_CONFIG) --exists libusb-1.0 2>/dev/null && echo yes)
+ifeq ($(USB_OK),yes)
 USB_CPPFLAGS := $(shell $(PKG_CONFIG) --cflags libusb-1.0)
 USB_LDLIBS := $(shell $(PKG_CONFIG) --libs libusb-1.0)
 USB_OBJS = $(BUILD)/cxd2880_ch347.o
-USB_TESTS = $(BUILD)/test_ch347
+USB_TESTS = $(BUILD)/test_ch347 $(BUILD)/test_ch347_recover
 CPPFLAGS += -DCXD2880_HAVE_CH347 $(USB_CPPFLAGS)
+else
+$(warning libusb-1.0 not found; building without CH347 USB-SPI support)
+endif
 else
 LIB = libcxd2880.so.$(ABI_VERSION)
 # Linker name, what -lcxd2880 resolves to. It points at the real soname file.
@@ -183,6 +188,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	./$(BUILD)/test_multidev
 ifneq ($(USB_TESTS),)
 	./$(BUILD)/test_ch347
+	./$(BUILD)/test_ch347_recover
 endif
 	./$(BUILD)/test_power
 	$(PYTHON) tests/hw/test_check_stream.py
@@ -238,6 +244,9 @@ $(BUILD)/test_power: tests/test_power.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_ch347: tests/test_ch347.c $(SPI_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_ch347_recover: tests/test_ch347_recover.c $(SPI_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 # Hardware-only helpers; they need a tuner and are not part of `check`.

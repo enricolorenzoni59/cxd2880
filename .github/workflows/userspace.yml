@@ -83,6 +83,34 @@ jobs:
           make -C userspace clean
           make -C userspace check
 
+  macos:
+    name: macOS build and check
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Dependencies
+        run: |
+          brew install libusb pkgconf json-c
+          pkgconf --modversion libusb-1.0
+          pkgconf --modversion json-c
+
+      - name: Toolchain
+        run: cc --version && make --version && python3 --version
+
+      - name: Build
+        run: make -C userspace -j"$(sysctl -n hw.ncpu)" PKG_CONFIG=pkgconf
+
+      - name: Host checks
+        run: make -C userspace check PKG_CONFIG=pkgconf
+
+      - name: TUI model checks
+        run: make -C userspace check-tui PKG_CONFIG=pkgconf
+
   deb-package:
     name: build the Linux .deb
     runs-on: ubuntu-latest

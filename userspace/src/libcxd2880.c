@@ -171,7 +171,7 @@ int cxd2880_discover(const char *bus, char **paths, size_t max)
 	if (!paths || max == 0)
 		return -EINVAL;
 
-	#ifdef CXD2880_HAVE_CH347
+#ifdef CXD2880_HAVE_CH347
 	if (!bus || !*bus || strcmp(bus, CXD2880_CH347_PATH) == 0) {
 		uint8_t id;
 
