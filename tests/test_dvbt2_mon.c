@@ -379,8 +379,19 @@ static void test_sampling_offset(void)
 	mon.dmd.state = CXD2880_TNRDMD_STATE_SLEEP;
 	assert(cxd2880_tnrdmd_dvbt2_mon_sampling_offset(&mon.dmd, &ppm) ==
 	       -EINVAL);
-	/* A zero nominal rate must not divide by zero. */
+	/*
+	 * A zero nominal rate must not divide by zero. The fake must distinguish
+	 * the sync bank (0x0b) from the nominal-rate bank (0x04), otherwise the
+	 * nominal read would see the 0x26 sync byte and exit at diff_upper.
+	 */
 	mon_reset(&mon, T2);
+	mon.fake.use_banks = 1;
+	fake_io_set_banked(&mon.fake, CXD2880_IO_TGT_DMD, 0x0b, 0x10,
+			   (const u8[]){ 0x06 }, 1);
+	fake_io_set_banked(&mon.fake, CXD2880_IO_TGT_DMD, 0x0b, 0x34,
+			   (const u8[]){ 0, 0, 0, 0, 0 }, 5);
+	fake_io_set_banked(&mon.fake, CXD2880_IO_TGT_DMD, 0x04, 0x10,
+			   (const u8[]){ 0, 0, 0, 0, 0 }, 5);
 	assert(cxd2880_tnrdmd_dvbt2_mon_sampling_offset(&mon.dmd, &ppm) ==
 	       -EAGAIN);
 
