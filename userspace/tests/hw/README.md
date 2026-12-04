@@ -308,6 +308,92 @@ The mux has one data PLP, so `scan_plps.sh spi0.0 626M 0` exercises the
 single-PLP path only; it cannot validate `--plp all`. DVB-T2 SNR is read after
 the sync state settles; `status` retries for up to one second.
 
+## Multi-PLP validation
+
+Tracks [#131](https://github.com/enricolorenzoni59/cxd2880/issues/131). The
+reference muxes at 626 MHz (Rai Mux B) and 546 MHz (CH347) are single-PLP, so
+`--plp all` still needs a real multi-PLP DVB-T2 mux. Do not mark the B2/B5 rows
+done from a single-PLP run.
+
+Prerequisites:
+
+- a DVB-T2 mux with at least two data PLPs, and an independent receiver that
+  lists them (a TV, or `dvb-fe-tool`/`femon` on the kernel driver) so the
+  expected PLP IDs are known before the run;
+- one tuner owned by spidev, or a CH347 bridge, with enough signal for a
+  stable TS lock; free a spidev tuner from the kernel driver as above;
+- a built CLI and `check_stream.py` (or `tscheck` for a faster long capture);
+- the board, transport, SPI clock, site and antenna, frequency and channel,
+  bandwidth, commit and CLI version recorded before starting.
+
+Run the all-PLP scan on the known frequency:
+
+```sh
+CXD2880=userspace/cxd2880
+$CXD2880 scan --bus spi1.0 --channels 40 --system t2 --bw 8M \
+  --profile any --plp all --dwell 2500 --identify --json \
+  --out /tmp/multiplp.json
+```
+
+On a CH347, replace `--bus spi1.0` with `--bus ch347` (add `--speed 60000000`
+only if the mux exceeds the default 30 MHz clock). `--plp all` is a DVB-T2
+mode: it reads the L1 post, retunes every data PLP and emits one result per
+PLP. `--identify` then reads PSI on each PLP, so identifiers can differ
+between PLPs of the same mux.
+
+Expected JSON: one object per data PLP, all on the same frequency, for example:
+
+```json
+{"frequency_hz":626000000,"bandwidth_hz":8000000,"system":"DVB-T2","profile":"any","plp":0,"sync":6,"ts_lock":1,"snr_mdb":30900,"signal_pct":80,"rf_level_mdbm":-45500,"rf_valid":1,"carrier_offset_hz":0,"cell_id":8152,"onid":8572,"tsid":2,"provider":"Rai","network":""}
+```
+
+| Field | Expected in a passing run |
+|---|---|
+| `frequency_hz` | the tuned centre, identical for every PLP |
+| `system` | `DVB-T2` |
+| `profile` | `any`, `base` or `lite`, as requested |
+| `plp` | a distinct data-PLP id from the L1 list, never `-1` |
+| `sync` | greater than 0 |
+| `ts_lock` | `1` on every announced data PLP |
+| `snr_mdb`, `signal_pct` | plausible for the site; record, do not threshold |
+| `rf_level_mdbm`, `rf_valid` | record; `rf_valid` is `0` if no RF level was read |
+| `cell_id` | normally the same on every PLP of one mux |
+| `onid`, `tsid`, `provider`, `network` | best effort; empty identifiers do not fail the run |
+
+Validation:
+
+```sh
+for plp in 0 1; do
+  $CXD2880 --quiet --bus spi1.0 --freq 626M --system t2 --plp "$plp" \
+    --seconds 30 | python3 check_stream.py
+done
+```
+
+Discover the actual PLP ids from the scan output; the loop above is only an
+example. A capture can also go through `build/tscheck` with the CLI's
+`overflow=0` and `underflow=0` counters read from stderr.
+
+Pass criteria:
+
+- the scan emits one result for every data PLP in the independent L1 list, with
+  distinct `plp` values and no duplicates;
+- every announced PLP reports `sync > 0` and `ts_lock: 1`;
+- each 30-second per-PLP capture returns `"ok":true` with `"cc_errors":0` (or
+  `tscheck` reports `sync=0 cc=0`), and the CLI reports `overflow=0` and
+  `underflow=0`;
+- the scan exits 0 and the JSON file parses as one object per line.
+
+Fail the run on a missing announced PLP, a duplicate `plp`, `plp:-1`,
+`ts_lock:0` for an announced PLP, a validator continuity or sync error, a TS
+buffer overflow/underflow, or a non-zero scan exit.
+
+Record in #131: date, commit and `cxd2880 --version`, board, transport and SPI
+clock, site/antenna, frequency/channel/bandwidth, the independently known PLP
+list and where it came from, the complete JSON or CSV, each per-PLP validator
+line, the CLI counters, and any errors. Note whether the broadcast actually
+carries all PLPs announced in L1; a missing PLP that is also absent from the
+independent receiver is a mux observation, not a driver failure.
+
 ## Kernel comparison
 
 With one HAT left on the kernel driver and the other bound to spidev, tune the

@@ -70,5 +70,7 @@ The process needs read/write access to `/dev/spidevB.C`; install the udev rule
 and add the user to the `spi` group, as described in the main
 [README](../README.md#freeing-a-tuner-from-the-kernel-driver). A tuner bound to
 the kernel `cxd2880` driver does not appear as spidev. The library and this
-example build on macOS, but hardware access there returns `ENOTSUP`: the
-spidev transport is Linux-only.
+example build on macOS. The example itself only opens a spidev path, so its
+hardware access there returns `ENOTSUP`; use the CLI or the library with
+`--bus ch347` for a CH347 USB-SPI bridge on either platform, as described in
+the [main README](../README.md#ch347-usb-spi-linux-and-macos).
