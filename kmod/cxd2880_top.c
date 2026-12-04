@@ -2960,6 +2960,11 @@ static ssize_t cxd2880_dbg_iqcap_write(struct file *file,
 		cond_resched();
 	}
 	priv->iqcap_len = k * sizeof(*priv->iqcap_buf);
+	/*
+	 * A descriptor reused for a new capture must read it from the start;
+	 * otherwise simple_read_from_buffer() resumes at the old offset.
+	 */
+	*ppos = 0;
 	mutex_unlock(&priv->iqcap_lock);
 
 	return ret ? ret : count;
