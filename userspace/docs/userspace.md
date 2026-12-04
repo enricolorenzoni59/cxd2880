@@ -161,9 +161,9 @@ sweep would take. The scan can be split across tuners; each tuner owns its
 own device and its own slice of the grid.
 
 `--plp all` is a second dimension: after a DVB-T2 acquisition the scanner
-reads the L1 post, retunes each data PLP and keeps the ones with a TS lock.
-A multi-PLP mux is still output one PLP at a time, so identification is per
-PLP.
+reads the L1 post, retunes every data PLP and reports each one that passes the
+thresholds (with `--require-ts-lock`, each one with a TS lock). A multi-PLP
+mux therefore yields one result per PLP, so identification is per PLP.
 
 `--channels` accepts a range or a comma-separated list (`21-24,30,36-38`).
 `--checkpoint FILE` appends every result as a JSON line with a temp-file and
