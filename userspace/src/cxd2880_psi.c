@@ -13,6 +13,7 @@ enum psi_stream {
 	PSI_PAT = 0,
 	PSI_NIT,
 	PSI_SDT,
+	PSI_EIT,
 	PSI_STREAMS,
 };
 
@@ -81,6 +82,72 @@ static void psi_parse_nit(struct cxd2880_psi *psi, const uint8_t *sec,
 	psi->have_nit = 1;
 }
 
+static struct cxd2880_psi_service *
+psi_service_get(struct cxd2880_psi *psi, uint16_t service_id)
+{
+	size_t i;
+
+	for (i = 0; i < psi->n_services; i++) {
+		if (psi->services[i].service_id == service_id)
+			return &psi->services[i];
+	}
+	if (psi->n_services >= CXD2880_PSI_MAX_SERVICES)
+		return NULL;
+	memset(&psi->services[psi->n_services], 0,
+	       sizeof(psi->services[psi->n_services]));
+	psi->services[psi->n_services].service_id = service_id;
+	psi->services[psi->n_services].service_type = -1;
+	return &psi->services[psi->n_services++];
+}
+
+static struct cxd2880_psi_eit_event *
+psi_event_get(struct cxd2880_psi *psi, uint16_t service_id)
+{
+	size_t i;
+
+	for (i = 0; i < psi->n_events; i++) {
+		if (psi->events[i].service_id == service_id)
+			return &psi->events[i];
+	}
+	if (psi->n_events >= CXD2880_PSI_MAX_EVENTS)
+		return NULL;
+	memset(&psi->events[psi->n_events], 0,
+	       sizeof(psi->events[psi->n_events]));
+	psi->events[psi->n_events].service_id = service_id;
+	return &psi->events[psi->n_events++];
+}
+
+/*
+ * service_descriptor (0x48):
+ *   service_type (8), provider_name_length (8), provider_name,
+ *   service_name_length (8), service_name.
+ * An empty provider name is valid and leaves the field empty.
+ */
+static void psi_parse_service_desc(struct cxd2880_psi *psi,
+				   struct cxd2880_psi_service *svc,
+				   const uint8_t *d, size_t len)
+{
+	size_t p = 0, n;
+
+	if (!svc || len < 3)
+		return;
+	svc->service_type = d[p++];
+	n = d[p++];
+	if (p + n > len)
+		return;
+	psi_copy(svc->provider, sizeof(svc->provider), d + p, n);
+	if (svc->provider[0] && !psi->provider[0])
+		psi_copy(psi->provider, sizeof(psi->provider),
+			 (const uint8_t *)svc->provider, strlen(svc->provider));
+	p += n;
+	if (p >= len)
+		return;
+	n = d[p++];
+	if (p + n > len)
+		return;
+	psi_copy(svc->name, sizeof(svc->name), d + p, n);
+}
+
 static void psi_parse_sdt(struct cxd2880_psi *psi, const uint8_t *sec,
 			  size_t len)
 {
@@ -92,13 +159,16 @@ static void psi_parse_sdt(struct cxd2880_psi *psi, const uint8_t *sec,
 	psi->onid = (sec[8] << 8) | sec[9];
 	p = 11;
 	while (p + 5 <= len - 4) {
+		uint16_t service_id = (uint16_t)((sec[p] << 8) | sec[p + 1]);
 		size_t dlen = ((sec[p + 3] & 0x0f) << 8) | sec[p + 4];
 		size_t dstart = p + 5;
 		size_t dend = dstart + dlen;
+		struct cxd2880_psi_service *svc;
 		size_t q;
 
 		if (dend > len - 4)
 			break;
+		svc = psi_service_get(psi, service_id);
 		q = dstart;
 		while (q + 2 <= dend) {
 			uint8_t tag = sec[q];
@@ -107,19 +177,77 @@ static void psi_parse_sdt(struct cxd2880_psi *psi, const uint8_t *sec,
 			q += 2;
 			if (q + l > dend)
 				break;
-			if (tag == 0x48 && l >= 2 && !psi->provider[0]) {
-				uint8_t n = sec[q + 1];
-
-				if (2 + n <= l)
-					psi_copy(psi->provider,
-						 sizeof(psi->provider),
-						 sec + q + 2, n);
-			}
+			if (tag == 0x48)
+				psi_parse_service_desc(psi, svc, sec + q, l);
 			q += l;
 		}
 		p = dend;
 	}
 	psi->have_sdt = 1;
+}
+
+/*
+ * short_event_descriptor (0x4d):
+ *   ISO_639_language_code (3), event_name_length (8), event_name,
+ *   text_length (8), text.
+ */
+static void psi_parse_short_event(struct cxd2880_psi_eit_event *event,
+				  const uint8_t *d, size_t len)
+{
+	size_t nn, tn;
+
+	if (!event || event->has_event || len < 5)
+		return;
+	nn = d[3];
+	if (4 + nn >= len)
+		return;
+	tn = d[4 + nn];
+	if (5 + nn + tn > len)
+		return;
+	psi_copy(event->name, sizeof(event->name), d + 4, nn);
+	psi_copy(event->text, sizeof(event->text), d + 5 + nn, tn);
+	event->has_event = 1;
+}
+
+/*
+ * EIT present/following and schedule tables (0x4e..0x6f) on PID 0x12. Only
+ * the first short event per service is kept: enough for a scan label.
+ */
+static void psi_parse_eit(struct cxd2880_psi *psi, const uint8_t *sec,
+			  size_t len)
+{
+	uint16_t service_id;
+	size_t p;
+
+	if (len < 14 || sec[0] < 0x4e || sec[0] > 0x6f || !(sec[5] & 1))
+		return;
+	service_id = (uint16_t)((sec[3] << 8) | sec[4]);
+	p = 14;
+	while (p + 12 <= len - 4) {
+		size_t dlen = ((sec[p + 10] & 0x0f) << 8) | sec[p + 11];
+		size_t dstart = p + 12;
+		size_t dend = dstart + dlen;
+		struct cxd2880_psi_eit_event *event;
+		size_t q;
+
+		if (dend > len - 4)
+			break;
+		event = psi_event_get(psi, service_id);
+		q = dstart;
+		while (q + 2 <= dend) {
+			uint8_t tag = sec[q];
+			uint8_t l = sec[q + 1];
+
+			q += 2;
+			if (q + l > dend)
+				break;
+			if (tag == 0x4d)
+				psi_parse_short_event(event, sec + q, l);
+			q += l;
+		}
+		p = dend;
+	}
+	psi->have_eit = 1;
 }
 
 static void psi_parse_section(struct cxd2880_psi *psi, enum psi_stream which,
@@ -134,6 +262,9 @@ static void psi_parse_section(struct cxd2880_psi *psi, enum psi_stream which,
 		break;
 	case PSI_SDT:
 		psi_parse_sdt(psi, sec, len);
+		break;
+	case PSI_EIT:
+		psi_parse_eit(psi, sec, len);
 		break;
 	default:
 		break;
@@ -221,6 +352,8 @@ void cxd2880_psi_feed(struct cxd2880_psi *psi, const uint8_t *pkt)
 		which = PSI_NIT;
 	else if (pid == 0x11)
 		which = PSI_SDT;
+	else if (pid == 0x12)
+		which = PSI_EIT;
 	else
 		return;
 
@@ -281,6 +414,32 @@ void cxd2880_psi_get(const struct cxd2880_psi *psi,
 	out->have_pat = psi->have_pat;
 	out->have_sdt = psi->have_sdt;
 	out->have_nit = psi->have_nit;
+	out->have_eit = psi->have_eit;
+	out->n_services = psi->n_services;
+	if (psi->n_services)
+		memcpy(out->services, psi->services,
+		       psi->n_services * sizeof(out->services[0]));
+	/* Attach the present/following event that matched each service id. */
+	{
+		size_t i, j;
+
+		for (i = 0; i < out->n_services; i++) {
+			for (j = 0; j < psi->n_events; j++) {
+				if (psi->events[j].service_id !=
+				    out->services[i].service_id)
+					continue;
+				out->services[i].has_event =
+					psi->events[j].has_event;
+				memcpy(out->services[i].event_name,
+				       psi->events[j].name,
+				       sizeof(out->services[i].event_name));
+				memcpy(out->services[i].event_text,
+				       psi->events[j].text,
+				       sizeof(out->services[i].event_text));
+				break;
+			}
+		}
+	}
 	memcpy(out->provider, psi->provider, sizeof(out->provider));
 	memcpy(out->network, psi->network, sizeof(out->network));
 }

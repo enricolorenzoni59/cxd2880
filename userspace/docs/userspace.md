@@ -241,29 +241,46 @@ the number to another board without measuring its noise floor.
 
 ## Identification
 
-With `--identify`, the scanner reads PAT, SDT and NIT after a TS lock and
-fills:
+With `--identify`, the scanner reads PAT, SDT, NIT and the EIT
+present/following tables after a TS lock and fills:
 
 | Field | Source |
 |---|---|
 | `cell_id` | DVB-T TPS or DVB-T2 L1 pre-signalling |
 | `onid` | SDT original network id |
 | `tsid` | PAT or SDT transport stream id |
-| `provider` | SDT service provider |
+| `provider` | SDT service provider (first non-empty service) |
 | `network` | NIT network name, when the mux carries it |
+| `services` | SDT `service_descriptor` list, with EIT short events |
 
 Identification is best effort: a mux with a long PSI repetition period, or a
 short `--identify-ms` budget, can produce a lock without identifiers. The
-default budget is 3 s; the scan stops 500 ms after PAT and SDT arrive, or as
-soon as NIT is also seen, so a mux without a NIT does not wait for it.
+default budget is 3 s. After PAT and SDT arrive, the scan waits at most
+500 ms for the optional NIT and 1 s for the optional EIT present/following
+table, then exits early, so a mux that omits both does not use the whole
+budget.
+
+The `services` array is bounded to `CXD2880_SCAN_MAX_SERVICES` (32) entries.
+Each entry carries `service_id`, `service_type`, `name`, `provider` and the
+first EIT short event (`event_name`, `event_text`) for that service id. The
+EIT scan accepts table ids 0x4e..0x6f on PID 0x12; only `short_event_descriptor`
+(0x4d) is decoded. Names are raw DVB text bytes with no character set
+conversion.
 
 Some muxes omit fields at the source: a service descriptor can carry an empty
-provider name, and a mux can omit the NIT entirely, so `provider` or `network`
-stay empty even after a successful read. The 546 MHz DVB-T2 mux in the CH347
-validation is an example: ONID 9018 and TSID 16516 are present, but every SDT
-provider name is empty and there is no NIT at all. The fields are `-1` or
-empty when they were not read. `cell_id` is available from the physical layer
-even when PSI is not.
+provider name, a mux can omit the NIT entirely, and the EIT may arrive after
+the grace period or not at all, so `provider`, `network`, `has_event` or the
+event strings stay empty even after a successful read. The 546 MHz DVB-T2 mux
+in the CH347 validation is an example: ONID 9018 and TSID 16516 are present,
+but every SDT provider name is empty and there is no NIT at all. The fields
+are `-1` or empty when they were not read. `cell_id` is available from the
+physical layer even when PSI is not.
+
+`cxd2880_scan_service_count()` and `cxd2880_scan_get_services()` expose the
+same list to library users. They are new functions and a new struct, so the
+existing `cxd2880_scan_result` layout is unchanged; see
+[abi.md](abi.md). Read them inside the scan callback: the list describes the
+result being delivered and is replaced by the next identification.
 
 ## Permissions
 

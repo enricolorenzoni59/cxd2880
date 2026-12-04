@@ -34,6 +34,28 @@ static void make_packet(uint8_t *pkt, int pid, int pusi,
 	memcpy(pkt + off, payload, plen);
 }
 
+/* Feed a whole section, splitting it over as many TS packets as needed. */
+static void feed_section(struct cxd2880_psi *psi, int pid,
+			 const uint8_t *sec, size_t len)
+{
+	uint8_t pkt[188];
+	size_t off = 0;
+	int first = 1;
+
+	while (off < len) {
+		/* The first packet spends one payload byte on the pointer. */
+		size_t chunk = first ? CXD2880_PSI_PKT_SIZE - 5 :
+				       CXD2880_PSI_PKT_SIZE - 4;
+
+		if (chunk > len - off)
+			chunk = len - off;
+		make_packet(pkt, pid, first, sec + off, chunk);
+		cxd2880_psi_feed(psi, pkt);
+		off += chunk;
+		first = 0;
+	}
+}
+
 static size_t build_pat(uint8_t *sec, int tsid, int nit_pid, int pmt_pid)
 {
 	size_t slen = 9 + 8;		/* 2 programs, CRC */
@@ -142,6 +164,120 @@ static size_t add_provider_desc(uint8_t *out, const char *name)
 	out[3] = (uint8_t)n;		/* provider name length */
 	memcpy(out + 4, name, n);
 	return 4 + n;
+}
+
+static size_t add_service_desc(uint8_t *out, int type, const char *provider,
+			       const char *name)
+{
+	size_t pn = strlen(provider);
+	size_t nn = strlen(name);
+	size_t p = 0;
+
+	out[p++] = 0x48;
+	out[p++] = (uint8_t)(3 + pn + nn);
+	out[p++] = (uint8_t)type;
+	out[p++] = (uint8_t)pn;
+	memcpy(out + p, provider, pn);
+	p += pn;
+	out[p++] = (uint8_t)nn;
+	memcpy(out + p, name, nn);
+	p += nn;
+	return p;
+}
+
+static size_t add_short_event_desc(uint8_t *out, const char *lang,
+				   const char *name, const char *text)
+{
+	size_t nn = strlen(name);
+	size_t tn = strlen(text);
+	size_t p = 0;
+
+	out[p++] = 0x4d;
+	out[p++] = (uint8_t)(5 + nn + tn);	/* lang + 2 lengths + text */
+	memcpy(out + p, lang, 3);
+	p += 3;
+	out[p++] = (uint8_t)nn;
+	memcpy(out + p, name, nn);
+	p += nn;
+	out[p++] = (uint8_t)tn;
+	memcpy(out + p, text, tn);
+	p += tn;
+	return p;
+}
+
+struct svc_spec {
+	int id;
+	uint8_t desc[256];
+	size_t ndesc;
+};
+
+static size_t build_sdt_multi(uint8_t *sec, int tsid, int onid,
+			      const struct svc_spec *svcs, size_t n)
+{
+	size_t body = 0, slen, p = 11;
+	size_t i;
+
+	for (i = 0; i < n; i++)
+		body += 5 + svcs[i].ndesc;
+	slen = 12 + body;
+
+	sec[0] = 0x42;
+	sec[1] = (uint8_t)(0xb0 | ((slen >> 8) & 0x0f));
+	sec[2] = (uint8_t)(slen & 0xff);
+	sec[3] = (uint8_t)(tsid >> 8);
+	sec[4] = (uint8_t)(tsid & 0xff);
+	sec[5] = 0xc1;
+	sec[6] = 0;
+	sec[7] = 0;
+	sec[8] = (uint8_t)(onid >> 8);
+	sec[9] = (uint8_t)(onid & 0xff);
+	sec[10] = 0xff;
+	for (i = 0; i < n; i++) {
+		sec[p++] = (uint8_t)(svcs[i].id >> 8);
+		sec[p++] = (uint8_t)(svcs[i].id & 0xff);
+		sec[p++] = 0xfc;
+		sec[p++] = (uint8_t)(0x80 | ((svcs[i].ndesc >> 8) & 0x0f));
+		sec[p++] = (uint8_t)(svcs[i].ndesc & 0xff);
+		memcpy(sec + p, svcs[i].desc, svcs[i].ndesc);
+		p += svcs[i].ndesc;
+	}
+	memset(sec + p, 0, 4);		/* CRC is not validated */
+	return p + 4;
+}
+
+static size_t build_eit(uint8_t *sec, int service_id, int table_id,
+			const uint8_t *descs, size_t ndesc)
+{
+	size_t body = 12 + ndesc;
+	size_t slen = 15 + body;	/* header + event + CRC */
+	size_t p = 14;
+
+	sec[0] = (uint8_t)table_id;
+	sec[1] = (uint8_t)(0xb0 | ((slen >> 8) & 0x0f));
+	sec[2] = (uint8_t)(slen & 0xff);
+	sec[3] = (uint8_t)(service_id >> 8);
+	sec[4] = (uint8_t)(service_id & 0xff);
+	sec[5] = 0xc1;
+	sec[6] = 0;
+	sec[7] = 0;
+	sec[8] = 0x12;
+	sec[9] = 0x34;			/* transport stream id */
+	sec[10] = 0x56;
+	sec[11] = 0x78;			/* original network id */
+	sec[12] = 0;
+	sec[13] = (uint8_t)table_id;
+	sec[p++] = 0;			/* event id */
+	sec[p++] = 1;
+	memset(sec + p, 0, 5);		/* start time */
+	p += 5;
+	memset(sec + p, 0, 3);		/* duration */
+	p += 3;
+	sec[p++] = 0x80 | ((ndesc >> 8) & 0x0f);
+	sec[p++] = (uint8_t)(ndesc & 0xff);
+	memcpy(sec + p, descs, ndesc);
+	p += ndesc;
+	memset(sec + p, 0, 4);		/* CRC is not validated */
+	return p + 4;
 }
 
 static size_t add_network_desc(uint8_t *out, const char *name)
@@ -261,6 +397,204 @@ static void check_sdt_descriptors(void)
 	CHECK(strcmp(r.provider, "ProviderOne") == 0);
 }
 
+static void check_sdt_service_name(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	uint8_t sec[128], pkt[188], descs[96];
+	size_t dlen;
+
+	dlen = add_service_desc(descs, 0x01, "ProviderOne", "Channel One");
+	cxd2880_psi_init(&psi);
+	make_packet(pkt, 0x11, 1, sec, build_sdt(sec, 0x4321, 0x5678,
+						 descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.have_sdt);
+	CHECK(r.n_services == 1);
+	CHECK(r.services[0].service_id == 1);
+	CHECK(r.services[0].service_type == 0x01);
+	CHECK(strcmp(r.services[0].provider, "ProviderOne") == 0);
+	CHECK(strcmp(r.services[0].name, "Channel One") == 0);
+	/* The legacy single-provider field still mirrors the first service. */
+	CHECK(strcmp(r.provider, "ProviderOne") == 0);
+	CHECK(!r.services[0].has_event);
+	CHECK(!r.have_eit);
+}
+
+static void check_sdt_multiple_services(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svcs[3];
+	uint8_t sec[256], pkt[188];
+
+	memset(svcs, 0, sizeof(svcs));
+	svcs[0].id = 1;
+	svcs[0].ndesc = add_service_desc(svcs[0].desc, 0x01, "Alpha",
+					 "Alpha One");
+	svcs[1].id = 2;
+	svcs[1].ndesc = add_service_desc(svcs[1].desc, 0x02, "Beta",
+					 "Beta Two");
+	svcs[2].id = 3;
+	svcs[2].ndesc = add_service_desc(svcs[2].desc, 0x01, "Gamma",
+					 "Gamma Three");
+
+	cxd2880_psi_init(&psi);
+	make_packet(pkt, 0x11, 1, sec,
+		    build_sdt_multi(sec, 0x0101, 0x0202, svcs, 3));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.n_services == 3);
+	CHECK(r.services[0].service_id == 1);
+	CHECK(strcmp(r.services[0].name, "Alpha One") == 0);
+	CHECK(r.services[1].service_id == 2);
+	CHECK(r.services[1].service_type == 0x02);
+	CHECK(strcmp(r.services[1].name, "Beta Two") == 0);
+	CHECK(r.services[2].service_id == 3);
+	CHECK(strcmp(r.services[2].name, "Gamma Three") == 0);
+	CHECK(strcmp(r.services[1].provider, "Beta") == 0);
+}
+
+static void check_sdt_empty_provider(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svc;
+	uint8_t sec[128], pkt[188];
+
+	memset(&svc, 0, sizeof(svc));
+	svc.id = 7;
+	svc.ndesc = add_service_desc(svc.desc, 0x01, "", "No Provider");
+	cxd2880_psi_init(&psi);
+	make_packet(pkt, 0x11, 1, sec,
+		    build_sdt_multi(sec, 0x0101, 0x0202, &svc, 1));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.n_services == 1);
+	CHECK(r.services[0].provider[0] == '\0');
+	CHECK(strcmp(r.services[0].name, "No Provider") == 0);
+	CHECK(r.provider[0] == '\0');
+}
+
+static void check_eit_short_event(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svc;
+	uint8_t sdt[128], eit[256], pkt[188], descs[128];
+	size_t dlen;
+
+	memset(&svc, 0, sizeof(svc));
+	svc.id = 5;
+	svc.ndesc = add_service_desc(svc.desc, 0x01, "Rai", "Rai 1");
+
+	cxd2880_psi_init(&psi);
+	make_packet(pkt, 0x11, 1, sdt,
+		    build_sdt_multi(sdt, 0x0101, 0x0202, &svc, 1));
+	cxd2880_psi_feed(&psi, pkt);
+
+	dlen = add_short_event_desc(descs, "ita", "Telegiornale",
+				    "Edizione della sera");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 5, 0x4e, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.have_eit);
+	CHECK(r.n_services == 1);
+	CHECK(r.services[0].has_event);
+	CHECK(strcmp(r.services[0].event_name, "Telegiornale") == 0);
+	CHECK(strcmp(r.services[0].event_text, "Edizione della sera") == 0);
+}
+
+static void check_eit_before_sdt(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svc;
+	uint8_t sdt[128], eit[256], pkt[188], descs[128];
+	size_t dlen;
+
+	memset(&svc, 0, sizeof(svc));
+	svc.id = 9;
+	svc.ndesc = add_service_desc(svc.desc, 0x01, "", "Nine");
+
+	cxd2880_psi_init(&psi);
+	dlen = add_short_event_desc(descs, "eng", "Now", "On air");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 9, 0x4f, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	make_packet(pkt, 0x11, 1, sdt,
+		    build_sdt_multi(sdt, 0x0101, 0x0202, &svc, 1));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.have_eit);
+	CHECK(r.n_services == 1);
+	CHECK(r.services[0].has_event);
+	CHECK(strcmp(r.services[0].event_name, "Now") == 0);
+}
+
+static void check_sdt_spanning_packets(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svcs[8];
+	uint8_t sec[1024], pkt[188];
+	char name[48];
+	size_t len, split, i;
+
+	memset(svcs, 0, sizeof(svcs));
+	for (i = 0; i < 8; i++) {
+		snprintf(name, sizeof(name), "Service %02zu longname", i);
+		svcs[i].id = (int)(10 + i);
+		svcs[i].ndesc = add_service_desc(svcs[i].desc, 0x01, "P",
+						 name);
+	}
+	len = build_sdt_multi(sec, 0x0abc, 0x0def, svcs, 8);
+	CHECK(len > CXD2880_PSI_PKT_SIZE - 5);
+	CHECK(len <= 2 * (CXD2880_PSI_PKT_SIZE - 5));
+
+	cxd2880_psi_init(&psi);
+	split = CXD2880_PSI_PKT_SIZE - 5;
+	make_packet(pkt, 0x11, 1, sec, split);
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(!r.have_sdt);
+	CHECK(r.n_services == 0);
+
+	make_packet(pkt, 0x11, 0, sec + split, len - split);
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.have_sdt);
+	CHECK(r.n_services == 8);
+	CHECK(r.services[7].service_id == 17);
+	CHECK(strcmp(r.services[7].name, "Service 07 longname") == 0);
+}
+
+static void check_service_bound(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svcs[CXD2880_PSI_MAX_SERVICES + 4];
+	uint8_t sec[CXD2880_PSI_BUF_SIZE];
+	size_t i, len, count = CXD2880_PSI_MAX_SERVICES + 4;
+
+	memset(svcs, 0, sizeof(svcs));
+	for (i = 0; i < count; i++) {
+		char name[24];
+
+		snprintf(name, sizeof(name), "S%02zu", i);
+		svcs[i].id = (int)(i + 1);
+		svcs[i].ndesc = add_service_desc(svcs[i].desc, 0x01, "", name);
+	}
+
+	len = build_sdt_multi(sec, 0x0101, 0x0202, svcs, count);
+	cxd2880_psi_init(&psi);
+	feed_section(&psi, 0x11, sec, len);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.n_services == CXD2880_PSI_MAX_SERVICES);
+}
+
 static void check_multiple_sections_one_packet(void)
 {
 	struct cxd2880_psi psi;
@@ -341,6 +675,13 @@ int main(void)
 	check_pat_nit_pid();
 	check_nit_default_pid();
 	check_sdt_descriptors();
+	check_sdt_service_name();
+	check_sdt_multiple_services();
+	check_sdt_empty_provider();
+	check_eit_short_event();
+	check_eit_before_sdt();
+	check_sdt_spanning_packets();
+	check_service_bound();
 	check_multiple_sections_one_packet();
 	check_section_spanning_packets();
 	check_truncated_section();

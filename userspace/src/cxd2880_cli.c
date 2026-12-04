@@ -24,6 +24,7 @@
 #include "cxd2880_checkpoint.h"
 #include "cxd2880_diag.h"
 #include "cxd2880_iqcap.h"
+#include "cxd2880_scanout.h"
 #include "cxd2880_stats.h"
 #include "cxd2880_tscfg.h"
 #include "cli_parse.h"
@@ -1925,6 +1926,7 @@ struct scan_opts {
 
 struct scan_out {
 	FILE *fp;
+	struct cxd2880_dev *dev;	/* for the latest service list */
 	int json;
 	int csv;
 	int header;
@@ -2083,8 +2085,8 @@ static void scan_usage(FILE *f)
 "      --require-ts-lock  keep only candidates with a TS lock\n"
 "      --rf-level         report RF level for every candidate\n"
 "      --min-rf DBM       skip dwell below this RF level\n"
-"      --identify         read PSI for ONID/TSID/provider\n"
-"      --identify-ms MS   PSI read budget (default: 3000)\n"
+"      --identify         read PSI/EIT for ONID/TSID/services\n"
+"      --identify-ms MS   PSI/EIT read budget (default: 3000)\n"
 "      --max-seconds N    stop after N seconds\n"
 "      --json             one JSON object per line\n"
 "      --csv              CSV with a header\n"
@@ -2097,120 +2099,43 @@ static void scan_usage(FILE *f)
 "  -h, --help             this text\n");
 }
 
-static void scan_json_escape(char *dst, size_t dstlen, const char *s)
-{
-	const unsigned char *p = (const unsigned char *)s;
-	size_t o = 0;
-
-	if (dstlen == 0)
-		return;
-	for (; *p; p++) {
-		char tmp[8];
-		size_t l;
-
-		if (*p == '"' || *p == '\\') {
-			tmp[0] = '\\';
-			tmp[1] = (char)*p;
-			tmp[2] = '\0';
-		} else if (*p < 0x20) {
-			snprintf(tmp, sizeof(tmp), "\\u%04x", *p);
-		} else {
-			tmp[0] = (char)*p;
-			tmp[1] = '\0';
-		}
-		l = strlen(tmp);
-		if (o + l >= dstlen)
-			break;
-		memcpy(dst + o, tmp, l);
-		o += l;
-	}
-	dst[o] = '\0';
-}
-
-static void scan_json_result(char *buf, size_t buflen,
-			     const struct cxd2880_scan_result *r)
-{
-	const char *prof = r->system == CXD2880_DVBT ? "-" :
-			   profile_name(r->profile);
-	char provider[256], network[256];
-
-	scan_json_escape(provider, sizeof(provider), r->provider);
-	scan_json_escape(network, sizeof(network), r->network);
-	snprintf(buf, buflen,
-		 "{\"frequency_hz\":%lu,\"bandwidth_hz\":%lu,"
-		 "\"system\":\"%s\",\"profile\":\"%s\",\"plp\":%d,"
-		 "\"sync\":%d,\"ts_lock\":%d,\"snr_mdb\":%d,"
-		 "\"signal_pct\":%d,\"rf_level_mdbm\":%d,"
-		 "\"rf_valid\":%d,\"carrier_offset_hz\":%ld,"
-		 "\"cell_id\":%d,\"onid\":%d,\"tsid\":%d,"
-		 "\"provider\":\"%s\",\"network\":\"%s\"}",
-		 (unsigned long)r->frequency_hz,
-		 (unsigned long)r->bandwidth_hz, std_name(r->system),
-		 prof, r->plp, r->sync,
-		 r->ts_lock, r->snr_mdb, r->signal_pct,
-		 r->rf_level_mdbm, r->rf_valid,
-		 (long)r->carrier_offset_hz,
-		 r->cell_id, r->onid, r->tsid, provider, network);
-}
-
-static void scan_csv_string(FILE *fp, const char *s)
-{
-	const char *p;
-
-	if (!strchr(s, ',') && !strchr(s, '"')) {
-		fputs(s, fp);
-		return;
-	}
-	fputc('"', fp);
-	for (p = s; *p; p++) {
-		if (*p == '"')
-			fputc('"', fp);
-		fputc(*p, fp);
-	}
-	fputc('"', fp);
-}
-
 static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
 {
 	struct scan_out *o = opaque;
 	const char *prof = r->system == CXD2880_DVBT ? "-" :
 			   profile_name(r->profile);
-	char line[2048];
+	struct cxd2880_scan_service services[CXD2880_SCAN_MAX_SERVICES];
+	size_t nservices = 0;
+	char line[CXD2880_SCANOUT_LINE_SIZE];
+
+	if (o->dev) {
+		nservices = cxd2880_scan_get_services(o->dev, services,
+						      CXD2880_SCAN_MAX_SERVICES);
+		if (nservices > CXD2880_SCAN_MAX_SERVICES)
+			nservices = CXD2880_SCAN_MAX_SERVICES;
+	}
 
 	if (o->json || o->checkpoint)
-		scan_json_result(line, sizeof(line), r);
+		cxd2880_scanout_json(line, sizeof(line), r, services, nservices);
 
 	if (o->json) {
 		fprintf(o->fp, "%s\n", line);
 	} else if (o->csv) {
 		if (!o->header) {
-			fprintf(o->fp, "frequency_hz,bandwidth_hz,system,profile,"
-				"plp,sync,ts_lock,snr_mdb,signal_pct,"
-				"rf_level_mdbm,rf_valid,carrier_offset_hz,"
-				"cell_id,onid,tsid,provider,network\n");
+			cxd2880_scanout_csv_header(o->fp);
 			o->header = 1;
 		}
-		fprintf(o->fp, "%lu,%lu,%s,%s,%d,%d,%d,%d,%d,%d,%d,%ld,%d,%d,%d,",
-			(unsigned long)r->frequency_hz,
-			(unsigned long)r->bandwidth_hz, std_name(r->system),
-			prof, r->plp, r->sync,
-			r->ts_lock, r->snr_mdb, r->signal_pct,
-			r->rf_level_mdbm, r->rf_valid,
-			(long)r->carrier_offset_hz,
-			r->cell_id, r->onid, r->tsid);
-		scan_csv_string(o->fp, r->provider);
-		fputc(',', o->fp);
-		scan_csv_string(o->fp, r->network);
-		fputc('\n', o->fp);
+		cxd2880_scanout_csv_row(o->fp, r, services, nservices);
 	} else {
 		char plp[16], snr[16], cell[16], onid[16], tsid[16], off[24], rf[24];
+		char summary[1024];
 
 		if (!o->header) {
 			fprintf(o->fp, "%-12s %-6s %-7s %-5s %-4s %-4s "
-				"%-5s %-8s %-6s %-9s %-10s %-6s %-6s %-6s %s\n",
+				"%-5s %-8s %-6s %-9s %-10s %-6s %-6s %-6s %-10s %s\n",
 				"frequency", "bw", "system", "prof", "plp",
 				"sync", "lock", "snr", "signal", "rf", "offset",
-				"cell", "onid", "tsid", "provider");
+				"cell", "onid", "tsid", "provider", "services");
 			o->header = 1;
 		}
 		if (r->plp < 0)
@@ -2241,13 +2166,15 @@ static int scan_print(void *opaque, const struct cxd2880_scan_result *r)
 				 r->rf_level_mdbm / 1000.0);
 		else
 			snprintf(rf, sizeof(rf), "-");
+		cxd2880_scanout_service_summary(summary, sizeof(summary),
+						services, nservices);
 		fprintf(o->fp, "%9.3fMHz %-6.1f %-7s %-5s %-4s %-4d %-5d "
-			"%-8s %-6d %-9s %-10s %-6s %-6s %-6s %s\n",
+			"%-8s %-6d %-9s %-10s %-6s %-6s %-6s %-10s %s\n",
 			r->frequency_hz / 1e6, r->bandwidth_hz / 1e6,
 			std_name(r->system), prof, plp, r->sync,
 			r->ts_lock, snr, r->signal_pct, rf, off,
 			cell, onid, tsid,
-			r->provider[0] ? r->provider : "-");
+			r->provider[0] ? r->provider : "-", summary);
 	}
 	if (o->checkpoint) {
 		int ret = cxd2880_checkpoint_append(o->checkpoint, line);
@@ -2588,6 +2515,7 @@ static int scan_main(int argc, char **argv)
 	out.json = o.json;
 	out.csv = o.csv;
 	out.checkpoint = o.checkpoint;
+	out.dev = NULL;
 
 	ret = resolve_bus(o.bus, o.cs, path, sizeof(path));
 	if (ret) {
@@ -2639,6 +2567,7 @@ static int scan_main(int argc, char **argv)
 	p.identify_ms = o.identify_ms;
 	p.max_seconds = o.max_seconds;
 
+	out.dev = dev;
 	scan_dev = dev;
 	stop_requested = 0;
 	signal(SIGINT, on_signal);

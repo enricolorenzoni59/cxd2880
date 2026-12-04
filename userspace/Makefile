@@ -98,7 +98,7 @@ LIB_OBJS = $(BUILD)/libcxd2880.o $(SPI_OBJS) \
 	$(BUILD)/cxd2880_recover.o $(CORE_OBJS)
 DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
-CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c
+CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c src/cxd2880_scanout.c
 CLI = cxd2880
 TUI = cxd2880-tui
 TUI_SRCS = tui/cxd2880_tui.c tui/tui_model.c
@@ -170,7 +170,8 @@ $(BUILD)/%.o: src/%.c | $(BUILD)
 $(BUILD)/%.o: ../kmod/%.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
 
-check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
+check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
+	$(BUILD)/test_checkpoint \
 	$(BUILD)/test_stats $(BUILD)/test_err $(BUILD)/test_lifecycle \
 	$(BUILD)/test_diag $(BUILD)/test_tscfg $(BUILD)/test_iqcap \
 	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
@@ -178,6 +179,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_checkpoint \
 	$(BUILD)/test_bus_recover $(BUILD)/test_power $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
+	./$(BUILD)/test_scanout
 	./$(BUILD)/test_checkpoint
 	./$(BUILD)/test_stats
 	./$(BUILD)/test_err
@@ -198,6 +200,7 @@ endif
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/libcxd2880.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_scanout.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_stats.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_err.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_diag.c
@@ -209,6 +212,9 @@ $(BUILD)/test_cli_parse: tests/test_cli_parse.c src/cli_parse.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_psi: tests/test_psi.c src/cxd2880_psi.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_scanout: tests/test_scanout.c src/cxd2880_scanout.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_checkpoint: tests/test_checkpoint.c src/cxd2880_checkpoint.c | $(BUILD)

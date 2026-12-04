@@ -258,12 +258,14 @@ Skip the lock dwell when the RF level is below this gate. This saves time
 on empty channels but cannot avoid the tune itself.
 .TP
 .B \-\-identify
-Read PAT, SDT and NIT after a lock and fill in the cell id, ONID, TSID,
-provider and network name.
+Read PAT, SDT, NIT and the EIT present/following tables after a lock and
+fill in the cell id, ONID, TSID, provider, network name and the bounded
+service list, including short event names and text.
 .TP
 .B \-\-identify-ms \fIMS\fR
-PSI read budget per locked candidate. The default is 3000 ms; the scan
-stops 500 ms after PAT and SDT arrive, or as soon as NIT is also seen.
+PSI/EIT read budget per locked candidate. The default is 3000 ms. After PAT
+and SDT arrive the scan waits at most 500 ms for a NIT and 1 s for an EIT,
+then stops early. At most 32 services are kept.
 .TP
 .B \-\-max-seconds \fIN\fR
 Stop the sweep after

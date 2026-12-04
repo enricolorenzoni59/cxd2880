@@ -15,6 +15,27 @@
 #define CXD2880_PSI_PKT_SIZE 188
 #define CXD2880_PSI_BUF_SIZE 4096
 #define CXD2880_PSI_NAME_SIZE 64
+#define CXD2880_PSI_SERVICE_NAME_SIZE 64
+#define CXD2880_PSI_EVENT_NAME_SIZE 128
+#define CXD2880_PSI_EVENT_TEXT_SIZE 256
+/* Upper bound on services and EIT events kept from one identification. */
+#define CXD2880_PSI_MAX_SERVICES 32
+#define CXD2880_PSI_MAX_EVENTS 32
+
+/*
+ * One service from the SDT, with the present/following short event from the
+ * EIT when the mux carries one. Names are stored as the raw DVB text bytes
+ * (usually ISO-6937 or UTF-8); no character set conversion is performed.
+ */
+struct cxd2880_psi_service {
+	uint16_t service_id;
+	int service_type;
+	char provider[CXD2880_PSI_NAME_SIZE];
+	char name[CXD2880_PSI_SERVICE_NAME_SIZE];
+	int has_event;
+	char event_name[CXD2880_PSI_EVENT_NAME_SIZE];
+	char event_text[CXD2880_PSI_EVENT_TEXT_SIZE];
+};
 
 struct cxd2880_psi_result {
 	int onid;		/* -1 when unknown */
@@ -24,13 +45,23 @@ struct cxd2880_psi_result {
 	int have_pat;
 	int have_sdt;
 	int have_nit;
+	int have_eit;
+	size_t n_services;	/* entries used in services[] */
+	struct cxd2880_psi_service services[CXD2880_PSI_MAX_SERVICES];
 	char provider[CXD2880_PSI_NAME_SIZE];
 	char network[CXD2880_PSI_NAME_SIZE];
 };
 
+struct cxd2880_psi_eit_event {
+	uint16_t service_id;
+	int has_event;
+	char name[CXD2880_PSI_EVENT_NAME_SIZE];
+	char text[CXD2880_PSI_EVENT_TEXT_SIZE];
+};
+
 struct cxd2880_psi {
-	uint8_t buf[3][CXD2880_PSI_BUF_SIZE];
-	size_t len[3];
+	uint8_t buf[4][CXD2880_PSI_BUF_SIZE];
+	size_t len[4];
 	int nit_pid;
 	int onid;
 	int tsid;
@@ -38,6 +69,11 @@ struct cxd2880_psi {
 	int have_pat;
 	int have_sdt;
 	int have_nit;
+	int have_eit;
+	size_t n_services;
+	struct cxd2880_psi_service services[CXD2880_PSI_MAX_SERVICES];
+	size_t n_events;
+	struct cxd2880_psi_eit_event events[CXD2880_PSI_MAX_EVENTS];
 	char provider[CXD2880_PSI_NAME_SIZE];
 	char network[CXD2880_PSI_NAME_SIZE];
 };
