@@ -99,6 +99,20 @@ int main(void)
 	CHECK(power_reg == 0x00);
 	CHECK(request_reg == 0x01);
 
+	/*
+	 * Legitimately powered off: 0x2a=0x03 and 0x2b=0x00. Let the core
+	 * perform its normal power-on sequence instead of forcing the rail.
+	 */
+	init_dev(&dev);
+	power_reg = 0x03;
+	request_reg = 0x00;
+	wrote_power_on = wrote_request_on = 0;
+	CHECK(cxd2880_fix_tuner_power(&dev) == 0);
+	CHECK(!wrote_power_on);
+	CHECK(!wrote_request_on);
+	CHECK(power_reg == 0x03);
+	CHECK(request_reg == 0x00);
+
 	if (failures) {
 		fprintf(stderr, "power: %d failure(s)\n", failures);
 		return 1;

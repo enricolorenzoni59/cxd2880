@@ -565,7 +565,7 @@ int cxd2880_fix_tuner_power(struct cxd2880_dev *dev)
 {
 	u8 power = 0;
 	u8 on = 0x00;
-	u8 requested = 0x01;
+	u8 requested = 0;
 	int ret;
 
 	if (!dev)
@@ -574,9 +574,21 @@ int cxd2880_fix_tuner_power(struct cxd2880_dev *dev)
 	ret = cxd2880_reg_read(dev, CXD2880_REG_SYS, 0x00, 0x2a, &power, 1);
 	if (ret)
 		return ret;
-	if (power == 0x00)
+	ret = cxd2880_reg_read(dev, CXD2880_REG_SYS, 0x00, 0x2b,
+			       &requested, 1);
+	if (ret)
+		return ret;
+
+	/*
+	 * 0x2a=0x03 with 0x2b=0x00 is a legitimate powered-off state left by
+	 * t_power_x(off); let the core run its normal power-on sequence.
+	 * Only the failed transition (power requested but still off) needs
+	 * the forced write.
+	 */
+	if (requested != 0x01 || power == 0x00)
 		return 0;
 
+	requested = 0x01;
 	ret = cxd2880_reg_write(dev, CXD2880_REG_SYS, 0x00, 0x2b,
 				 &requested, 1);
 	if (ret)
