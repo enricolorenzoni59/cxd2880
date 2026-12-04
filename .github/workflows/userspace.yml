@@ -2,9 +2,10 @@
 #
 # Host-only CI for the userspace driver under userspace/.
 #
-# It covers build + make check on x86_64 and arm64, an ASan/UBSan run of the
-# host checks, and a staged install that the third-party example compiles and
-# links against. Hardware and kernel-driver comparison stay manual; see
+# It covers build + make check on x86_64 and arm64, the TUI model tests on
+# Linux, an ASan/UBSan run of the host checks, a valgrind pass, cppcheck on
+# userspace/src, and a staged install that the third-party example compiles
+# and links against. Hardware and kernel-driver comparison stay manual; see
 # userspace/tests/hw/.
 #
 # The paths filter keeps this workflow off kernel-only changes. Kernel CI lives
@@ -53,10 +54,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: CH347 dependencies
+      - name: Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libusb-1.0-0-dev pkg-config
+          sudo apt-get install -y libusb-1.0-0-dev libjson-c-dev pkg-config
 
       - name: Toolchain
         run: cc --version && make --version && python3 --version
@@ -66,6 +67,9 @@ jobs:
 
       - name: Host checks
         run: make -C userspace check
+
+      - name: TUI model checks
+        run: make -C userspace check-tui
 
   sanitizers:
     name: ASan + UBSan host checks
@@ -92,6 +96,61 @@ jobs:
         run: |
           make -C userspace clean
           make -C userspace check
+
+  valgrind:
+    name: valgrind leak checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # The Makefile appends its required flags to CFLAGS from the environment,
+    # so this keeps debug symbols and disables optimisation for the run.
+    env:
+      CFLAGS: -O0 -g
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config valgrind
+
+      - name: Build and run the checks under valgrind
+        run: |
+          make -C userspace clean
+          make -C userspace check-valgrind
+
+  static-analysis:
+    name: cppcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cppcheck libusb-1.0-0-dev pkg-config
+
+      # Only warning, performance and portability diagnostics: style and
+      # information messages are deliberately left out, and an unknown include
+      # outside the tree is not an error. Bust any real finding with a
+      # non-zero exit code.
+      - name: Run cppcheck on userspace/src
+        run: |
+          cppcheck --version
+          cppcheck --enable=warning,performance,portability \
+            --std=c11 --language=c --error-exitcode=1 \
+            --inline-suppr --suppress=missingIncludeSystem \
+            -DCXD2880_HAVE_CH347 \
+            -Iuserspace/include -Iuserspace/compat -Ikmod \
+            -Iuserspace/src \
+            -I"$(pkg-config --variable=includedir libusb-1.0)/libusb-1.0" \
+            userspace/src
 
   macos:
     name: macOS build and check

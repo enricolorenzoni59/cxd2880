@@ -80,12 +80,13 @@ void cxd2880_scanout_json(char *buf, size_t buflen,
 			  size_t n_services)
 {
 	struct outbuf o = { buf, buflen, 0 };
-	const char *prof = r->system == CXD2880_DVBT ? "-" :
-			   scanout_profile(r->profile);
+	const char *prof;
 	size_t i;
 
 	if (!buf || buflen == 0 || !r)
 		return;
+	prof = r->system == CXD2880_DVBT ? "-" :
+	       scanout_profile(r->profile);
 	out_appendf(&o,
 		    "{\"frequency_hz\":%lu,\"bandwidth_hz\":%lu,"
 		    "\"system\":\"%s\",\"profile\":\"%s\",\"plp\":%d,"
