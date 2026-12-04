@@ -1,10 +1,11 @@
 # Changelog
 
 All notable changes to this project are documented here. The format follows
-[Keep a Changelog][keepachangelog], and releases are tagged
-`v1.4.1-rebuild.N` on top of Sony's 1.4.1 driver.
+[Keep a Changelog][keepachangelog]. Kernel packages are tagged
+`v1.4.1-rebuild.N` on top of Sony's 1.4.1 driver; userspace releases are
+tagged `v1.x.0`.
 
-## [Unreleased]
+## [v1.2.0] - 2026-12-04
 
 ### Added
 
@@ -14,15 +15,30 @@ All notable changes to this project are documented here. The format follows
   handle faulted on `-ENODEV`, `-EPIPE` or `-EIO` without reopening the bus
   from the hot path. Host tests inject those errors, partial transfers and
   timeouts, including 1000 repeated read/close and failed-open cycles.
+- Scan identification now parses SDT service names and EIT short events.
+  `struct cxd2880_scan_service`, `cxd2880_scan_service_count()` and
+  `cxd2880_scan_get_services()` expose them additively, and `scan` prints the
+  service list in the table, JSON and CSV output.
 - Host coverage for DVB-T2 multi-PLP discovery and per-PLP validation with a
   fake register transport (`userspace/tests/test_plp.c`), and
   `userspace/tests/hw/scan_plps.sh` to check a `--plp all` run against a list
   of expected data PLP ids. The hardware check still needs a multi-PLP mux.
+- CI adds TUI model checks on Linux, valgrind leak checks, cppcheck on
+  `userspace/src`, `test_discover` for transport selection, and a macOS build,
+  check and TUI run.
 
 ### Fixed
 
 - `cxd2880 scan --plp all` and `--plp LIST` retune and report every data PLP
   instead of stopping at the first one that reaches TS lock.
+- The tuner power workaround now reads SYS `0x2b` and forces the rail only for
+  the stuck `0x2a=0x03, 0x2b=0x01` state. The normal powered-off
+  `0x2a=0x03, 0x2b=0x00` state keeps the core power-on sequence.
+- A reused I/Q capture debugfs descriptor restarts at offset 0 after a new
+  capture is published.
+- `cxd2880_scanout_json()` checks its result pointer before reading it.
+- The DVB-T2 sampling-offset zero-denominator test now uses a bank-aware fake
+  transport, so it exercises the guard instead of exiting early.
 
 ## [v1.4.1-rebuild.7] - 2026-12-02
 
