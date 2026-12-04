@@ -20,10 +20,23 @@
 #include "cxd2880_tnrdmd_dvbt.h"
 #include "cxd2880_tnrdmd_dvbt2.h"
 
+#define CXD2880_SPI_PATH_MAX 256
+
 int cxd2880_fix_tuner_power(struct cxd2880_dev *dev);
 
 struct cxd2880_dev {
 	struct cxd2880_spidev sp;
+	/* The bus this handle was opened on, so recovery can reopen it. */
+	char spi_path[CXD2880_SPI_PATH_MAX];
+	uint32_t speed_hz;
+	/* Negative errno from the last removal/transport fault, 0 when clean. */
+	int bus_error;
+	/*
+	 * Test seam for the recovery test: when set it opens the transport and
+	 * installs the io callbacks instead of cxd2880_spidev_open(). A real
+	 * handle leaves it NULL.
+	 */
+	int (*bus_reopen)(struct cxd2880_dev *dev);
 	struct cxd2880_io io;
 	struct cxd2880_tnrdmd tnr;
 	struct cxd2880_dvbt_tune_param dvbt;

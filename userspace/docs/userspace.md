@@ -200,6 +200,34 @@ off while power was requested, writes `0x2b=0x01` and `0x2a=0x00` directly.
 That powers the tuner and restores lock without a reboot. The test is
 `tests/test_power.c`.
 
+### Bus removal and transport faults
+
+The library remembers the SPI node and speed used by `cxd2880_open()`. A
+transport that disappears or breaks returns `-ENODEV`, `-EPIPE` or `-EIO` from
+`cxd2880_read_ts()`; `-EIO` is reported only after the internal transfer
+retries are exhausted. Those errors mark the handle as faulted: later reads
+return the same errno without touching the bus, and the device is never
+reopened inside the hot TS path. A timeout (`-ETIMEDOUT`) or a bad request
+(`-EINVAL`) is left as an ordinary error and does not invalidate the bus.
+
+When the device is reachable again, call:
+
+```c
+err = cxd2880_recover_bus(dev);
+if (err == 0)
+    err = cxd2880_tune(dev, frequency_hz, bandwidth_hz,
+                       CXD2880_DVBT, 0);
+```
+
+`cxd2880_recover_bus()` closes the descriptor and reopens the same node at
+the same speed, then replays the tuner init sequence. It clears a pending
+cancellation and keeps the diagnostic LNA threshold override. The handle comes
+back initialised but not tuned, so a new tune is required before reading TS.
+If reopening or init fails, the handle stays closed and the call can be tried
+again; it is still safe to pass to `cxd2880_close()`. `tests/test_bus_recover.c`
+covers ENODEV, EPIPE, EIO, a partial transfer, a timeout, reopen failures and
+1000 repeated read/close and failed-open cycles.
+
 ## RSSI gate
 
 The demodulator's RF level is readable after the second tune stage, before a
