@@ -206,7 +206,7 @@ cxd_scan_adapters(int force)
 #endif
 	}
 
-	for (i = 0; i < npaths; i++) {
+	for (i = 0; paths && i < npaths; i++) {
 		uint8_t id = 0;
 		int known = 0;
 
