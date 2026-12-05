@@ -13,8 +13,9 @@
  *   net_open, net_ioctl, net_close, net_dup, __net_read,
  *   net_connect, net_device_enum, media_build_version
  *
- * Adapters are virtual: /dev/dvb/adapter8+ is backed by /dev/spidevB.C, not
- * by a node in the filesystem. Tvheadend's dispatch sends every access to
+ * Adapters are virtual: /dev/dvb/adapter8+ is backed by /dev/spidevB.C, or by
+ * a CH347 USB-SPI bridge when the library has CH347 support, not by a node in
+ * the filesystem. Tvheadend's dispatch sends every access to
  * those paths here.
  */
 
@@ -38,6 +39,9 @@
 #include <linux/dvb/frontend.h>
 
 #include "cxd2880.h"
+#ifdef CXD2880_HAVE_CH347
+#include "cxd2880_ch347.h"
+#endif
 
 #define CXD_DVB_MAX_ADAPTERS	8
 #define CXD_DVB_BASE_ADAPTER	8
@@ -159,9 +163,9 @@ cxd_adapter_index(const char *path)
 }
 
 /*
- * Probe the spidev nodes that are not in use. A node bound to the kernel
- * cxd2880 driver has no /dev/spidev entry, so it is invisible here by
- * design. Never probe while one of our tuners is streaming: the probe sends
+ * Probe the spidev nodes that are not in use, then the CH347 USB-SPI bridge.
+ * A node bound to the kernel cxd2880 driver has no /dev/spidev entry, so it
+ * is invisible here by design. Never probe while one of our tuners is streaming: the probe sends
  * register traffic over the same bus.
  */
 static int
@@ -191,15 +195,18 @@ cxd_scan_adapters(int force)
 	}
 
 	memset(&g, 0, sizeof(g));
-	if (glob("/dev/spidev*", 0, NULL, &g) == 0) {
-		paths = calloc(g.gl_pathc, sizeof(*paths));
-		if (paths) {
-			for (i = 0; i < (int)g.gl_pathc; i++)
-				paths[npaths++] = g.gl_pathv[i];
-		}
+	glob("/dev/spidev*", 0, NULL, &g);
+	/* One spare slot for the CH347 USB-SPI bridge, probed after spidev. */
+	paths = calloc(g.gl_pathc + 1, sizeof(*paths));
+	if (paths) {
+		for (i = 0; i < (int)g.gl_pathc; i++)
+			paths[npaths++] = g.gl_pathv[i];
+#ifdef CXD2880_HAVE_CH347
+		paths[npaths++] = CXD2880_CH347_PATH;
+#endif
 	}
 
-	for (i = 0; i < npaths; i++) {
+	for (i = 0; paths && i < npaths; i++) {
 		uint8_t id = 0;
 		int known = 0;
 
