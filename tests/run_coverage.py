@@ -7,7 +7,10 @@ import gzip
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +64,44 @@ HEADER_TESTS = (
 HEADER_COVERAGE = 100
 
 
-def run_tests(cc, build_dir, sanitizer):
+def gcov_for_cc(cc):
+    """The matching gcov for a versioned GCC, the plain gcov otherwise."""
+    match = re.fullmatch(r"(?:gcc|cc)-([0-9.]+)", Path(cc).name)
+    if match:
+        return f"gcov-{match.group(1)}"
+    return "gcov"
+
+
+def gcov_supports_json(gcov):
+    """True when this gcov implements --json-format (GCC 9 and newer)."""
+    try:
+        result = subprocess.run(
+            [gcov, "--help"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0 and "--json-format" in result.stdout
+
+
+def resolve_gcov(cc, requested):
+    """Pick a JSON-capable gcov: the requested one, or one matching --cc."""
+    if requested:
+        return requested
+    candidates = []
+    for candidate in (gcov_for_cc(cc), "gcov"):
+        if candidate not in candidates:
+            candidates.append(candidate)
+    for candidate in candidates:
+        if shutil.which(candidate) and gcov_supports_json(candidate):
+            return candidate
+    return candidates[0]
+
+
+def run_tests(cc, build_dir, sanitizer, measure):
     flags = [
         "-std=c11",
         "-O1" if sanitizer else "-O0",
@@ -79,7 +119,7 @@ def run_tests(cc, build_dir, sanitizer):
         sanitizer_flags = [f"-fsanitize={sanitizer}", "-fno-omit-frame-pointer"]
         if sanitizer == "address,undefined":
             sanitizer_flags.append("-fno-sanitize-recover=all")
-    coverage_flags = [] if sanitizer else ["--coverage"]
+    coverage_flags = ["--coverage"] if measure else []
 
     objects = {}
     for source in SOURCES:
@@ -91,7 +131,7 @@ def run_tests(cc, build_dir, sanitizer):
         )
         objects[source] = obj
 
-    link_flags = sanitizer_flags if sanitizer else ["--coverage"]
+    link_flags = sanitizer_flags if sanitizer else coverage_flags
     for test, needed, extra in TESTS:
         obj = build_dir / test.with_suffix(".o").name
         subprocess.run(
@@ -227,7 +267,9 @@ def report_coverage(coverage, comment_path=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default="gcc", help="GCC executable used to build the tests")
-    parser.add_argument("--gcov", default="gcov", help="gcov executable matching the GCC version")
+    parser.add_argument("--gcov", default=None,
+                        help="gcov executable matching the GCC version "
+                             "(default: derived from --cc)")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--sanitize",
@@ -247,15 +289,41 @@ def main():
         "--report",
         help="Also write a compact Markdown table to this path",
     )
+    parser.add_argument(
+        "--no-coverage",
+        action="store_true",
+        help="Run the tests without the coverage gate; for hosts whose gcov "
+             "has no --json-format",
+    )
     args = parser.parse_args()
+    if args.no_coverage and args.report:
+        parser.error("--report needs coverage, do not combine it with "
+                     "--no-coverage")
+
+    measure = not args.sanitizer and not args.no_coverage
+    gcov = None
+    if measure:
+        gcov = resolve_gcov(args.cc, args.gcov)
+        if not gcov_supports_json(gcov):
+            hint = ("coverage needs a gcov with --json-format; on macOS "
+                    "install Homebrew GCC and use --cc gcc-16 --gcov gcov-16, "
+                    "or pass --no-coverage to run the suite without the gate")
+            if sys.platform != "darwin" or args.gcov:
+                raise SystemExit(f"{gcov} does not support --json-format; "
+                                 f"{hint}")
+            print(f"note: {gcov} does not support --json-format; running the "
+                  "suite without the coverage gate.\n"
+                  f"note: {hint}.", file=sys.stderr)
+            measure = False
+
     with tempfile.TemporaryDirectory(prefix="cxd2880-coverage-") as tmp:
         build_dir = Path(tmp)
-        run_tests(args.cc, build_dir, args.sanitizer)
-        if args.sanitizer:
+        run_tests(args.cc, build_dir, args.sanitizer, measure)
+        if not measure:
             return
         coverage = {
             source: (
-                read_coverage(args.gcov, build_dir, source, source),
+                read_coverage(gcov, build_dir, source, source),
                 MINIMUM_COVERAGE,
                 True,
             )
@@ -263,7 +331,7 @@ def main():
         }
         for header, test in HEADER_TESTS:
             coverage[header] = (
-                read_coverage(args.gcov, build_dir, test, header),
+                read_coverage(gcov, build_dir, test, header),
                 HEADER_COVERAGE,
                 False,
             )

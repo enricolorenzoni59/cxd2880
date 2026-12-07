@@ -12,6 +12,28 @@ python3 tests/run_coverage.py --cc clang --tsan       # ThreadSanitizer
 python3 tests/run_coverage.py --report coverage.md    # write the table
 ```
 
+`--gcov` defaults to the gcov matching `--cc`: `gcc-16` picks `gcov-16`, and
+anything else picks plain `gcov`. The selected gcov has to implement
+`--json-format`, which GCC 9 and newer do.
+
+### macOS
+
+Apple's `/usr/bin/gcov` and `xcrun llvm-cov gcov` have no `--json-format`.
+Without `--gcov`, `run_coverage.py` detects that, prints a note and runs the
+whole suite without the coverage gate, so `make check` and the sanitizer
+commands work out of the box. For the real gate, install Homebrew GCC and use
+the matching gcov:
+
+```sh
+brew install gcc
+python3 tests/run_coverage.py --cc gcc-16 --gcov gcov-16
+```
+
+`--cc gcc-16` alone also finds `gcov-16`. `--no-coverage` runs the suite
+without the gate on any host and cannot be combined with `--report`; the Linux
+CI never passes it, so the gate stays mandatory there. An explicit `--gcov`
+that lacks `--json-format` is an error instead of a silent skip.
+
 Each test links the production objects it drives, against the shims in
 `tests/include/`. What is covered:
 

@@ -249,6 +249,37 @@ for module in kmod spi; do
 	esac
 done
 
+# Production objects and tests both include the errno shim, but a test may
+# include the host <errno.h> first. The shim must then keep the host values
+# instead of redefining them, so both translation units compare the same
+# numbers, and -Werror still lets the header compile.
+errno_src="$work/errno.c"
+cat > "$errno_src" <<'EOF'
+#include <errno.h>
+static const int host_eagain = EAGAIN;
+static const int host_enodata = ENODATA;
+static const int host_eopnotsupp = EOPNOTSUPP;
+static const int host_etimedout = ETIMEDOUT;
+static const int host_ecanceled = ECANCELED;
+#include <linux/errno.h>
+int main(void)
+{
+	return EAGAIN != host_eagain || ENODATA != host_enodata ||
+	       EOPNOTSUPP != host_eopnotsupp || ETIMEDOUT != host_etimedout ||
+	       ECANCELED != host_ecanceled;
+}
+EOF
+if "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I "$repo/tests/include" \
+	"$errno_src" -o "$work/errno" >"$work/errno.log" 2>&1; then
+	if "$work/errno"; then
+		pass "the errno shim keeps the host errno values"
+	else
+		fail "the errno shim changed a host errno value"
+	fi
+else
+	fail "the errno shim conflicts with the host errno header: $(cat "$work/errno.log")"
+fi
+
 if [ "$failures" -ne 0 ]; then
 	echo "$failures test(s) failed" >&2
 	exit 1
