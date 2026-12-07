@@ -24,6 +24,10 @@ cxd2880.ko ── cxd2880_top.c        frontend ops, debugfs, BER sampling
 SPI bus → CXD2880 → antenna
 ```
 
+The same `kmod/cxd2880_*.c` core also builds as the userspace `libcxd2880`,
+with a spidev or CH347 USB-SPI transport in place of the kernel modules; see
+[features](features.md#userspace-backend).
+
 ## Register access
 
 Everything reaches the chip through `struct cxd2880_io`: a target
@@ -57,6 +61,21 @@ packets are ready, reads them in blocks of at most `MAX_TRANS_PKT` (300) and
 passes each block to `dvb_dmx_swfilter()`. Anything without a `0x47` sync byte
 is dropped there; the debugfs `tsraw` file captures the bytes before that
 point, and `ts` reports the thread's counters.
+
+## Published interfaces
+
+Two read-only sysfs groups hang off the SPI device: `cxd2880/` with the 22
+status values, and `cxd2880_ts/` with the nine transport-stream counters. The
+`cxd2880/` group is a cached snapshot: the status path publishes it at most
+once every 200 ms, and a read copies that snapshot rather than issuing SPI
+transactions. The adapter owns `cxd2880_ts/` and reads its own locked
+counters. Neither needs root or a debugfs mount; formats are in
+[sysfs](sysfs.md).
+
+Debugfs remains for diagnostics that read many registers or write to the
+hardware: `status` and `status_fast` share the same 200 ms slot, while
+`chip_id`, `regs`, `lna_thrs`, `iqcap`, `cpucmd`, `ts` and `tsraw` are
+diagnostic entry points. See [debugfs](debugfs.md).
 
 ## Build stamps
 

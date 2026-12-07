@@ -77,8 +77,9 @@ tree and a current 6.12 from kernel.org, plus the Raspberry Pi 5 headers
 built too, but its failure does not fail the workflow: it is the canary for an
 API change, not a promise. A new kernel is added to the matrix when a release
 is cut against it; until then, a newer kernel builds or it does not, but
-nothing claims otherwise. 32-bit Raspberry Pi OS is not covered: the bookworm
-archive no longer ships `rpi-v7l` headers.
+nothing claims otherwise. 32-bit Raspberry Pi OS (`v7l`) is built too, as a
+build-only job in an emulated Bookworm armhf userland; it is not run on a
+board.
 
 ```sh
 sudo apt install build-essential git "linux-headers-$(uname -r)"

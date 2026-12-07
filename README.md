@@ -23,10 +23,10 @@ and userspace `libcxd2880` releases `v1.0.0` through `v1.2.0` (the latest on
 and verified on a board, with the row added to [docs/status.md](docs/status.md).
 
 The build, the DKMS package, the CI checks, the host and kernel test suites,
-the per-attach state, the device-tree SPI clock, the debugfs diagnostics and
-the driver fixes of the previous fork are on `main`; the remaining differences
-are the ones listed in [docs/upstream.md](docs/upstream.md), which are still in
-review upstream. How a release is built, verified and installed is documented
+the per-attach state, the device-tree SPI clock, the sysfs and debugfs
+diagnostics and the driver fixes of the previous fork are on `main`; the
+remaining differences are the ones listed in
+[docs/upstream.md](docs/upstream.md), which are still in review upstream. How a release is built, verified and installed is documented
 in [docs/releases.md](docs/releases.md).
 
 ## What this fork adds
@@ -79,9 +79,10 @@ The newest package in those rows is `1.4.1+rebuild.163.gec92bed`.
 build, staging install, DKMS install over the kernel's bundled modules, host
 tests and KUnit in QEMU. Still open in issue #40: the 24-hour soak (the
 2026-12-02 attempt was interrupted after 1 h 42 min) and a multi-PLP
-multiplex, none receivable here. 32-bit userlands and boards other than the
-ones in [docs/status.md](docs/status.md) are not verified. The driver needs
-Linux 6.6 or newer, because it uses `linux/int_log.h`.
+multiplex, none receivable here. The kernel matrix also builds both modules
+against the Raspberry Pi 5 (`rpi-2712`) and 32-bit Raspberry Pi OS (`v7l`)
+headers; neither was run on those boards, and other boards are not verified.
+The driver needs Linux 6.6 or newer, because it uses `linux/int_log.h`.
 
 ## Install
 

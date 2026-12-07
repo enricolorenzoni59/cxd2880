@@ -20,6 +20,8 @@ code contains, not what was measured.
 | Out-of-tree build, kernel 6.6+ | works | needs `linux/int_log.h` |
 | DKMS package | works | source-only, replaces the kernel's bundled modules, including the DKMS 3.0 equal-version conflict |
 | `chip_id`, `regs` (`r`/`w`), `status`, `status_fast` | works | documented in [debugfs](debugfs.md) |
+| `cxd2880/` sysfs group | works | read-only snapshot of the polled status, at most one refresh every 200 ms; documented in [sysfs](sysfs.md) |
+| `cxd2880_ts/` sysfs group | works | nine transport-stream counters, read from the adapter; documented in [sysfs](sysfs.md) |
 | `lna_thrs` | experimental | one threshold pair for all 24 segments; nothing measured behind the values |
 | `iqcap`, `cpucmd`, `ts`, `tsraw` | experimental | they touch undocumented registers and the TS path; the formats are stable, the meaning of the data is not fully known |
 
