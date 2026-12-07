@@ -16,13 +16,18 @@ and a packaged, reproducible build.
 `v1.4.1-azc.N` series has been withdrawn and its tags removed: its packages
 predated fixes that were never verified on a board in this tree.
 
+Releases are tagged from `main`: kernel packages `v1.4.1-rebuild.1` through
+`v1.4.1-rebuild.7` (the latest, `1.4.1+rebuild.163.gec92bed`, on 2026-12-02)
+and userspace `libcxd2880` releases `v1.0.0` through `v1.2.0` (the latest on
+2026-12-04). A rebuild tag is cut only after a driver change has been merged
+and verified on a board, with the row added to [docs/status.md](docs/status.md).
+
 The build, the DKMS package, the CI checks, the host and kernel test suites,
 the per-attach state, the device-tree SPI clock, the debugfs diagnostics and
 the driver fixes of the previous fork are on `main`; the remaining differences
 are the ones listed in [docs/upstream.md](docs/upstream.md), which are still in
-review upstream. The first `v1.4.1-rebuild.N` release from `main` will be the
-supported one. How a release is built and verified is documented in
-[docs/releases.md](docs/releases.md).
+review upstream. How a release is built, verified and installed is documented
+in [docs/releases.md](docs/releases.md).
 
 ## What this fork adds
 
@@ -59,25 +64,46 @@ the changes still under review upstream are listed in
 
 ## Tested on
 
-The dated, authoritative list lives in [docs/status.md](docs/status.md).
+The dated, authoritative list lives in [docs/status.md](docs/status.md); this
+is a short summary of it.
 
-| Hardware | OS / kernel | Package | Result | Date |
-|---|---|---|---|---|
-| Raspberry Pi 4B Rev 1.5 + TV HAT | Debian 13, `6.18.50+rpt-rpi-v8` | `1.4.1+rebuild.80.g447f505` | DVB-T and DVB-T2 locked; ten-minute capture at 34.8 Mbit/s with no continuity error | 2026-11-27 |
+Hardware rows on `main` run from 2026-11-27 to 2026-12-02, on a Raspberry Pi
+4B Rev 1.5 and Rev 1.2 (rpi251, rpi244) and an earlier Pi 4B (rpi4-azc), with
+one and two TV HATs, on Debian 13 and Raspberry Pi OS with kernels 6.12.62 and
+6.18.50. They cover DVB-T and DVB-T2 locks, ten-minute captures with no
+continuity errors or PCR gaps, the SFN echo fields, adapter numbering across
+reloads and the `cxd2880/` and `cxd2880_ts/` sysfs groups on both SPI devices.
+The newest package in those rows is `1.4.1+rebuild.163.gec92bed`.
 
-`main` is also validated in CI on Ubuntu 24.04 ARM64: module build, staging
-install, and DKMS install over the kernel's bundled modules, plus host tests
-and KUnit in QEMU. The ten-minute capture and the DKMS upgrade, rollback and
-removal were measured on the board above; the 24-hour soak is still open in
-issue #40, so no release is tagged yet. Other boards, the second HAT on SPI1
-and 32-bit userlands are not verified. The driver needs Linux 6.6 or newer,
-because it uses `linux/int_log.h`.
+`main` is also built, packaged and tested in CI on Ubuntu 24.04 ARM64: module
+build, staging install, DKMS install over the kernel's bundled modules, host
+tests and KUnit in QEMU. Still open in issue #40: the 24-hour soak (the
+2026-12-02 attempt was interrupted after 1 h 42 min) and a multi-PLP
+multiplex, none receivable here. 32-bit userlands and boards other than the
+ones in [docs/status.md](docs/status.md) are not verified. The driver needs
+Linux 6.6 or newer, because it uses `linux/int_log.h`.
 
 ## Install
 
-No package is published at the moment: the previous `azc` release has been
-withdrawn. Until the first `v1.4.1-rebuild.N` release, build and install from
-source:
+Each `v1.4.1-rebuild.N` tag publishes a source-only DKMS package on the
+[Releases page](https://github.com/enricolorenzoni59/cxd2880/releases); the
+latest is `v1.4.1-rebuild.7`. Download the `.deb` for the tag into an empty
+directory and install it with its headers:
+
+```sh
+sudo apt update
+sudo apt install dkms "linux-headers-$(uname -r)"
+sudo apt install ./cxd2880-kmod-dkms_*_all.deb
+sudo reboot
+```
+
+The package contains the sources, and DKMS builds both modules against the
+headers for the running kernel. [docs/releases.md](docs/releases.md) lists the
+assets and shows how to check `SHA256SUMS` and the cosign signature before
+installing.
+
+To build and install from source instead, for example from `main` between
+releases:
 
 ```sh
 sudo apt install build-essential git "linux-headers-$(uname -r)"
@@ -97,8 +123,9 @@ ls /dev/dvb/
 ```
 
 If APT has no headers for the running kernel, boot a kernel with matching
-headers before building. Detailed instructions for headers, manual builds,
-DKMS packaging and tests are in [docs/install.md](docs/install.md).
+headers before building or installing the package. Detailed instructions for
+headers, manual builds, DKMS packaging and tests are in
+[docs/install.md](docs/install.md).
 
 ## Where to ask
 
