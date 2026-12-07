@@ -39,11 +39,37 @@ DVB-T2 reception itself.
 
 ## Diagnostics
 
+The values a consumer polls while streaming are also a read-only sysfs
+interface: the `cxd2880` group on the SPI device
+(`/sys/bus/spi/devices/<dev>/cxd2880/`, also reachable through
+`/sys/class/dvb/dvbN.frontendM/device/cxd2880/`) and the `cxd2880_ts` group
+with the nine transport-stream counters. Both are `0444` and need no root or
+debugfs mount; the status group answers from a snapshot and the counter group
+from the adapter's own counters. The attribute names, units and `na`
+convention are in [sysfs](sysfs.md).
+
 Debugfs files under `/sys/kernel/debug/cxd2880/<spi device>/`: `chip_id`,
 `status`, `status_fast`, `regs` (reads and writes), `lna_thrs`, `iqcap`,
 `cpucmd`. The adapter adds `cxd2880_spi/<spi device>/{ts,tsraw}` for the
 transport stream. Formats and examples are in [debugfs](debugfs.md); the I/Q,
 mailbox and threshold files are experimental and say so there.
+
+## Userspace backend
+
+`userspace/` builds `libcxd2880` from the same `kmod/cxd2880_*.c` core, with a
+device lifecycle and a spidev or CH347 USB-SPI transport instead of a kernel
+module. On Linux it also builds `libcxd2880-dvb.so`, a DVB compatibility shim
+that presents a tuner as a logical adapter (`frontend0`, `demux0`, `dvr0`)
+through a `net_*` backend interface, and `cxd2880-dvb-probe`. Linux and macOS
+are supported hosts; only the SPI transport-stream output is implemented.
+Build and usage are in [userspace/README.md](../userspace/README.md), the
+design and API in
+[userspace/docs/userspace.md](../userspace/docs/userspace.md), and the
+kernel-side status in [status](status.md).
+
+The kernel driver remains the richer path: it owns the DVB adapter and the
+debugfs and sysfs diagnostics, and is what the DKMS package installs. The
+userspace build is for systems where a kernel module is not an option.
 
 ## Tests and CI
 
