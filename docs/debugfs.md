@@ -75,23 +75,30 @@ sudo sh -c 'echo "0 8" > /sys/kernel/debug/cxd2880/spi0.0/lna_thrs'    # the por
 sudo sh -c 'echo default > /sys/kernel/debug/cxd2880/spi0.0/lna_thrs'  # forget the override
 ```
 
-### What we know, and what we do not
+### What we know
 
-Nothing here is measured. We do not know which segment each of the 24 entries
-belongs to, the two numbers are raw register values rather than dBm, and this
-file applies one pair to every entry, so it cannot follow a real frequency
-plan. The SDK exposes the table only as a board-tuning hook
-(`cxd2880_tnrdmd_set_lna_thrs()`), documents no value beyond the two sets
-above, and this driver never touched it before this file existed.
+The two numbers are 5-bit codes. The hardware keeps only the low five bits, so
+`31` is the highest meaningful value and writing `255` stores `0x1f` (31). The
+SDK documents only the two sets `6 7` and `0 8`.
 
-The reason to keep the knob is overload: a strong local transmitter can push
-the LNA out of its linear range and raise the noise floor for the rest of the
-multiplex, and moving the switch points is the obvious experiment. If you try
-it, measure instead of trusting the numbers: `dvb-fe-tool -m` reports the
-signal strength together with SNR and BER. Take those readings on a weak
-multiplex and on the strong-signal case before and after the change, and keep
-`off_on` below `on_off` as both SDK sets do; the driver does not validate the
-order.
+Measured on 2026-12-07 with an AntSDR E200 feeding a TV HAT over a cable: a
+generated DVB-T 8 MHz, 16QAM 2/3, 9.142857 MS/s signal at 602 and 626 MHz, and
+one pair written for all 24 entries. The pairs tried were `6 7`, `0 8`,
+`0 0`, `15 15`, `20 5`, `24 24`, `31 0`, `0 31` and `31 31`. From about
+-10 dBm down to -82 dBm at the tuner they all held lock and produced the same
+SNR and pre/post-Viterbi BER within run-to-run noise: SNR followed the input
+level, and pre-Viterbi errors started around -75 dBm. A down/up sweep showed
+no hysteresis.
+
+The table does change the chip: `rf_level_mdbm` moves by up to about 4 dB
+depending on the pair, and the internal state register in SYS bank `0x1a`,
+address `0x2b`, changes. It did not change the decoded signal. So this knob is
+not a reception control on this board: the default `6 7` is safe, and a wrong
+pair did not silently degrade SNR or BER. Because the pair changes the
+reported level, `rf_level_mdbm` must not be used to infer the LNA state.
+One pair for all entries is enough for the measured cases; per-segment access
+is not justified by these data. The test used a clean generated signal and one
+board, so a real multiplex with strong adjacent channels may still differ.
 
 The override lives in the driver state, not in the tuner: it can be set
 before the first tune, and each chip initialisation writes it again. It does
