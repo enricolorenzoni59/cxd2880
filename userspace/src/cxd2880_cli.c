@@ -348,6 +348,8 @@ static void status_usage(FILE *f)
 "      --lock-timeout MS  how long to wait for a lock (default: 5000)\n"
 "      --json             print one JSON object\n"
 "      --fast             read only the sync/lock state\n"
+"      --lna-off-on N     LNA off-to-on threshold 0..255 (with --lna-on-off)\n"
+"      --lna-on-off N     LNA on-to-off threshold 0..255\n"
 "      --log-level L      library diagnostics: none|error|warn|info|debug\n"
 "  -q, --quiet            no progress output\n"
 "  -h, --help             this text\n"
@@ -363,6 +365,8 @@ static int status_main(int argc, char **argv)
 		OPT_LOCK_TIMEOUT,
 		OPT_JSON,
 		OPT_FAST,
+		OPT_LNA_OFF_ON,
+		OPT_LNA_ON_OFF,
 		OPT_LOG_LEVEL,
 	};
 	static const struct option opts[] = {
@@ -376,16 +380,20 @@ static int status_main(int argc, char **argv)
 		{ "lock-timeout", required_argument, NULL, OPT_LOCK_TIMEOUT },
 		{ "json", no_argument, NULL, OPT_JSON },
 		{ "fast", no_argument, NULL, OPT_FAST },
+		{ "lna-off-on", required_argument, NULL, OPT_LNA_OFF_ON },
+		{ "lna-on-off", required_argument, NULL, OPT_LNA_ON_OFF },
 		{ "log-level", required_argument, NULL, OPT_LOG_LEVEL },
 		{ "quiet", no_argument, NULL, 'q' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
 	const char *bus = NULL;
+	const char *lna_off_on = NULL, *lna_on_off = NULL;
 	int cs = -1;
 	uint32_t freq = 0, bw = DEFAULT_BW_HZ, speed = DEFAULT_SPEED_HZ;
 	enum cxd2880_std std = CXD2880_AUTO;
 	unsigned int plp = 0;
+	unsigned int lna_off = 0, lna_on = 0;
 	int lock_timeout = DEFAULT_LOCK_TIMEOUT_MS;
 	int json = 0, quiet = 0, fast = 0;
 	struct cxd2880_dev *dev = NULL;
@@ -454,6 +462,12 @@ static int status_main(int argc, char **argv)
 		case OPT_FAST:
 			fast = 1;
 			break;
+		case OPT_LNA_OFF_ON:
+			lna_off_on = optarg;
+			break;
+		case OPT_LNA_ON_OFF:
+			lna_on_off = optarg;
+			break;
 		case OPT_LOG_LEVEL: {
 			enum cxd2880_log_level level;
 
@@ -493,6 +507,23 @@ static int status_main(int argc, char **argv)
 
 	if (!quiet)
 		fprintf(stderr, "cxd2880: tuned bus %s\n", path);
+
+	if (lna_off_on || lna_on_off) {
+		if (cxd2880_parse_lna_pair(lna_off_on, lna_on_off,
+					   &lna_off, &lna_on)) {
+			fprintf(stderr,
+				"cxd2880: --lna-off-on and --lna-on-off must both be 0..255\n");
+			cxd2880_close(dev);
+			return 2;
+		}
+		ret = cxd2880_set_lna_thresholds(dev, lna_off, lna_on);
+		if (ret) {
+			fprintf(stderr, "cxd2880: lna: %s\n",
+				cxd2880_strerror(ret));
+			cxd2880_close(dev);
+			return 1;
+		}
+	}
 
 	ret = cxd2880_tune(dev, freq, bw, std, (uint16_t)plp);
 	if (ret) {

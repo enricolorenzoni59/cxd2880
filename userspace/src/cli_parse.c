@@ -68,6 +68,38 @@ int cxd2880_parse_bw(const char *text, uint32_t *hz)
 	return cxd2880_parse_hz(text, hz);
 }
 
+static int parse_threshold(const char *text, unsigned int *value)
+{
+	char *end;
+	unsigned long parsed;
+
+	if (!text || !*text || !value || *text == '-')
+		return -EINVAL;
+
+	errno = 0;
+	parsed = strtoul(text, &end, 0);
+	if (errno || end == text || *end != '\0' || parsed > 0xff)
+		return -EINVAL;
+
+	*value = (unsigned int)parsed;
+	return 0;
+}
+
+int cxd2880_parse_lna_pair(const char *off_on, const char *on_off,
+			   unsigned int *off, unsigned int *on)
+{
+	unsigned int off_value = 0;
+	unsigned int on_value = 0;
+
+	if (parse_threshold(off_on, &off_value) ||
+	    parse_threshold(on_off, &on_value))
+		return -EINVAL;
+
+	*off = off_value;
+	*on = on_value;
+	return 0;
+}
+
 static int parse_channel_number(const char *text, int *number)
 {
 	char *end;
