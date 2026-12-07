@@ -25,6 +25,50 @@ int main(void)
 	assert(cxd2880_adapter_nr(0, 0, CXD2880_ADAPTER_NR_MAX) ==
 	       CXD2880_ADAPTER_NR_MAX);
 
+	/* An adapter_nr= on the module command line is used unchanged, even
+	 * when the overlay names a different number: the whole array is
+	 * handed to the DVB core, terminator included. */
+	{
+		static short param[] = { 3, -1, -1 };
+		short computed[2] = { 9, 9 };
+		short *request;
+
+		request = cxd2880_adapter_request(true, param, computed, 1, 0, 0);
+		assert(request == param);
+		assert(request[0] == 3);
+		assert(request[1] == -1);
+	}
+
+	/* An explicit adapter_nr=-1 asks the DVB core for the lowest free
+	 * number: it must not be replaced by the bus or property default. */
+	{
+		static short param[] = { -1 };
+		short computed[2] = { 9, 9 };
+		short *request;
+
+		request = cxd2880_adapter_request(true, param, computed, 1, 0, 1);
+		assert(request == param);
+		assert(request[0] == -1);
+	}
+
+	/* Without the parameter the overlay property or SPI bus number is
+	 * still the default, and the list is terminated for the DVB core. */
+	{
+		short computed[2] = { 9, 9 };
+		short *request;
+
+		request = cxd2880_adapter_request(false, NULL, computed, 1,
+						  -EINVAL, 0);
+		assert(request == computed);
+		assert(request[0] == 1);
+		assert(request[1] == -1);
+
+		request = cxd2880_adapter_request(false, NULL, computed, 1, 0, 0);
+		assert(request == computed);
+		assert(request[0] == 0);
+		assert(request[1] == -1);
+	}
+
 	puts("SPI adapter number tests passed.");
 	return 0;
 }
