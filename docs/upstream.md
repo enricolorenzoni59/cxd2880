@@ -6,10 +6,28 @@ what was sent to `linux-media`, and what is meant to stay local.
 
 ## How we notice an upstream change
 
-`.github/workflows/upstream.yml` runs every Monday, asks GitHub for commits
-under `drivers/media/dvb-frontends/cxd2880` from the last eight days, and opens
-an issue labelled `upstream-watch` when it finds one. It rebases nothing: it is
-a reminder, and it stays quiet while an issue is open.
+`.github/workflows/upstream.yml` runs every Monday and compares every commit
+under `drivers/media/dvb-frontends/cxd2880` with the SHAs listed in
+`.github/upstream-watch.txt`, which records what this fork has already
+inspected. It opens an issue labelled `upstream-watch` when the sets differ and
+lists only the new commits. It rebases nothing: it is a reminder, and it stays
+quiet while an issue is open.
+
+There is no date window on purpose. Merging into mainline keeps the author and
+committer dates of a patch, so a commit that spends more than a few days in a
+subsystem tree would fall outside a rolling window and never be noticed. The
+path has only a few dozen commits in all of Linux history, so the complete list
+is small enough to keep in the repository and the comparison is exact.
+
+The workflow only reads the state; it has no write access to the repository.
+The pull request that closes the watch issue regenerates it, after deciding
+which commits apply to this tree:
+
+```sh
+gh api --paginate \
+  "repos/torvalds/linux/commits?path=drivers/media/dvb-frontends/cxd2880&per_page=100" \
+  --jq '.[].sha' | sort > .github/upstream-watch.txt
+```
 
 The mailing list is the earlier signal — a patch usually shows up on
 `linux-media` weeks before it reaches `torvalds/linux` — so

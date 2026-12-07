@@ -85,6 +85,20 @@ fi
 grep -Fxq '          "$tmp/actionlint" -color=false -oneline' "$repo/.github/workflows/ci.yml" ||
 	fail "ci.yml: run actionlint against the repository workflows"
 
+# Upstream watch compares every commit for the path with the SHAs it has
+# already inspected. A rolling date window misses a patch forever when it
+# spends more than the window in a subsystem tree: merging keeps the original
+# commit date, so the timestamp never enters the window.
+watch="$repo/.github/workflows/upstream.yml"
+state="$repo/.github/upstream-watch.txt"
+grep -q 'since=' "$watch" &&
+	fail "upstream.yml: query by a date window instead of persisted state"
+grep -q 'upstream-watch.txt' "$watch" ||
+	fail "upstream.yml: compare against .github/upstream-watch.txt"
+known=$(grep -Ec '^[0-9a-f]{40}$' "$state" 2>/dev/null || true)
+[ "${known:-0}" -gt 0 ] ||
+	fail "upstream-watch.txt is missing or has no commit SHAs"
+
 # A tagged package may publish only after its own compatibility matrix runs.
 package_workflow="$repo/.github/workflows/package.yml"
 matrix_workflow="$repo/.github/workflows/kernel-matrix.yml"
