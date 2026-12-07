@@ -70,6 +70,23 @@ static void check_log_level_bad(const char *text)
 	CHECK(got == CXD2880_LOG_DEBUG);
 }
 
+static void check_lna_pair(const char *off_on, const char *on_off,
+			   unsigned int want_off, unsigned int want_on)
+{
+	unsigned int off = 0, on = 0;
+
+	CHECK(cxd2880_parse_lna_pair(off_on, on_off, &off, &on) == 0);
+	CHECK(off == want_off);
+	CHECK(on == want_on);
+}
+
+static void check_lna_pair_bad(const char *off_on, const char *on_off)
+{
+	unsigned int off = 0, on = 0;
+
+	CHECK(cxd2880_parse_lna_pair(off_on, on_off, &off, &on) == -EINVAL);
+}
+
 int main(void)
 {
 	static const uint32_t uhf_mix[] = {
@@ -142,6 +159,19 @@ int main(void)
 
 		CHECK(cxd2880_parse_log_level(NULL, &level) == -EINVAL);
 	}
+
+	check_lna_pair("6", "7", 6, 7);
+	check_lna_pair("0", "8", 0, 8);
+	check_lna_pair("0x0a", "0x0b", 10, 11);
+	check_lna_pair("0", "255", 0, 255);
+	check_lna_pair_bad("", "7");
+	check_lna_pair_bad("6", "");
+	check_lna_pair_bad("256", "7");
+	check_lna_pair_bad("6", "256");
+	check_lna_pair_bad("-1", "7");
+	check_lna_pair_bad("6", "7x");
+	check_lna_pair_bad("abc", "7");
+	CHECK(cxd2880_parse_lna_pair(NULL, "7", NULL, NULL) == -EINVAL);
 
 	if (failures) {
 		fprintf(stderr, "%d failures\n", failures);

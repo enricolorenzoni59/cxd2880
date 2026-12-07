@@ -26,4 +26,12 @@ int cxd2880_parse_channels(const char *text, const char *band,
  */
 int cxd2880_parse_log_level(const char *text, enum cxd2880_log_level *level);
 
+/*
+ * Parse an LNA threshold pair. Both values are required and range 0..255;
+ * @off_on is the off-to-on threshold and @on_off the on-to-off one.
+ * Return 0, or -EINVAL.
+ */
+int cxd2880_parse_lna_pair(const char *off_on, const char *on_off,
+			   unsigned int *off, unsigned int *on);
+
 #endif
