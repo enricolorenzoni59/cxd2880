@@ -59,9 +59,6 @@ tagged `v1.x.0`.
 
 - The SPI driver stops decoding the TS buffer status after a failed read.
 - The sysfs snapshot publishes its own sequence on a tune transition.
-
-### Fixed
-
 - The v1.4.1-rebuild.4 notes, `docs/status.md` and `docs/troubleshooting.md`
   said every status read answers at once during a tune. Only the debugfs
   `status` and `status_fast` files do. Frontend ioctls (`FE_READ_STATUS`,
