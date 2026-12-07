@@ -2,8 +2,16 @@ name: Upstream driver watch
 
 # Has the in-tree CXD2880 driver moved? A kernel API change that lands upstream
 # reaches this fork as a build failure at rebase time; this job turns it into an
-# issue the week it happens. Notification only: the rebase is done by hand and
-# tracked in docs/upstream.md.
+# issue the week it happens.
+#
+# It compares every commit under the driver path with the SHAs in
+# .github/upstream-watch.txt, not a date window. Merging into mainline keeps
+# the author and committer dates of a patch, so a commit that sits weeks in a
+# subsystem tree never enters a rolling window and would be missed forever.
+# The path has a few dozen commits in all of Linux history, so the full list
+# fits in the repository and the comparison is exact.
+#
+# Notification only: the rebase is done by hand and tracked in docs/upstream.md.
 
 on:
   schedule:
@@ -18,20 +26,51 @@ jobs:
   watch:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
       - name: Look for commits touching drivers/media/dvb-frontends/cxd2880
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          WINDOW_DAYS: 8
+          UPSTREAM_PATH: drivers/media/dvb-frontends/cxd2880
         run: |
           set -euo pipefail
 
-          since="$(date -u -d "${WINDOW_DAYS} days ago" +%Y-%m-%dT%H:%M:%SZ)"
-          commits="$(curl -fsS -H 'Accept: application/vnd.github+json' \
-            "https://api.github.com/repos/torvalds/linux/commits?path=drivers/media/dvb-frontends/cxd2880&since=${since}&per_page=100")"
-          count="$(printf '%s' "$commits" | jq 'length')"
+          state=.github/upstream-watch.txt
+          if [ ! -s "$state" ]; then
+            echo "missing ${state}: cannot tell which commits were inspected" >&2
+            exit 1
+          fi
+
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+
+          # Every commit on the path, newest first, 100 per page until a short
+          # page ends the history.
+          : > "$work/pages"
+          page=1
+          while :; do
+            curl -fsS -H 'Accept: application/vnd.github+json' \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/torvalds/linux/commits?path=${UPSTREAM_PATH}&per_page=100&page=${page}" \
+              >> "$work/pages"
+            printf '\n' >> "$work/pages"
+            n="$(jq -s '.[-1] | length' "$work/pages")"
+            if [ "$n" -lt 100 ]; then
+              break
+            fi
+            page=$((page + 1))
+          done
+          jq -s 'add' "$work/pages" > "$work/commits.json"
+
+          LC_ALL=C sort "$state" > "$work/known"
+          jq -r '.[].sha' "$work/commits.json" | LC_ALL=C sort > "$work/current"
+          LC_ALL=C comm -13 "$work/known" "$work/current" > "$work/new"
+          count="$(wc -l < "$work/new" | tr -d ' ')"
           if [ "$count" -eq 0 ]; then
-            echo "no upstream commit touched the driver since ${since}"
+            echo "no new commit under ${UPSTREAM_PATH}"
             exit 0
           fi
 
@@ -43,17 +82,22 @@ jobs:
             exit 0
           fi
 
-          list="$(printf '%s' "$commits" | jq -r '.[] |
-            "- [`\(.sha[0:12])`](https://github.com/torvalds/linux/commit/\(.sha)) \(.commit.author.date[0:10]) \(.commit.message | split("\n")[0])"')"
-          # The backticks belong to the Markdown issue body.
-          # shellcheck disable=SC2016
-          body="$(printf 'The in-tree driver changed upstream since %s:\n\n%s\n\nWhat to do:\n\n1. compare the commits with this tree and rebase or port what applies;\n2. update `docs/upstream.md` and, if a local patch is now upstream, drop it;\n3. close this issue with the pull request that lands the result.\n\nThis issue is opened by `.github/workflows/upstream.yml` and is not reopened while it stays open.\n' "$since" "$list")"
+          list="$(jq -r --rawfile new "$work/new" '
+            ($new | split("\n") | map(select(length > 0))) as $unseen
+            | .[]
+            | select(.sha as $sha | $unseen | index($sha))
+            | "- [`\(.sha[0:12])`](https://github.com/torvalds/linux/commit/\(.sha)) \(.commit.author.date[0:10]) \(.commit.message | split("\n")[0])"
+          ' "$work/commits.json")"
 
           plural="s"
           [ "$count" -eq 1 ] && plural=""
 
+          # The backticks belong to the Markdown issue body.
+          # shellcheck disable=SC2016
+          body="$(printf 'The in-tree driver has %s new commit%s upstream that this fork has not seen yet:\n\n%s\n\nWhat to do:\n\n1. compare the commits with this tree and rebase or port what applies;\n2. update `docs/upstream.md` and, if a local patch is now upstream, drop it;\n3. regenerate `.github/upstream-watch.txt` in the same pull request:\n\n   ```sh\n   gh api --paginate "repos/torvalds/linux/commits?path=drivers/media/dvb-frontends/cxd2880&per_page=100" --jq ".[].sha" | sort > .github/upstream-watch.txt\n   ```\n\n4. close this issue with the pull request that lands the result.\n\nThis issue is opened by `.github/workflows/upstream.yml` and is not reopened while it stays open.\n' "$count" "$plural" "$list")"
+
           gh label create "$label" --repo "$REPO" --force \
             --description "The in-tree CXD2880 driver changed upstream" >/dev/null
           gh issue create --repo "$REPO" --label "$label" \
-            --title "Upstream driver changed (${count} commit${plural} in the last ${WINDOW_DAYS} days)" \
+            --title "Upstream driver changed (${count} new commit${plural})" \
             --body "$body"
