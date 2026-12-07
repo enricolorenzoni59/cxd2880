@@ -28,6 +28,19 @@ packaging and CI changes do not need a release of their own: they ride along
 with the next one. If no driver change has landed for three months, the series
 is left alone rather than tagged empty.
 
+Two separate things decide what a tag is worth. CI gates publication: the
+`publish` job runs only after `coverage`, `package`, `dkms-bundled` and
+`kernel-compatibility` pass, so a release is never built from an untested
+commit. Hardware is not a CI gate and is recorded rather than enforced: each
+release documents the board run behind the build it ships in its notes, and the
+dated row in [status](status.md) says what that build was measured on. The
+[qualification checklist](qualification.md) is the full matrix, not a
+prerequisite for every tag; the items no run has covered yet — the 24–48 h
+soak, a DKMS install on a clean Raspberry Pi OS and a kernel upgrade with DKMS
+autoinstall — stay open in
+[issue #40](https://github.com/enricolorenzoni59/cxd2880/issues/40) and do not
+hold back the series.
+
 The `N` increases by one per release; the Debian version inside the package
 adds the commit count and the short SHA, so two packages from the same tag can
 only differ if the tag moved, which the workflow refuses.
@@ -129,9 +142,10 @@ gh release edit <tag> --notes \
   matrix. Run **Build and package** manually on the candidate branch to check
   both in one run without publishing a release. Check that the run used the
   intended commit before tagging it.
-- The [qualification checklist](qualification.md) is complete for the
-  candidate commit, with the evidence attached to the release issue and the
-  row added to [status](status.md).
+- The [qualification checklist](qualification.md) items that apply to the
+  driver change are covered for the candidate commit, with the evidence
+  attached to the release issue and the row added to [status](status.md). The
+  items still tracked in #40 do not block a release.
 - The Debian version sorts above the previous release.
 - The tag is created on `main` and matches the `rebuild` pattern.
 - The notes preview lists the expected pull requests.

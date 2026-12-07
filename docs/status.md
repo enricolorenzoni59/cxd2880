@@ -94,7 +94,9 @@ The 2026-11-27 run covered the build and install path, both delivery systems,
 a ten-minute capture and the debugfs files, with `status` and `status_fast`
 agreeing with `dvb-fe-tool`. Still open, as listed in
 [qualification](qualification.md) and tracked in issue #40: the 24-hour soak
-and a multi-PLP multiplex (none receivable here).
+(the 2026-12-02 attempt was interrupted after 1 h 42 min and is to be rerun), a
+multi-PLP multiplex (none receivable here), a DKMS install on a clean Raspberry
+Pi OS, and a kernel upgrade with DKMS autoinstall and reboot.
 
 `main` is otherwise validated in CI: the build, the package, the DKMS install
 over the bundled modules, the host tests and KUnit. Each release records the
