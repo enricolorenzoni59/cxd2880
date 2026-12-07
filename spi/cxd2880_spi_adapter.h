@@ -34,4 +34,34 @@ static inline short cxd2880_adapter_nr(u32 bus_num, int property_ret,
 	return (short)bus_num;
 }
 
+/*
+ * cxd2880_adapter_request - adapter numbers to hand to dvb_register_adapter()
+ * @param_supplied: whether adapter_nr= appeared on the module command line
+ * @param_nr: adapter_nr array parsed by the module code, -1 terminated
+ * @default_nr: storage the caller provides for the computed request
+ * @bus_num: SPI bus number of the controller the HAT sits on
+ * @property_ret: result of the "sony,dvb-adapter-nr" property lookup
+ * @property_nr: value of that property
+ *
+ * An explicit adapter_nr= wins over the overlay and the SPI bus default, so
+ * the whole array is returned unchanged: in particular an explicit -1 is a
+ * request for the DVB core's lowest-free numbering, not "no value".
+ *
+ * Without the parameter @default_nr is filled with one computed number and
+ * the -1 terminator from cxd2880_adapter_nr(), and returned.
+ */
+static inline short *
+cxd2880_adapter_request(bool param_supplied, short *param_nr,
+			short *default_nr, u32 bus_num, int property_ret,
+			u32 property_nr)
+{
+	if (param_supplied)
+		return param_nr;
+
+	default_nr[0] = cxd2880_adapter_nr(bus_num, property_ret, property_nr);
+	default_nr[1] = -1;
+
+	return default_nr;
+}
+
 #endif /* CXD2880_SPI_ADAPTER_H */

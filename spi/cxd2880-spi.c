@@ -86,7 +86,19 @@ struct cxd2880_dvb_spi {
 
 static struct dentry *cxd2880_spi_dbg_root;
 
-DVB_DEFINE_MOD_OPT_ADAPTER_NR(adapter_nr);
+/*
+ * DVB_DEFINE_MOD_OPT_ADAPTER_NR() starts the array at -1, so the probe cannot
+ * tell an omitted parameter from an explicit adapter_nr=-1. Keep the count
+ * module_param_array() fills in, which stays 0 when the parameter is omitted:
+ * docs/troubleshooting.md promises that an explicit -1 restores the DVB core's
+ * lowest-free numbering, and that has to reach dvb_register_adapter().
+ */
+static short adapter_nr[DVB_MAX_ADAPTERS] = {
+	[0 ... DVB_MAX_ADAPTERS - 1] = -1,
+};
+static unsigned int adapter_nr_count;
+module_param_array(adapter_nr, short, &adapter_nr_count, 0444);
+MODULE_PARM_DESC(adapter_nr, "DVB adapter numbers");
 
 static int cxd2880_write_spi(struct spi_device *spi, u8 *data, u32 size)
 {
@@ -759,7 +771,7 @@ cxd2880_spi_probe(struct spi_device *spi)
 	short adapter_number[2] = { -1, -1 };
 	short *adapter_request;
 	u32 property_nr = 0;
-	int property_ret;
+	int property_ret = -EINVAL;
 	int ret;
 	struct cxd2880_dvb_spi *dvb_spi = NULL;
 	struct cxd2880_config config;
@@ -799,18 +811,17 @@ cxd2880_spi_probe(struct spi_device *spi)
 	 * so two HATs can swap /dev/dvb/adapter0 between reloads. Ask for a
 	 * specific number instead: the overlay names it, and without one the
 	 * SPI bus number keeps spi0 -> adapter0 and spi1 -> adapter1. An
-	 * adapter_nr= on the module command line still wins.
+	 * adapter_nr= on the module command line still wins, including an
+	 * explicit -1 that asks for the lowest free number again.
 	 */
-	adapter_request = adapter_nr;
-	if (adapter_nr[0] == -1) {
+	if (!adapter_nr_count)
 		property_ret = device_property_read_u32(&spi->dev,
 							"sony,dvb-adapter-nr",
 							&property_nr);
-		adapter_number[0] = cxd2880_adapter_nr(spi->controller->bus_num,
-						       property_ret,
-						       property_nr);
-		adapter_request = adapter_number;
-	}
+	adapter_request = cxd2880_adapter_request(adapter_nr_count > 0,
+						  adapter_nr, adapter_number,
+						  spi->controller->bus_num,
+						  property_ret, property_nr);
 	pr_info("adapter number requested: %d\n", adapter_request[0]);
 
 	ret = dvb_register_adapter(&dvb_spi->adapter,
