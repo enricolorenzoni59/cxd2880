@@ -6,17 +6,16 @@ overview and the current project status.
 
 ## Install on Raspberry Pi OS
 
-No package is published at the moment. The previous `v1.4.1-azc.N` series has
-been withdrawn and its tags removed; the first `v1.4.1-rebuild.N` release from
-`main` will be the supported one. Until then, use [Build without DKMS](#build-without-dkms).
-
-Once a release is published: use a Raspberry Pi kernel with module loading and
-DVB and SPI support, with CXD2880 built as a module or disabled in its bundled
+Every `v1.4.1-rebuild.N` tag publishes a source-only DKMS package; the latest
+is `v1.4.1-rebuild.7`. Use a Raspberry Pi kernel with module loading and DVB
+and SPI support, with CXD2880 built as a module or disabled in its bundled
 configuration. Download a `cxd2880-kmod-dkms_*_all.deb` from [Releases][releases].
 Rebuild tags use `v1.4.1-rebuild.N` and Debian versions starting with
-`1.4.1+rebuild.`, which sort above the withdrawn `1.4.1+azc.*` series. The
-package contains the sources; DKMS builds both modules locally against the
-headers for your kernel.
+`1.4.1+rebuild.`, which sort above the withdrawn `v1.4.1+azc.*` series, whose
+tags were removed. The package contains the sources; DKMS builds both modules
+locally against the headers for your kernel. [Release provenance](releases.md)
+lists the assets and shows how to verify `SHA256SUMS` and the cosign signature
+before installing.
 
 In a directory containing only the downloaded `.deb`, run the following.
 
@@ -38,6 +37,9 @@ A package from the withdrawn `azc` series can remove its modules before the new
 build during the first upgrade. Verify the new DKMS installation before
 rebooting. Packages from the rebuilt series preserve the previous modules if a
 subsequent upgrade fails to build.
+
+To build and install without the package instead, see
+[Build without DKMS](#build-without-dkms).
 
 ## Enable the TV HAT
 
