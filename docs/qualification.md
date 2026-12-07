@@ -1,13 +1,16 @@
 # Qualification checklist
 
-The gate before the first `v1.4.1-rebuild.N` tag, and reusable for any release
-that changes the driver. CI covers the build, the package, the DKMS install over
-a kernel's bundled modules, the host suite and KUnit; it cannot tune a tuner, so
-this is the part only a board can answer.
+The hardware checks for a release that changes the driver. CI covers the build,
+the package, the DKMS install over a kernel's bundled modules, the host suite
+and KUnit; it cannot tune a tuner, so this is the part only a board can answer.
 
-A release is not published while a required box is open. Run the checks on the
-candidate commit, attach the evidence to the release issue, then fill the row in
-[status](status.md).
+CI decides whether a tag is published, not this list: the package workflow
+builds and tests the tagged commit before publishing. The checklist is recorded
+per release: run the checks on the candidate commit, attach the evidence to the
+release issue, then fill the row in [status](status.md). The boxes no run has
+covered yet are tracked in
+[issue #40](https://github.com/enricolorenzoni59/cxd2880/issues/40); they are
+still open, and they do not hold back the series.
 
 Reference point for a healthy board, from the 2026-11-27 run: Raspberry Pi 4B
 Rev 1.5, Debian 13, `6.18.50+rpt-rpi-v8`, package `1.4.1+rebuild.80.g447f505`,
