@@ -100,12 +100,23 @@ psi_service_get(struct cxd2880_psi *psi, uint16_t service_id)
 	return &psi->services[psi->n_services++];
 }
 
+/* The local transport is only known once the SDT has been parsed. */
+static int psi_transport_local(const struct cxd2880_psi *psi, uint16_t tsid,
+			       uint16_t onid)
+{
+	return tsid == (uint16_t)psi->tsid &&
+	       onid == (uint16_t)psi->onid;
+}
+
 static struct cxd2880_psi_eit_event *
 psi_event_get(struct cxd2880_psi *psi, uint16_t service_id, uint16_t tsid,
 	      uint16_t onid)
 {
 	size_t i;
 
+	/* Foreign sections must not take slots from the local services. */
+	if (psi->have_sdt && !psi_transport_local(psi, tsid, onid))
+		return NULL;
 	for (i = 0; i < psi->n_events; i++) {
 		if (psi->events[i].service_id == service_id &&
 		    psi->events[i].tsid == tsid && psi->events[i].onid == onid)
@@ -121,12 +132,24 @@ psi_event_get(struct cxd2880_psi *psi, uint16_t service_id, uint16_t tsid,
 	return &psi->events[psi->n_events++];
 }
 
-/* An EIT event belongs to the local mux only when all three ids match. */
-static int psi_event_local(const struct cxd2880_psi *psi,
-			   const struct cxd2880_psi_eit_event *event)
+/*
+ * Entries cached before the SDT may belong to another multiplex. Once the
+ * local transport is known they are dropped, so the slots are available to
+ * the local services.
+ */
+static void psi_events_evict_foreign(struct cxd2880_psi *psi)
 {
-	return event->tsid == (uint16_t)psi->tsid &&
-	       event->onid == (uint16_t)psi->onid;
+	size_t i, n = 0;
+
+	for (i = 0; i < psi->n_events; i++) {
+		if (!psi_transport_local(psi, psi->events[i].tsid,
+					 psi->events[i].onid))
+			continue;
+		if (n != i)
+			psi->events[n] = psi->events[i];
+		n++;
+	}
+	psi->n_events = n;
 }
 
 /*
@@ -196,6 +219,7 @@ static void psi_parse_sdt(struct cxd2880_psi *psi, const uint8_t *sec,
 		p = dend;
 	}
 	psi->have_sdt = 1;
+	psi_events_evict_foreign(psi);
 }
 
 /*
@@ -229,6 +253,7 @@ static void psi_parse_eit(struct cxd2880_psi *psi, const uint8_t *sec,
 			  size_t len)
 {
 	uint16_t service_id, tsid, onid;
+	struct cxd2880_psi_eit_event *event;
 	size_t p;
 
 	if (len < 14 || sec[0] < 0x4e || sec[0] > 0x6f || !(sec[5] & 1))
@@ -236,17 +261,24 @@ static void psi_parse_eit(struct cxd2880_psi *psi, const uint8_t *sec,
 	service_id = (uint16_t)((sec[3] << 8) | sec[4]);
 	tsid = (uint16_t)((sec[8] << 8) | sec[9]);
 	onid = (uint16_t)((sec[10] << 8) | sec[11]);
+	/*
+	 * Record the section even when it has no events: an empty section is
+	 * still coverage for the service and ends its part of the wait.
+	 */
+	event = psi_event_get(psi, service_id, tsid, onid);
 	p = 14;
 	while (p + 12 <= len - 4) {
 		size_t dlen = ((sec[p + 10] & 0x0f) << 8) | sec[p + 11];
 		size_t dstart = p + 12;
 		size_t dend = dstart + dlen;
-		struct cxd2880_psi_eit_event *event;
 		size_t q;
 
 		if (dend > len - 4)
 			break;
-		event = psi_event_get(psi, service_id, tsid, onid);
+		if (!event) {
+			p = dend;
+			continue;
+		}
 		q = dstart;
 		while (q + 2 <= dend) {
 			uint8_t tag = sec[q];
@@ -441,7 +473,9 @@ void cxd2880_psi_get(const struct cxd2880_psi *psi,
 			for (j = 0; j < psi->n_events; j++) {
 				if (psi->events[j].service_id !=
 				    out->services[i].service_id ||
-				    !psi_event_local(psi, &psi->events[j]))
+				    !psi_transport_local(psi,
+							 psi->events[j].tsid,
+							 psi->events[j].onid))
 					continue;
 				out->services[i].has_event =
 					psi->events[j].has_event;
@@ -471,7 +505,8 @@ int cxd2880_psi_eit_complete(const struct cxd2880_psi *psi)
 		for (j = 0; j < psi->n_events; j++) {
 			if (psi->events[j].service_id !=
 			    psi->services[i].service_id ||
-			    !psi_event_local(psi, &psi->events[j]))
+			    !psi_transport_local(psi, psi->events[j].tsid,
+						 psi->events[j].onid))
 				continue;
 			covered = 1;
 			break;
