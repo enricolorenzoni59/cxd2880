@@ -337,7 +337,9 @@ $CXD2880 scan --bus spi1.0 --channels 40 --system t2 --bw 8M \
 ```
 
 On a CH347, replace `--bus spi1.0` with `--bus ch347` (add `--speed 60000000`
-only if the mux exceeds the default 30 MHz clock). `--plp all` is a DVB-T2
+only if the mux exceeds the default 30 MHz clock). The `libcxd2880-dvb.so`
+shim has the equivalent `CXD2880_DVB_SPEED_HZ=60000000` in the consumer's
+environment; it defaults to 50 MHz, which the CH347 rounds down to 30 MHz. `--plp all` is a DVB-T2
 mode: it reads the L1 post, retunes every data PLP and emits one result per
 PLP. `--identify` then reads PSI on each PLP, so identifiers can differ
 between PLPs of the same mux.
