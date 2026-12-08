@@ -53,6 +53,12 @@ static int fake_write_reg(struct cxd2880_io *io, enum cxd2880_io_tgt tgt,
 	return 0;
 }
 
+static int fake_write_regs(struct cxd2880_io *io, enum cxd2880_io_tgt tgt,
+			   u8 sub, const u8 *data, u32 size)
+{
+	return 0;
+}
+
 static void set_word(struct fake_regs *f, u8 bank, u8 addr, u16 word)
 {
 	f->dmd[bank][addr] = (u8)(word >> 8);
@@ -69,6 +75,7 @@ static void setup(struct fake_regs *f, struct cxd2880_io *io,
 	io->user = f;
 	io->read_regs = fake_read_regs;
 	io->write_reg = fake_write_reg;
+	io->write_regs = fake_write_regs;
 	memset(dev, 0, sizeof(*dev));
 	dev->sp.fd = -1;
 	dev->io = *io;
@@ -240,12 +247,36 @@ static void check_text(void)
 	CHECK(cxd2880_read_monitor_text(&dev, 1, buf, 0) == -EINVAL);
 }
 
+static void check_text_eagain(void)
+{
+	struct fake_regs f;
+	struct cxd2880_io io;
+	struct cxd2880_dev dev;
+	char buf[1024];
+
+	setup(&f, &io, &dev);
+	dev.freq_hz = 626000000;
+	dev.bw_hz = 8000000;
+	dev.tnr.state = CXD2880_TNRDMD_STATE_ACTIVE;
+	dev.tnr.sys = CXD2880_DTV_SYS_DVBT;
+	/*
+	 * A settling demodulator reports sync state 7 and -EAGAIN, but it has
+	 * already filled ts_lock and unlock_detected; the kernel prints them.
+	 */
+	f.dmd[0x0d][0x10] = 0x17;		/* sync 7, unlock 1, no TS lock */
+	CHECK(cxd2880_read_monitor_text(&dev, 0, buf, sizeof(buf)) > 0);
+	CHECK(has(buf, "sync_state=7"));
+	CHECK(has(buf, "ts_lock=0"));
+	CHECK(has(buf, "unlock_detected=1"));
+}
+
 int main(void)
 {
 	check_dvbt_echo();
 	check_unlocked_and_fast();
 	check_dvbt2_and_errors();
 	check_text();
+	check_text_eagain();
 	if (failures) {
 		fprintf(stderr, "%d failure(s)\n", failures);
 		return 1;

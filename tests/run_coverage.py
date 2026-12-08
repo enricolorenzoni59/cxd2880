@@ -311,6 +311,10 @@ def main():
             if sys.platform != "darwin" or args.gcov:
                 raise SystemExit(f"{gcov} does not support --json-format; "
                                  f"{hint}")
+            if args.report:
+                raise SystemExit("--report needs coverage; "
+                                 "the automatic fallback would not write it. "
+                                 f"{hint}")
             print(f"note: {gcov} does not support --json-format; running the "
                   "suite without the coverage gate.\n"
                   f"note: {hint}.", file=sys.stderr)
