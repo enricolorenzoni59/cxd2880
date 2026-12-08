@@ -54,6 +54,8 @@ struct cxd2880_psi_result {
 
 struct cxd2880_psi_eit_event {
 	uint16_t service_id;
+	uint16_t tsid;		/* transport stream the event belongs to */
+	uint16_t onid;		/* its original network */
 	int has_event;
 	char name[CXD2880_PSI_EVENT_NAME_SIZE];
 	char text[CXD2880_PSI_EVENT_TEXT_SIZE];
@@ -91,5 +93,12 @@ size_t cxd2880_psi_feed_ts(struct cxd2880_psi *psi, const uint8_t *data,
 /* Copy the values parsed so far into @out. */
 void cxd2880_psi_get(const struct cxd2880_psi *psi,
 		     struct cxd2880_psi_result *out);
+
+/*
+ * True when every service from the parsed SDT has had an EIT section for the
+ * same transport stream and original network. An empty section counts: the
+ * caller only needs to know that the service was heard from.
+ */
+int cxd2880_psi_eit_complete(const struct cxd2880_psi *psi);
 
 #endif /* CXD2880_PSI_H */

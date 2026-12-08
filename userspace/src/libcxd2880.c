@@ -979,9 +979,9 @@ static void cxd2880_scan_cell_id(struct cxd2880_dev *dev,
 	}
 }
 
-static void cxd2880_scan_identify(struct cxd2880_dev *dev,
-				  struct cxd2880_scan_result *r,
-				  unsigned int identify_ms)
+void cxd2880_scan_identify(struct cxd2880_dev *dev,
+			   struct cxd2880_scan_result *r,
+			   unsigned int identify_ms)
 {
 	struct cxd2880_psi psi;
 	struct cxd2880_psi_result res;
@@ -1023,7 +1023,12 @@ static void cxd2880_scan_identify(struct cxd2880_dev *dev,
 			now = cxd2880_now_ms();
 			if (!sdt_seen)
 				sdt_seen = now;
-			if ((psi.have_eit ||
+			/*
+			 * A single EIT section only covers one service: keep
+			 * reading until every identified service has been
+			 * heard from, or the grace period expires.
+			 */
+			if ((cxd2880_psi_eit_complete(&psi) ||
 			     now - sdt_seen >= CXD2880_IDENTIFY_EIT_GRACE_MS) &&
 			    (psi.have_nit ||
 			     now - sdt_seen >= CXD2880_IDENTIFY_NIT_GRACE_MS))

@@ -24,6 +24,14 @@
 
 int cxd2880_fix_tuner_power(struct cxd2880_dev *dev);
 
+/*
+ * PSI identification for one locked transport. Non-static so the host test
+ * can drive it over a fake transport; it is not part of the public API.
+ */
+void cxd2880_scan_identify(struct cxd2880_dev *dev,
+			   struct cxd2880_scan_result *r,
+			   unsigned int identify_ms);
+
 struct cxd2880_dev {
 	struct cxd2880_spidev sp;
 	/* The bus this handle was opened on, so recovery can reopen it. */

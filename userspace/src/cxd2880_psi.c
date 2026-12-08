@@ -101,12 +101,14 @@ psi_service_get(struct cxd2880_psi *psi, uint16_t service_id)
 }
 
 static struct cxd2880_psi_eit_event *
-psi_event_get(struct cxd2880_psi *psi, uint16_t service_id)
+psi_event_get(struct cxd2880_psi *psi, uint16_t service_id, uint16_t tsid,
+	      uint16_t onid)
 {
 	size_t i;
 
 	for (i = 0; i < psi->n_events; i++) {
-		if (psi->events[i].service_id == service_id)
+		if (psi->events[i].service_id == service_id &&
+		    psi->events[i].tsid == tsid && psi->events[i].onid == onid)
 			return &psi->events[i];
 	}
 	if (psi->n_events >= CXD2880_PSI_MAX_EVENTS)
@@ -114,7 +116,17 @@ psi_event_get(struct cxd2880_psi *psi, uint16_t service_id)
 	memset(&psi->events[psi->n_events], 0,
 	       sizeof(psi->events[psi->n_events]));
 	psi->events[psi->n_events].service_id = service_id;
+	psi->events[psi->n_events].tsid = tsid;
+	psi->events[psi->n_events].onid = onid;
 	return &psi->events[psi->n_events++];
+}
+
+/* An EIT event belongs to the local mux only when all three ids match. */
+static int psi_event_local(const struct cxd2880_psi *psi,
+			   const struct cxd2880_psi_eit_event *event)
+{
+	return event->tsid == (uint16_t)psi->tsid &&
+	       event->onid == (uint16_t)psi->onid;
 }
 
 /*
@@ -216,12 +228,14 @@ static void psi_parse_short_event(struct cxd2880_psi_eit_event *event,
 static void psi_parse_eit(struct cxd2880_psi *psi, const uint8_t *sec,
 			  size_t len)
 {
-	uint16_t service_id;
+	uint16_t service_id, tsid, onid;
 	size_t p;
 
 	if (len < 14 || sec[0] < 0x4e || sec[0] > 0x6f || !(sec[5] & 1))
 		return;
 	service_id = (uint16_t)((sec[3] << 8) | sec[4]);
+	tsid = (uint16_t)((sec[8] << 8) | sec[9]);
+	onid = (uint16_t)((sec[10] << 8) | sec[11]);
 	p = 14;
 	while (p + 12 <= len - 4) {
 		size_t dlen = ((sec[p + 10] & 0x0f) << 8) | sec[p + 11];
@@ -232,7 +246,7 @@ static void psi_parse_eit(struct cxd2880_psi *psi, const uint8_t *sec,
 
 		if (dend > len - 4)
 			break;
-		event = psi_event_get(psi, service_id);
+		event = psi_event_get(psi, service_id, tsid, onid);
 		q = dstart;
 		while (q + 2 <= dend) {
 			uint8_t tag = sec[q];
@@ -426,7 +440,8 @@ void cxd2880_psi_get(const struct cxd2880_psi *psi,
 		for (i = 0; i < out->n_services; i++) {
 			for (j = 0; j < psi->n_events; j++) {
 				if (psi->events[j].service_id !=
-				    out->services[i].service_id)
+				    out->services[i].service_id ||
+				    !psi_event_local(psi, &psi->events[j]))
 					continue;
 				out->services[i].has_event =
 					psi->events[j].has_event;
@@ -442,4 +457,27 @@ void cxd2880_psi_get(const struct cxd2880_psi *psi,
 	}
 	memcpy(out->provider, psi->provider, sizeof(out->provider));
 	memcpy(out->network, psi->network, sizeof(out->network));
+}
+
+int cxd2880_psi_eit_complete(const struct cxd2880_psi *psi)
+{
+	size_t i, j;
+
+	if (!psi || !psi->have_sdt)
+		return 0;
+	for (i = 0; i < psi->n_services; i++) {
+		int covered = 0;
+
+		for (j = 0; j < psi->n_events; j++) {
+			if (psi->events[j].service_id !=
+			    psi->services[i].service_id ||
+			    !psi_event_local(psi, &psi->events[j]))
+				continue;
+			covered = 1;
+			break;
+		}
+		if (!covered)
+			return 0;
+	}
+	return 1;
 }

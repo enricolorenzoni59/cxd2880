@@ -180,7 +180,8 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
 	$(BUILD)/test_bus_recover $(BUILD)/test_discover \
-	$(BUILD)/test_power $(BUILD)/test_plp $(BUILD)/test_monitor $(USB_TESTS)
+	$(BUILD)/test_power $(BUILD)/test_plp $(BUILD)/test_monitor \
+	$(BUILD)/test_identify $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_scanout
@@ -204,6 +205,7 @@ endif
 	./$(BUILD)/test_power
 	./$(BUILD)/test_plp
 	./$(BUILD)/test_monitor
+	./$(BUILD)/test_identify
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(PYTHON) tests/hw/test_scan_plps.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
@@ -239,6 +241,7 @@ VALGRIND_TESTS = \
 	$(BUILD)/test_discover \
 	$(BUILD)/test_power \
 	$(BUILD)/test_monitor \
+	$(BUILD)/test_identify \
 	$(USB_TESTS)
 
 VALGRIND ?= valgrind
@@ -305,6 +308,9 @@ $(BUILD)/test_power: tests/test_power.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_plp: tests/test_plp.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
+
+$(BUILD)/test_identify: tests/test_identify.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_ch347: tests/test_ch347.c $(SPI_OBJS) | $(BUILD)
