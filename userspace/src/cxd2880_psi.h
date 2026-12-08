@@ -92,4 +92,11 @@ size_t cxd2880_psi_feed_ts(struct cxd2880_psi *psi, const uint8_t *data,
 void cxd2880_psi_get(const struct cxd2880_psi *psi,
 		     struct cxd2880_psi_result *out);
 
+/*
+ * True when every service from the parsed SDT has had an EIT section for the
+ * same transport stream and original network. An empty section counts: the
+ * caller only needs to know that the service was heard from.
+ */
+int cxd2880_psi_eit_complete(const struct cxd2880_psi *psi);
+
 #endif /* CXD2880_PSI_H */

@@ -246,7 +246,7 @@ static size_t build_sdt_multi(uint8_t *sec, int tsid, int onid,
 }
 
 static size_t build_eit(uint8_t *sec, int service_id, int table_id,
-			const uint8_t *descs, size_t ndesc)
+			int tsid, int onid, const uint8_t *descs, size_t ndesc)
 {
 	size_t body = 12 + ndesc;
 	size_t slen = 15 + body;	/* header + event + CRC */
@@ -260,10 +260,10 @@ static size_t build_eit(uint8_t *sec, int service_id, int table_id,
 	sec[5] = 0xc1;
 	sec[6] = 0;
 	sec[7] = 0;
-	sec[8] = 0x12;
-	sec[9] = 0x34;			/* transport stream id */
-	sec[10] = 0x56;
-	sec[11] = 0x78;			/* original network id */
+	sec[8] = (uint8_t)(tsid >> 8);
+	sec[9] = (uint8_t)(tsid & 0xff);
+	sec[10] = (uint8_t)(onid >> 8);
+	sec[11] = (uint8_t)(onid & 0xff);
 	sec[12] = 0;
 	sec[13] = (uint8_t)table_id;
 	sec[p++] = 0;			/* event id */
@@ -497,7 +497,7 @@ static void check_eit_short_event(void)
 	dlen = add_short_event_desc(descs, "ita", "Telegiornale",
 				    "Edizione della sera");
 	make_packet(pkt, 0x12, 1, eit,
-		    build_eit(eit, 5, 0x4e, descs, dlen));
+		    build_eit(eit, 5, 0x4e, 0x0101, 0x0202, descs, dlen));
 	cxd2880_psi_feed(&psi, pkt);
 	cxd2880_psi_get(&psi, &r);
 	CHECK(r.have_eit);
@@ -522,7 +522,7 @@ static void check_eit_before_sdt(void)
 	cxd2880_psi_init(&psi);
 	dlen = add_short_event_desc(descs, "eng", "Now", "On air");
 	make_packet(pkt, 0x12, 1, eit,
-		    build_eit(eit, 9, 0x4f, descs, dlen));
+		    build_eit(eit, 9, 0x4f, 0x0101, 0x0202, descs, dlen));
 	cxd2880_psi_feed(&psi, pkt);
 	make_packet(pkt, 0x11, 1, sdt,
 		    build_sdt_multi(sdt, 0x0101, 0x0202, &svc, 1));
@@ -532,6 +532,133 @@ static void check_eit_before_sdt(void)
 	CHECK(r.n_services == 1);
 	CHECK(r.services[0].has_event);
 	CHECK(strcmp(r.services[0].event_name, "Now") == 0);
+}
+
+/*
+ * PID 0x12 also carries the EIT of the neighbouring multiplexes. An event
+ * from another transport stream must not be attached to a local service that
+ * happens to share its service id, and it must not stop a later local EIT
+ * from replacing it.
+ */
+static void check_eit_other_mux_ignored(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svc;
+	uint8_t sdt[128], eit[256], pkt[188], descs[128];
+	size_t dlen;
+
+	memset(&svc, 0, sizeof(svc));
+	svc.id = 5;
+	svc.ndesc = add_service_desc(svc.desc, 0x01, "Rai", "Rai 1");
+
+	cxd2880_psi_init(&psi);
+	make_packet(pkt, 0x11, 1, sdt,
+		    build_sdt_multi(sdt, 0x0101, 0x0202, &svc, 1));
+	cxd2880_psi_feed(&psi, pkt);
+
+	dlen = add_short_event_desc(descs, "eng", "Other Mux", "Wrong");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 5, 0x4f, 0x1234, 0x5678, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.have_eit);
+	CHECK(!r.services[0].has_event);
+
+	dlen = add_short_event_desc(descs, "ita", "Telegiornale", "Locale");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 5, 0x4e, 0x0101, 0x0202, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.services[0].has_event);
+	CHECK(strcmp(r.services[0].event_name, "Telegiornale") == 0);
+}
+
+/* The same check when the foreign EIT arrives before the local SDT. */
+static void check_eit_other_mux_before_sdt(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svc;
+	uint8_t sdt[128], eit[256], pkt[188], descs[128];
+	size_t dlen;
+
+	memset(&svc, 0, sizeof(svc));
+	svc.id = 9;
+	svc.ndesc = add_service_desc(svc.desc, 0x01, "", "Nine");
+
+	cxd2880_psi_init(&psi);
+	dlen = add_short_event_desc(descs, "eng", "Other Mux", "Wrong");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 9, 0x4f, 0x1234, 0x5678, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	make_packet(pkt, 0x11, 1, sdt,
+		    build_sdt_multi(sdt, 0x0101, 0x0202, &svc, 1));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.have_eit);
+	CHECK(r.n_services == 1);
+	CHECK(!r.services[0].has_event);
+}
+
+/*
+ * Identification stops only when every service from the local SDT has had an
+ * EIT section, or the grace period expires. Coverage is per transport, so a
+ * section for another multiplex does not count.
+ */
+static void check_eit_coverage(void)
+{
+	struct cxd2880_psi psi;
+	struct svc_spec svcs[2];
+	uint8_t sdt[128], eit[256], pkt[188], descs[128];
+	size_t dlen;
+
+	memset(svcs, 0, sizeof(svcs));
+	svcs[0].id = 1;
+	svcs[0].ndesc = add_service_desc(svcs[0].desc, 0x01, "", "One");
+	svcs[1].id = 2;
+	svcs[1].ndesc = add_service_desc(svcs[1].desc, 0x01, "", "Two");
+
+	cxd2880_psi_init(&psi);
+	make_packet(pkt, 0x11, 1, sdt,
+		    build_sdt_multi(sdt, 0x0101, 0x0202, svcs, 2));
+	cxd2880_psi_feed(&psi, pkt);
+	CHECK(!cxd2880_psi_eit_complete(&psi));
+
+	dlen = add_short_event_desc(descs, "eng", "One", "");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 1, 0x4e, 0x0101, 0x0202, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	CHECK(!cxd2880_psi_eit_complete(&psi));
+
+	/* An empty section still counts as coverage for service 2. */
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 2, 0x4e, 0x0101, 0x0202, descs, 0));
+	cxd2880_psi_feed(&psi, pkt);
+	CHECK(cxd2880_psi_eit_complete(&psi));
+}
+
+static void check_eit_coverage_other_mux(void)
+{
+	struct cxd2880_psi psi;
+	struct svc_spec svc;
+	uint8_t sdt[128], eit[256], pkt[188], descs[128];
+	size_t dlen;
+
+	memset(&svc, 0, sizeof(svc));
+	svc.id = 1;
+	svc.ndesc = add_service_desc(svc.desc, 0x01, "", "One");
+
+	cxd2880_psi_init(&psi);
+	make_packet(pkt, 0x11, 1, sdt,
+		    build_sdt_multi(sdt, 0x0101, 0x0202, &svc, 1));
+	cxd2880_psi_feed(&psi, pkt);
+
+	dlen = add_short_event_desc(descs, "eng", "Other", "");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 1, 0x4e, 0x1234, 0x5678, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	CHECK(!cxd2880_psi_eit_complete(&psi));
 }
 
 static void check_sdt_spanning_packets(void)
@@ -680,6 +807,10 @@ int main(void)
 	check_sdt_empty_provider();
 	check_eit_short_event();
 	check_eit_before_sdt();
+	check_eit_other_mux_ignored();
+	check_eit_other_mux_before_sdt();
+	check_eit_coverage();
+	check_eit_coverage_other_mux();
 	check_sdt_spanning_packets();
 	check_service_bound();
 	check_multiple_sections_one_packet();
