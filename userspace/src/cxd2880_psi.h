@@ -54,6 +54,8 @@ struct cxd2880_psi_result {
 
 struct cxd2880_psi_eit_event {
 	uint16_t service_id;
+	uint16_t tsid;		/* transport stream the event belongs to */
+	uint16_t onid;		/* its original network */
 	int has_event;
 	char name[CXD2880_PSI_EVENT_NAME_SIZE];
 	char text[CXD2880_PSI_EVENT_TEXT_SIZE];

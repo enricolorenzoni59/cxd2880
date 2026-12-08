@@ -18,11 +18,6 @@
 #include "cxd2880_psi.h"
 #include "cxd2880_tnrdmd.h"
 
-/* Internal entry point, declared here until the library exposes it. */
-void cxd2880_scan_identify(struct cxd2880_dev *dev,
-			   struct cxd2880_scan_result *r,
-			   unsigned int identify_ms);
-
 static int failures;
 
 #define CHECK(cond) do { \
