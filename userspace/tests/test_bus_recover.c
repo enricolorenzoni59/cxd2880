@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "cxd2880.h"
+#include "cxd2880_devio_spi.h"
 #include "cxd2880_io.h"
 #include "cxd2880_priv.h"
 #include "cxd2880_spidev.h"
@@ -44,6 +45,7 @@ static uint16_t seq[8];
 static size_t seq_len;
 static size_t seq_pos;
 static u8 ts_buf[4 * 188];
+static int transport_calls;
 
 static int tgt_index(enum cxd2880_io_tgt tgt)
 {
@@ -108,6 +110,31 @@ static int fake_spi_write(struct cxd2880_spi *spi, const u8 *data, u32 size)
 	(void)data;
 	(void)size;
 	return spi_write_err;
+}
+
+/*
+ * A transport that reports every transfer. cxd2880_close() on a handle whose
+ * failed recovery cleared the real SPI callbacks must not reach these.
+ */
+static int counted_spi_write(struct cxd2880_spi *spi, const u8 *data, u32 size)
+{
+	(void)spi;
+	(void)data;
+	(void)size;
+	transport_calls++;
+	return -EIO;
+}
+
+static int counted_spi_write_read(struct cxd2880_spi *spi, const u8 *tx,
+				  u32 tx_size, u8 *rx, u32 rx_size)
+{
+	(void)spi;
+	(void)tx;
+	(void)tx_size;
+	(void)rx;
+	(void)rx_size;
+	transport_calls++;
+	return -EIO;
 }
 
 static int fake_spi_write_read(struct cxd2880_spi *spi, const u8 *tx,
@@ -301,6 +328,53 @@ static void check_recover_init_failure(void)
 	CHECK(dev.sp.fd == 42);
 }
 
+static void check_failed_recover_then_close(void)
+{
+	struct cxd2880_dev *dev = calloc(1, sizeof(*dev));
+
+	CHECK(dev != NULL);
+	if (!dev)
+		return;
+	fake_reset();
+	dev->sp.fd = -1;
+	dev->sp.max_xfer = 1u << 18;
+	dev->sp.retry_attempts = CXD2880_SPI_DEFAULT_ATTEMPTS;
+	/*
+	 * Wire a transport that answers, with no fd to close, and make the
+	 * reopen after the fault fail on a device node that does not exist.
+	 */
+	dev->sp.spi.write = counted_spi_write;
+	dev->sp.spi.write_read = counted_spi_write_read;
+	dev->sp.spi.user = &dev->sp;
+	snprintf(dev->spi_path, sizeof(dev->spi_path),
+		 "/nonexistent/cxd2880-test-spi");
+	dev->speed_hz = 1000000;
+	dev->tnr.diver_mode = CXD2880_TNRDMD_DIVERMODE_SINGLE;
+	dev->tnr.create_param.ts_output_if = CXD2880_TNRDMD_TSOUT_IF_SPI;
+	dev->tnr.state = CXD2880_TNRDMD_STATE_ACTIVE;
+	dev->tnr.sys = CXD2880_DTV_SYS_DVBT;
+	CHECK(cxd2880_io_spi_create(&dev->io, &dev->sp.spi, 0) == 0);
+	dev->tnr.io = &dev->io;
+
+	/*
+	 * The reopen fails, so the transport callbacks are cleared. The handle
+	 * is still ACTIVE from the streaming fault; close() must not walk the
+	 * active-tuner shutdown through the now-NULL SPI callbacks.
+	 */
+	CHECK(cxd2880_recover_bus(dev) == -ENOENT);
+	CHECK(dev->sp.fd == -1);
+	CHECK(dev->sp.spi.write == NULL);
+	CHECK(dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE);
+
+	/* A second attempt still reports the failure and stays safe to close. */
+	CHECK(cxd2880_recover_bus(dev) == -ENOENT);
+	CHECK(dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE);
+
+	transport_calls = 0;
+	cxd2880_close(dev);
+	CHECK(transport_calls == 0);
+}
+
 static void check_fault_classification(void)
 {
 	static const int faults[] = { ENODEV, EPIPE, EIO };
@@ -420,6 +494,7 @@ int main(void)
 	check_recover_arguments();
 	check_recover_open_failure();
 	check_recover_init_failure();
+	check_failed_recover_then_close();
 	check_fault_classification();
 	check_timeout_is_not_a_bus_fault();
 	check_repeated_lifecycle();
