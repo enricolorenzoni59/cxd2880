@@ -376,6 +376,13 @@ int cxd2880_recover_bus(struct cxd2880_dev *dev)
 	return 0;
 
 err:
+	/*
+	 * The transport is gone, so there is nothing left to power down. Mark
+	 * the tuner as sleeping before the callbacks are cleared: close() must
+	 * skip the active-tuner shutdown rather than follow dev->io into the
+	 * now-NULL SPI transport.
+	 */
+	dev->tnr.state = CXD2880_TNRDMD_STATE_SLEEP;
 	cxd2880_spidev_close(&dev->sp);
 	memset(&dev->sp, 0, sizeof(dev->sp));
 	dev->sp.fd = -1;
