@@ -75,9 +75,9 @@ continuity errors or PCR gaps, the SFN echo fields, adapter numbering across
 reloads and the `cxd2880/` and `cxd2880_ts/` sysfs groups on both SPI devices.
 The newest package in those rows is `1.4.1+rebuild.163.gec92bed`.
 
-`main` is also built, packaged and tested in CI on Ubuntu 24.04 ARM64: module
-build, staging install, DKMS install over the kernel's bundled modules, host
-tests and KUnit in QEMU. Still open in issue #40: the 24-hour soak (the
+`main` is also built, packaged and tested in CI on Ubuntu 24.04 and 26.04
+ARM64: module build, staging install, DKMS install over the kernel's bundled
+modules, host tests and KUnit in QEMU. Still open in issue #40: the 24-hour soak (the
 2026-12-02 attempt was interrupted after 1 h 42 min) and a multi-PLP
 multiplex, none receivable here. The kernel matrix also builds both modules
 against the Raspberry Pi 5 (`rpi-2712`) and 32-bit Raspberry Pi OS (`v7l`)
