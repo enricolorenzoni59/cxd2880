@@ -181,7 +181,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
 	$(BUILD)/test_bus_recover $(BUILD)/test_discover \
 	$(BUILD)/test_power $(BUILD)/test_plp $(BUILD)/test_monitor \
-	$(BUILD)/test_identify $(USB_TESTS)
+	$(BUILD)/test_identify $(BUILD)/test_dvb_speed $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_scanout
@@ -206,6 +206,7 @@ endif
 	./$(BUILD)/test_plp
 	./$(BUILD)/test_monitor
 	./$(BUILD)/test_identify
+	./$(BUILD)/test_dvb_speed
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(PYTHON) tests/hw/test_scan_plps.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
@@ -242,6 +243,7 @@ VALGRIND_TESTS = \
 	$(BUILD)/test_power \
 	$(BUILD)/test_monitor \
 	$(BUILD)/test_identify \
+	$(BUILD)/test_dvb_speed \
 	$(USB_TESTS)
 
 VALGRIND ?= valgrind
@@ -312,6 +314,9 @@ $(BUILD)/test_plp: tests/test_plp.c $(LIB_OBJS) | $(BUILD)
 
 $(BUILD)/test_identify: tests/test_identify.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
+
+$(BUILD)/test_dvb_speed: tests/test_dvb_speed.c src/cxd2880_dvb_speed.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_ch347: tests/test_ch347.c $(SPI_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
