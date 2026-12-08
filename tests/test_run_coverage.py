@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -36,6 +37,34 @@ class GcovForCcTest(unittest.TestCase):
         self.assertEqual(run_coverage.gcov_for_cc("gcc"), "gcov")
         self.assertEqual(run_coverage.gcov_for_cc("cc"), "gcov")
         self.assertEqual(run_coverage.gcov_for_cc("clang"), "gcov")
+
+
+class MacFallbackTest(unittest.TestCase):
+    def run_main(self, argv, run_tests):
+        with patch.object(sys, "argv", argv), \
+             patch.object(sys, "platform", "darwin"), \
+             patch.object(run_coverage, "resolve_gcov",
+                          return_value="fake-gcov"), \
+             patch.object(run_coverage, "gcov_supports_json",
+                          return_value=False), \
+             patch.object(run_coverage, "run_tests", run_tests):
+            run_coverage.main()
+
+    def test_report_is_rejected_when_coverage_is_auto_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "coverage.md"
+            with patch.object(run_coverage, "run_tests") as run_tests:
+                with self.assertRaises(SystemExit):
+                    self.run_main(
+                        ["run_coverage.py", "--report", str(report)],
+                        run_tests)
+                run_tests.assert_not_called()
+            self.assertFalse(report.exists())
+
+    def test_fallback_without_report_still_runs_the_suite(self):
+        with patch.object(run_coverage, "run_tests") as run_tests:
+            self.run_main(["run_coverage.py"], run_tests)
+            run_tests.assert_called_once()
 
 
 class GcovSupportsJsonTest(unittest.TestCase):
