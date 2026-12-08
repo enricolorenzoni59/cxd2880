@@ -42,6 +42,7 @@
 #include <linux/dvb/frontend.h>
 
 #include "cxd2880.h"
+#include "cxd2880_dvb_speed.h"
 #ifdef CXD2880_HAVE_CH347
 #include "cxd2880_ch347.h"
 #endif
@@ -54,7 +55,6 @@
 #define CXD_DVB_TS_PKT		188
 #define CXD_DVB_BUF		(188 * 1000)
 #define CXD_DVB_SCAN_MS		30000
-#define CXD_DVB_SPEED_HZ	50000000U
 
 #ifndef DTV_DVBT2_PLP_ID
 #define DTV_DVBT2_PLP_ID DTV_DVBT2_PLP_ID_LEGACY
@@ -382,8 +382,8 @@ cxd_ts_thread(void *arg)
 
 		pthread_mutex_lock(&a->io_lock);
 		if (!a->dev) {
-			int ret = cxd2880_open(&a->dev, a->spi_path,
-					       CXD_DVB_SPEED_HZ);
+			int ret = cxd_dvb_open(&a->dev, a->spi_path,
+					       getenv(CXD2880_DVB_SPEED_ENV));
 			if (ret)
 				a->dev = NULL;
 		}
@@ -499,7 +499,8 @@ cxd_adapter_ensure_open(struct cxd_dvb_adapter *a)
 {
 	if (a->dev)
 		return 0;
-	return cxd2880_open(&a->dev, a->spi_path, CXD_DVB_SPEED_HZ);
+	return cxd_dvb_open(&a->dev, a->spi_path,
+			    getenv(CXD2880_DVB_SPEED_ENV));
 }
 
 static int

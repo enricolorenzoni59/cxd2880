@@ -404,6 +404,25 @@ whole path: enumerate, `FE_GET_INFO`, `DTV_ENUM_DELSYS`, tune,
 ./cxd2880-dvb-probe --bus spi1.0 --freq 602M --system t --seconds 5
 ```
 
+The shim asks for a 50 MHz SPI clock by default. Set
+`CXD2880_DVB_SPEED_HZ` in the consumer's environment to choose another clock;
+it is read at open time and applies to both the spidev and CH347 paths.
+Accepted values are 468750..60000000 Hz. Anything else is reported on stderr
+and the 50 MHz default is used.
+
+On a CH347 the default 50 MHz request rounds down to 30 MHz, which tops out
+around 28 Mbit/s; the 40.21 Mbit/s test multiplex overflows at that clock.
+For a mux above that rate, ask for the hardware-validated 60 MHz clock:
+
+```sh
+CXD2880_DVB_SPEED_HZ=60000000 ./cxd2880-dvb-probe --bus ch347 \
+  --freq 546M --system t2 --plp 0 --seconds 30
+```
+
+60 MHz exceeds the CXD2880's documented 50 MHz SPI limit, so it is explicit
+and opt-in, not a silent default. Put the variable in the environment of the
+process that loads `libcxd2880-dvb.so` (for example the Tvheadend service).
+
 Measured on `rpi251` with a DVB-T mux at 602 MHz:
 
 ```
