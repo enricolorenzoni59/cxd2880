@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "cxd2880.h"
+#include "cxd2880_dbg_status.h"
 #include "cxd2880_priv.h"
 #include "cxd2880_tnrdmd_mon.h"
 #include "cxd2880_tnrdmd_dvbt_mon.h"
@@ -204,11 +205,16 @@ int cxd2880_read_monitor_text(struct cxd2880_dev *dev, int full, char *buf,
 								&unlock);
 		else
 			ret = -EINVAL;
+		/*
+		 * -EAGAIN means the demodulator has not settled: the three
+		 * fields are still the current reading, so print them. The
+		 * kernel normalises the result the same way.
+		 */
+		ret = cxd2880_dbg_status_ret(ret);
 		mon_int(&m, "sync_state", ret, sync);
 		mon_int(&m, "ts_lock", ret, ts_lock);
 		mon_int(&m, "unlock_detected", ret, unlock);
-		/* As in the kernel: a sync read still settling counts. */
-		locked = (!ret || ret == -EAGAIN) && ts_lock;
+		locked = !ret && ts_lock;
 
 		if (locked) {
 			if (t->sys == CXD2880_DTV_SYS_DVBT)
