@@ -733,6 +733,25 @@ int cxd2880_get_dvbt2_info(struct cxd2880_dev *dev,
  */
 int cxd2880_get_stats(struct cxd2880_dev *dev, struct cxd2880_stats *stats);
 
+/*
+ * cxd2880_read_monitor_text - the kernel driver's debugfs status, from userspace.
+ *
+ * Writes "key=value" lines in the format of the kernel fork's debugfs
+ * status file (status_version=1), so the consumers written for it (the
+ * Tvheadend CXD2880 poller, dvb_monitor) read a userspace tuner unchanged:
+ * state, sys, freq_khz, bw_mhz first, then whatever the demodulator has.
+ * With @full the undocumented channel monitors follow (chan_state, echo
+ * delay/spread/level, chan_var_raw, ...: see docs/cxd2880-registers.md in
+ * the monorepo); they are printed only with TS lock, when they mean
+ * something. A field that cannot be read is left out rather than guessed.
+ *
+ * Returns the length written, -EINVAL on bad arguments or -ENOSPC when
+ * @len is too small (the full text is under 1 KiB). The caller serialises
+ * it with the other calls on @dev.
+ */
+int cxd2880_read_monitor_text(struct cxd2880_dev *dev, int full, char *buf,
+			      size_t len);
+
 struct cxd2880_ts_stats {
 	uint64_t packets;
 	uint64_t bytes;

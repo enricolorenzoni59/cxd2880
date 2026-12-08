@@ -96,7 +96,8 @@ LIB_OBJS = $(BUILD)/libcxd2880.o $(SPI_OBJS) \
 	$(BUILD)/cxd2880_stats.o $(BUILD)/cxd2880_err.o \
 	$(BUILD)/cxd2880_diag.o $(BUILD)/cxd2880_tscfg.o \
 	$(BUILD)/cxd2880_iqcap.o $(BUILD)/cxd2880_log.o \
-	$(BUILD)/cxd2880_recover.o $(BUILD)/cxd2880_plp.o $(CORE_OBJS)
+	$(BUILD)/cxd2880_recover.o $(BUILD)/cxd2880_plp.o \
+	$(BUILD)/cxd2880_monitor.o $(CORE_OBJS)
 DVB_OBJS = $(BUILD)/cxd2880_dvb.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c src/cxd2880_scanout.c
@@ -179,7 +180,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	$(BUILD)/test_pidfilter $(BUILD)/test_spi_retry \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
 	$(BUILD)/test_bus_recover $(BUILD)/test_discover \
-	$(BUILD)/test_power $(BUILD)/test_plp $(USB_TESTS)
+	$(BUILD)/test_power $(BUILD)/test_plp $(BUILD)/test_monitor $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_scanout
@@ -202,6 +203,7 @@ ifneq ($(USB_TESTS),)
 endif
 	./$(BUILD)/test_power
 	./$(BUILD)/test_plp
+	./$(BUILD)/test_monitor
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(PYTHON) tests/hw/test_scan_plps.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
@@ -214,6 +216,7 @@ endif
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_iqcap.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_log.c
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_plp.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only src/cxd2880_monitor.c
 
 # The whole host suite runs under valgrind. Every binary uses a fake transport,
 # makes no real I/O and finishes in well under a second natively, so there is
@@ -235,6 +238,7 @@ VALGRIND_TESTS = \
 	$(BUILD)/test_multidev \
 	$(BUILD)/test_discover \
 	$(BUILD)/test_power \
+	$(BUILD)/test_monitor \
 	$(USB_TESTS)
 
 VALGRIND ?= valgrind
@@ -269,6 +273,9 @@ $(BUILD)/test_lifecycle: tests/test_lifecycle.c $(LIB_OBJS) | $(BUILD)
 
 $(BUILD)/test_diag: tests/test_diag.c src/cxd2880_diag.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_monitor: tests/test_monitor.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_tscfg: tests/test_tscfg.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)

@@ -13,6 +13,9 @@
  *   net_open, net_ioctl, net_close, net_dup, __net_read,
  *   net_connect, net_device_enum, media_build_version
  *
+ * plus cxd2880_dvb_monitor(), the kernel fork's debugfs status for one
+ * adapter, which libmcsimple does not have: a caller finds it with dlsym().
+ *
  * Adapters are virtual: /dev/dvb/adapter8+ is backed by /dev/spidevB.C, or by
  * a CH347 USB-SPI bridge when the library has CH347 support, not by a node in
  * the filesystem. Tvheadend's dispatch sends every access to
@@ -1147,4 +1150,45 @@ char *
 media_build_version(void)
 {
 	return (char *)"libcxd2880-dvb 0.1";
+}
+
+/*
+ * cxd2880_dvb_monitor - the debugfs-style monitor text of /dev/dvb/adapter<index>.
+ *
+ * @name gets the bus the adapter is on ("spidev0.0", or the CH347 path),
+ * for the caller's labels; @buf the cxd2880_read_monitor_text() output, with
+ * @full adding the channel and echo monitors. The read takes the adapter's
+ * SPI lock like a status ioctl and never opens or wakes the tuner: an
+ * adapter that is not open returns the header with state 0.
+ *
+ * Returns the text length, -ENODEV for an unknown adapter, or a negative
+ * error from the read.
+ */
+int
+cxd2880_dvb_monitor(int index, int full, char *name, size_t namelen,
+		    char *buf, size_t len)
+{
+	struct cxd_dvb_adapter *a;
+	const char *base;
+	int ret;
+
+	if (!buf || len == 0)
+		return -EINVAL;
+	a = cxd_adapter_by_index(index);
+	if (!a)
+		return -ENODEV;
+	if (name && namelen) {
+		base = strrchr(a->spi_path, '/');
+		snprintf(name, namelen, "%s", base ? base + 1 : a->spi_path);
+	}
+	pthread_mutex_lock(&a->io_lock);
+	if (!a->dev) {
+		pthread_mutex_unlock(&a->io_lock);
+		ret = snprintf(buf, len, "status_version=1\nstate=0\nsys=0\n"
+			       "freq_khz=0\nbw_mhz=0\n");
+		return ret < 0 || (size_t)ret >= len ? -ENOSPC : ret;
+	}
+	ret = cxd2880_read_monitor_text(a->dev, full, buf, len);
+	pthread_mutex_unlock(&a->io_lock);
+	return ret;
 }
