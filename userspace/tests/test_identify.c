@@ -270,6 +270,31 @@ static size_t build_eit(uint8_t *sec, int service_id, int table_id,
 	return p + 4;
 }
 
+/* An EIT section with only the header and the CRC: no event loop. */
+static size_t build_eit_empty(uint8_t *sec, int service_id, int table_id,
+			      int tsid, int onid)
+{
+	size_t slen = 15;
+	size_t p = 14;
+
+	sec[0] = (uint8_t)table_id;
+	sec[1] = (uint8_t)(0xb0 | ((slen >> 8) & 0x0f));
+	sec[2] = (uint8_t)(slen & 0xff);
+	sec[3] = (uint8_t)(service_id >> 8);
+	sec[4] = (uint8_t)(service_id & 0xff);
+	sec[5] = 0xc1;
+	sec[6] = 0;
+	sec[7] = 0;
+	sec[8] = (uint8_t)(tsid >> 8);
+	sec[9] = (uint8_t)(tsid & 0xff);
+	sec[10] = (uint8_t)(onid >> 8);
+	sec[11] = (uint8_t)(onid & 0xff);
+	sec[12] = 0;
+	sec[13] = (uint8_t)table_id;
+	memset(sec + p, 0, 4);
+	return p + 4;
+}
+
 /* Append one whole section as its own TS packet. */
 static void queue_section(int pid, const uint8_t *sec, size_t len)
 {
@@ -320,9 +345,52 @@ static void check_eit_second_service_later_read(void)
 	CHECK(stream_pos == stream_len);	/* the later read was collected */
 }
 
+/*
+ * A service can send an EIT section with no events. Receiving it still
+ * covers the service, so identification must finish after the first read
+ * instead of waiting the full EIT grace and reading the later batch.
+ */
+static void check_empty_eit_completes_identification(void)
+{
+	struct cxd2880_dev dev;
+	struct cxd2880_scan_result r;
+	uint8_t sec[256], descs[64];
+	int ids[2] = { 1, 2 };
+	size_t dlen;
+
+	memset(stream, 0, sizeof(stream));
+	stream_len = 0;
+	stream_pos = 0;
+	stream_split = 0;
+
+	queue_section(0x0000, sec, build_pat(sec, 0x0101, 0x0010, 0x0100));
+	queue_section(0x0011, sec, build_sdt(sec, 0x0101, 0x0202, ids, 2));
+	queue_section(0x0010, sec, build_nit(sec, 0x0202));
+	queue_section(0x0012, sec,
+		      build_eit_empty(sec, 1, 0x4e, 0x0101, 0x0202));
+	queue_section(0x0012, sec,
+		      build_eit_empty(sec, 2, 0x4e, 0x0101, 0x0202));
+	stream_split = stream_len;
+
+	dlen = add_short_event_desc(descs, "Too Late");
+	queue_section(0x0012, sec,
+		      build_eit(sec, 1, 0x4e, 0x0101, 0x0202, descs, dlen));
+
+	init_dev(&dev);
+	memset(&r, 0, sizeof(r));
+	r.ts_lock = 1;
+	cxd2880_scan_identify(&dev, &r, 3000);
+
+	CHECK(stream_pos == stream_split);	/* no grace wait, no extra read */
+	CHECK(dev.scan_service_count == 2);
+	CHECK(!dev.scan_services[0].has_event);
+	CHECK(!dev.scan_services[1].has_event);
+}
+
 int main(void)
 {
 	check_eit_second_service_later_read();
+	check_empty_eit_completes_identification();
 
 	if (failures) {
 		fprintf(stderr, "%d failures\n", failures);

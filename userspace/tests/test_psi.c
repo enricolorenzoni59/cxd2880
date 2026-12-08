@@ -280,6 +280,34 @@ static size_t build_eit(uint8_t *sec, int service_id, int table_id,
 	return p + 4;
 }
 
+/*
+ * An EIT section with no event loop at all: section_length covers only the
+ * header and the CRC. This is different from an event with no descriptors.
+ */
+static size_t build_eit_empty(uint8_t *sec, int service_id, int table_id,
+			      int tsid, int onid)
+{
+	size_t slen = 15;		/* header + CRC, no events */
+	size_t p = 14;
+
+	sec[0] = (uint8_t)table_id;
+	sec[1] = (uint8_t)(0xb0 | ((slen >> 8) & 0x0f));
+	sec[2] = (uint8_t)(slen & 0xff);
+	sec[3] = (uint8_t)(service_id >> 8);
+	sec[4] = (uint8_t)(service_id & 0xff);
+	sec[5] = 0xc1;
+	sec[6] = 0;
+	sec[7] = 0;
+	sec[8] = (uint8_t)(tsid >> 8);
+	sec[9] = (uint8_t)(tsid & 0xff);
+	sec[10] = (uint8_t)(onid >> 8);
+	sec[11] = (uint8_t)(onid & 0xff);
+	sec[12] = 0;
+	sec[13] = (uint8_t)table_id;
+	memset(sec + p, 0, 4);		/* CRC is not validated */
+	return p + 4;
+}
+
 static size_t add_network_desc(uint8_t *out, const char *name)
 {
 	size_t n = strlen(name);
@@ -631,11 +659,109 @@ static void check_eit_coverage(void)
 	cxd2880_psi_feed(&psi, pkt);
 	CHECK(!cxd2880_psi_eit_complete(&psi));
 
-	/* An empty section still counts as coverage for service 2. */
+	/* A genuinely empty section still counts as coverage for service 2. */
 	make_packet(pkt, 0x12, 1, eit,
-		    build_eit(eit, 2, 0x4e, 0x0101, 0x0202, descs, 0));
+		    build_eit_empty(eit, 2, 0x4e, 0x0101, 0x0202));
 	cxd2880_psi_feed(&psi, pkt);
 	CHECK(cxd2880_psi_eit_complete(&psi));
+}
+
+/*
+ * Foreign EIT sections used to consume cache slots because the key now
+ * includes the transport. Once the SDT fixes the local transport they must be
+ * rejected, so a later local event can still be collected.
+ */
+static void check_eit_foreign_does_not_exhaust_cache(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svcs[2];
+	uint8_t sdt[128], eit[256], pkt[188], descs[128];
+	size_t dlen;
+	int i;
+
+	memset(svcs, 0, sizeof(svcs));
+	svcs[0].id = 1;
+	svcs[0].ndesc = add_service_desc(svcs[0].desc, 0x01, "", "One");
+	svcs[1].id = 2;
+	svcs[1].ndesc = add_service_desc(svcs[1].desc, 0x01, "", "Two");
+
+	cxd2880_psi_init(&psi);
+	make_packet(pkt, 0x11, 1, sdt,
+		    build_sdt_multi(sdt, 0x0101, 0x0202, svcs, 2));
+	cxd2880_psi_feed(&psi, pkt);
+
+	dlen = add_short_event_desc(descs, "eng", "Local One", "");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 1, 0x4e, 0x0101, 0x0202, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+
+	/* 31 other transports reusing service id 1: the cache is 32 entries. */
+	for (i = 0; i < 31; i++) {
+		make_packet(pkt, 0x12, 1, eit,
+			    build_eit(eit, 1, 0x4f,
+				      0x2000 + i, 0x3000 + i, descs, dlen));
+		cxd2880_psi_feed(&psi, pkt);
+	}
+
+	dlen = add_short_event_desc(descs, "eng", "Local Two", "");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 2, 0x4e, 0x0101, 0x0202, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.n_services == 2);
+	CHECK(r.services[0].has_event);
+	CHECK(strcmp(r.services[0].event_name, "Local One") == 0);
+	CHECK(r.services[1].has_event);
+	CHECK(strcmp(r.services[1].event_name, "Local Two") == 0);
+}
+
+/*
+ * Foreign entries cached before the SDT must be evicted when the local
+ * transport becomes known, or they would block the local events.
+ */
+static void check_eit_foreign_evicted_after_sdt(void)
+{
+	struct cxd2880_psi psi;
+	struct cxd2880_psi_result r;
+	struct svc_spec svcs[2];
+	uint8_t sdt[128], eit[256], pkt[188], descs[128];
+	size_t dlen;
+	int i;
+
+	memset(svcs, 0, sizeof(svcs));
+	svcs[0].id = 1;
+	svcs[0].ndesc = add_service_desc(svcs[0].desc, 0x01, "", "One");
+	svcs[1].id = 2;
+	svcs[1].ndesc = add_service_desc(svcs[1].desc, 0x01, "", "Two");
+
+	cxd2880_psi_init(&psi);
+	dlen = add_short_event_desc(descs, "eng", "Foreign", "");
+	for (i = 0; i < CXD2880_PSI_MAX_EVENTS; i++) {
+		make_packet(pkt, 0x12, 1, eit,
+			    build_eit(eit, 1, 0x4f,
+				      0x2000 + i, 0x3000 + i, descs, dlen));
+		cxd2880_psi_feed(&psi, pkt);
+	}
+
+	make_packet(pkt, 0x11, 1, sdt,
+		    build_sdt_multi(sdt, 0x0101, 0x0202, svcs, 2));
+	cxd2880_psi_feed(&psi, pkt);
+
+	dlen = add_short_event_desc(descs, "eng", "Local One", "");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 1, 0x4e, 0x0101, 0x0202, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	dlen = add_short_event_desc(descs, "eng", "Local Two", "");
+	make_packet(pkt, 0x12, 1, eit,
+		    build_eit(eit, 2, 0x4e, 0x0101, 0x0202, descs, dlen));
+	cxd2880_psi_feed(&psi, pkt);
+	cxd2880_psi_get(&psi, &r);
+	CHECK(r.n_services == 2);
+	CHECK(r.services[0].has_event);
+	CHECK(strcmp(r.services[0].event_name, "Local One") == 0);
+	CHECK(r.services[1].has_event);
+	CHECK(strcmp(r.services[1].event_name, "Local Two") == 0);
 }
 
 static void check_eit_coverage_other_mux(void)
@@ -811,6 +937,8 @@ int main(void)
 	check_eit_other_mux_before_sdt();
 	check_eit_coverage();
 	check_eit_coverage_other_mux();
+	check_eit_foreign_does_not_exhaust_cache();
+	check_eit_foreign_evicted_after_sdt();
 	check_sdt_spanning_packets();
 	check_service_bound();
 	check_multiple_sections_one_packet();
