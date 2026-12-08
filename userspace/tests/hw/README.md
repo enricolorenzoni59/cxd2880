@@ -322,7 +322,8 @@ Prerequisites:
   expected PLP IDs are known before the run;
 - one tuner owned by spidev, or a CH347 bridge, with enough signal for a
   stable TS lock; free a spidev tuner from the kernel driver as above;
-- a built CLI and `check_stream.py` (or `tscheck` for a faster long capture);
+- a built CLI and `userspace/tests/hw/check_stream.py` (or
+  `userspace/build/tscheck` for a faster long capture);
 - the board, transport, SPI clock, site and antenna, frequency and channel,
   bandwidth, commit and CLI version recorded before starting.
 
@@ -364,14 +365,16 @@ Validation:
 
 ```sh
 for plp in 0 1; do
-  $CXD2880 --quiet --bus spi1.0 --freq 626M --system t2 --plp "$plp" \
-    --seconds 30 | python3 check_stream.py
+  $CXD2880 --bus spi1.0 --freq 626M --system t2 --plp "$plp" \
+    --seconds 30 | python3 userspace/tests/hw/check_stream.py
 done
 ```
 
 Discover the actual PLP ids from the scan output; the loop above is only an
-example. A capture can also go through `build/tscheck` with the CLI's
-`overflow=0` and `underflow=0` counters read from stderr.
+example. Do not pass `--quiet` here: it also suppresses the TS counters the
+pass criteria need, and the status lines already go to stderr. A capture can
+also go through `userspace/build/tscheck` with the CLI's `overflow=0` and
+`underflow=0` counters read from stderr.
 
 Pass criteria:
 
