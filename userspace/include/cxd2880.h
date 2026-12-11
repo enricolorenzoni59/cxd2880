@@ -525,6 +525,25 @@ void cxd2880_iqcap_free(struct cxd2880_iqcap *cap);
 void cxd2880_cancel(struct cxd2880_dev *dev);
 
 /*
+ * cxd2880_set_wait_hook - let the caller run the settle waits of a tune.
+ *
+ * A tune waits a second for the AGC between its two phases (and up to
+ * three more for an automatic DVB-T2/DVB-T choice). Without a hook the
+ * library sleeps, with the caller's locks held. With one, it calls
+ * @hook(@arg, ms) instead: the hook may release the lock that serialises
+ * the calls on @dev, sleep @ms and take the lock again before it returns.
+ *
+ * During the AGC wait the handle reports a tune in progress without
+ * touching the bus: cxd2880_read_status() no sync (sync -1, no lock),
+ * cxd2880_read_signal() 0 %, cxd2880_read_monitor_text() the header and
+ * "tuning=1", cxd2880_read_ts() -EAGAIN, and a second cxd2880_tune()
+ * -EBUSY. During the automatic-standard polls the calls work as usual.
+ * A NULL @hook restores the plain sleep.
+ */
+void cxd2880_set_wait_hook(struct cxd2880_dev *dev,
+			   void (*hook)(void *arg, unsigned int ms), void *arg);
+
+/*
  * cxd2880_tune - run the two-phase tune and leave the TS flowing.
  * @standard: CXD2880_DVBT2, CXD2880_DVBT or CXD2880_AUTO. AUTO tries
  *            DVB-T2 first and falls back to DVB-T when nothing locks.

@@ -292,7 +292,12 @@ cxd2880_close(dev);
   knows the bus names does not have to guess the chip select.
 - `cxd2880_tune()` blocks for about a second while the AGC settles.
   `CXD2880_AUTO` also waits up to three seconds for a DVB-T2 lock and then
-  falls back to DVB-T.
+  falls back to DVB-T. With `cxd2880_set_wait_hook()` the caller runs those
+  waits itself and can release its lock meanwhile; during the AGC wait the
+  handle reports the tune in progress (no sync, `tuning=1`, `read_ts()`
+  `-EAGAIN`) without touching the bus. The DVB shim does this, so the TS
+  thread and the monitors of a tuning adapter wait milliseconds, not a
+  second.
 - `cxd2880_read_ts()` returns whole 188-byte packets, 0 on timeout, or a
   negative errno.
 - `cxd2880_get_stats()` returns SNR, signal, RF, carrier/sampling offset and
