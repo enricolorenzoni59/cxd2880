@@ -81,6 +81,11 @@ struct cxd_dvb_adapter {
 	struct cxd2880_dev *dev;
 	pthread_mutex_t io_lock;	/* serialises every SPI call */
 	pthread_mutex_t lock;		/* tune request and filter state */
+	/*
+	 * Serialises the tunes: a tune lets go of io_lock while the AGC
+	 * settles, and a second tune must not start in that window.
+	 */
+	pthread_mutex_t tune_lock;
 
 	/* Last tune request from FE_SET_PROPERTY */
 	uint32_t freq_hz;
@@ -235,6 +240,7 @@ cxd_scan_adapters(int force)
 		a->bw_hz = 8000000;
 		pthread_mutex_init(&a->io_lock, NULL);
 		pthread_mutex_init(&a->lock, NULL);
+		pthread_mutex_init(&a->tune_lock, NULL);
 	}
 
 	if (paths)
@@ -503,6 +509,21 @@ cxd_adapter_ensure_open(struct cxd_dvb_adapter *a)
 			    getenv(CXD2880_DVB_SPEED_ENV));
 }
 
+/*
+ * The settle waits of a tune, called by the library with io_lock held.
+ * The TS thread and the monitors get the bus meanwhile: the handle reports
+ * the tune in progress without touching the chip until phase two.
+ */
+static void
+cxd_adapter_tune_wait(void *arg, unsigned int ms)
+{
+	struct cxd_dvb_adapter *a = arg;
+
+	pthread_mutex_unlock(&a->io_lock);
+	usleep(ms * 1000);
+	pthread_mutex_lock(&a->io_lock);
+}
+
 static int
 cxd_adapter_tune(struct cxd_dvb_adapter *a, uint32_t freq_hz, uint32_t bw_hz,
 		 int delsys, uint16_t plp_id)
@@ -521,14 +542,17 @@ cxd_adapter_tune(struct cxd_dvb_adapter *a, uint32_t freq_hz, uint32_t bw_hz,
 	if (!bw_hz)
 		bw_hz = 8000000;
 
+	pthread_mutex_lock(&a->tune_lock);
 	pthread_mutex_lock(&a->io_lock);
 	ret = cxd_adapter_ensure_open(a);
 	if (!ret) {
+		cxd2880_set_wait_hook(a->dev, cxd_adapter_tune_wait, a);
 		ret = cxd2880_tune(a->dev, freq_hz, bw_hz, std, plp_id);
 		if (!ret)
 			cxd2880_clear_pid_filter(a->dev);
 	}
 	pthread_mutex_unlock(&a->io_lock);
+	pthread_mutex_unlock(&a->tune_lock);
 
 	if (!ret) {
 		pthread_mutex_lock(&a->lock);

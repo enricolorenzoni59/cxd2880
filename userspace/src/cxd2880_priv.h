@@ -70,6 +70,11 @@ struct cxd2880_dev {
 	struct cxd2880_pid_stats pid_stats;
 	/* General tune/read/scan cancellation flag. */
 	volatile int cancel;
+	/* Runs the tune settle waits; see cxd2880_set_wait_hook(). */
+	void (*wait_hook)(void *arg, unsigned int ms);
+	void *wait_hook_arg;
+	/* Set during the AGC wait: the calls on the handle skip the bus. */
+	int settling;
 	volatile sig_atomic_t iqcap_cancel;
 	/* LNA threshold override, re-bound after every tuner create. */
 	struct cxd2880_tnrdmd_lna_thrs_tbl_air lna_air;

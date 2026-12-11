@@ -609,6 +609,23 @@ int cxd2880_fix_tuner_power(struct cxd2880_dev *dev)
 	return 0;
 }
 
+static void cxd2880_tune_wait(struct cxd2880_dev *dev, unsigned int ms)
+{
+	if (dev->wait_hook)
+		dev->wait_hook(dev->wait_hook_arg, ms);
+	else
+		msleep(ms);
+}
+
+void cxd2880_set_wait_hook(struct cxd2880_dev *dev,
+			   void (*hook)(void *arg, unsigned int ms), void *arg)
+{
+	if (!dev)
+		return;
+	dev->wait_hook = hook;
+	dev->wait_hook_arg = hook ? arg : NULL;
+}
+
 static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 			    uint16_t plp_id, enum cxd2880_scan_profile profile)
 {
@@ -651,7 +668,9 @@ static int cxd2880_tune_one(struct cxd2880_dev *dev, enum cxd2880_std std,
 		return -ECANCELED;
 
 	/* The demodulator needs a second of AGC settling before phase two. */
-	msleep(CXD2880_AGC_SETTLE_MS);
+	dev->settling = 1;
+	cxd2880_tune_wait(dev, CXD2880_AGC_SETTLE_MS);
+	dev->settling = 0;
 
 	if (cxd2880_cancel_requested(dev))
 		return -ECANCELED;
@@ -688,6 +707,10 @@ static int cxd2880_tune_internal(struct cxd2880_dev *dev, uint32_t frequency_hz,
 	    standard != CXD2880_DVBT2)
 		return -EINVAL;
 
+	/* The waiting tune owns the handle until its phase two. */
+	if (dev->settling)
+		return -EBUSY;
+
 	/* A new tune starts with a clean cancellation flag. */
 	cxd2880_cancel_clear(dev);
 
@@ -705,7 +728,7 @@ static int cxd2880_tune_internal(struct cxd2880_dev *dev, uint32_t frequency_hz,
 	for (waited = 0; waited < CXD2880_AUTO_LOCK_MS; waited += 200) {
 		struct cxd2880_status st;
 
-		msleep(200);
+		cxd2880_tune_wait(dev, 200);
 		if (cxd2880_cancel_requested(dev))
 			return -ECANCELED;
 		if (cxd2880_read_status(dev, &st) == 0 && st.has_lock)
@@ -752,7 +775,8 @@ int cxd2880_read_status(struct cxd2880_dev *dev, struct cxd2880_status *status)
 	status->standard = dev->std;
 	status->snr_mdb = -1;
 
-	if (dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE) {
+	/* Between the tune phases there is nothing to read yet. */
+	if (dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE || dev->settling) {
 		status->sync = -1;
 		return 0;
 	}
@@ -844,7 +868,7 @@ int cxd2880_read_signal(struct cxd2880_dev *dev, int *strength_percent)
 		return -EINVAL;
 
 	*strength_percent = 0;
-	if (dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE)
+	if (dev->tnr.state != CXD2880_TNRDMD_STATE_ACTIVE || dev->settling)
 		return 0;
 
 	if (dev->tnr.sys == CXD2880_DTV_SYS_DVBT)
@@ -1523,6 +1547,10 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 
 	if (cxd2880_cancel_requested(dev))
 		return -ECANCELED;
+
+	/* No TS before phase two; the caller retries after a short sleep. */
+	if (dev->settling)
+		return -EAGAIN;
 
 	if (!dev->ts_started) {
 		ret = cxd2880_clear_ts_buffer(dev);
