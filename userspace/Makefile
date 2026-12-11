@@ -99,7 +99,7 @@ LIB_OBJS = $(BUILD)/libcxd2880.o $(SPI_OBJS) \
 	$(BUILD)/cxd2880_recover.o $(BUILD)/cxd2880_plp.o \
 	$(BUILD)/cxd2880_monitor.o $(CORE_OBJS)
 DVB_OBJS = $(BUILD)/cxd2880_dvb.o $(BUILD)/cxd2880_dvb_speed.o \
-	$(BUILD)/cxd2880_dvb_pids.o
+	$(BUILD)/cxd2880_dvb_pids.o $(BUILD)/cxd2880_dvb_loss.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c src/cxd2880_scanout.c
 CLI = cxd2880
