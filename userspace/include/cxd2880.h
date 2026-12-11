@@ -761,6 +761,13 @@ struct cxd2880_ts_stats {
 	uint32_t overflow;
 	uint32_t underflow;
 	uint32_t max_backlog;
+	/*
+	 * overflow counts the buffer polls that saw the overflow flag, which
+	 * stays set once the chip has dropped packets: it grows by one per
+	 * poll until the stream restarts. overflow_events counts the times
+	 * the flag turned on, the number to alert on.
+	 */
+	uint32_t overflow_events;
 };
 
 /* Counters for the TS buffer protocol; reset when a stream starts. */
