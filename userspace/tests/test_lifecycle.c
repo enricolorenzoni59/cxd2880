@@ -18,6 +18,9 @@
 
 static int failures;
 static int write_count;
+static int read_count;
+/* Reports the DVB-T tuner block as powered, so a tune skips t_power_x(). */
+static int fake_tuner_powered;
 
 #define CHECK(cond) do { \
 	if (!(cond)) { \
@@ -29,11 +32,15 @@ static int write_count;
 static int fake_read_regs(struct cxd2880_io *io, enum cxd2880_io_tgt tgt,
 			  u8 sub, u8 *data, u32 size)
 {
+	read_count++;
 	memset(data, 0, size);
 	if (tgt == CXD2880_IO_TGT_SYS && sub == 0xfd && size >= 1)
 		data[0] = CXD2880_TNRDMD_CHIP_ID_CXD2880_ES1_0X;
 	/* rf_init1 polls these PLL/ready bits. */
 	if (tgt == CXD2880_IO_TGT_SYS && (sub == 0x10 || sub == 0x11) &&
+	    size >= 1)
+		data[0] = 0x01;
+	if (fake_tuner_powered && tgt == CXD2880_IO_TGT_SYS && sub == 0x2b &&
 	    size >= 1)
 		data[0] = 0x01;
 	/* sleep2 polls this bit until the analogue block is ready. */
@@ -171,6 +178,81 @@ static void check_cancel_reset(void)
 	CHECK(dev.cancel == 0);
 }
 
+/*
+ * The settle waits of a tune go through the wait hook, so a caller can let
+ * go of its own lock meanwhile. Whatever runs in that window sees the tune
+ * in progress and does not touch the bus.
+ */
+static struct cxd2880_dev *hook_dev;
+static int hook_calls, hook_ms, hook_writes_before, hook_bus_calls;
+static int hook_status_ret, hook_status_lock, hook_status_sync;
+static int hook_signal_ret, hook_signal, hook_monitor_ret, hook_tune_ret;
+static char hook_text[256];
+static ssize_t hook_ts_ret;
+
+static void wait_hook(void *arg, unsigned int ms)
+{
+	struct cxd2880_status st;
+	uint8_t ts[188 * 4];
+	int before = read_count + write_count;
+
+	CHECK(arg == &hook_calls);
+	hook_calls++;
+	hook_ms += (int)ms;
+	hook_writes_before = write_count;
+	memset(&st, 0xff, sizeof(st));
+	hook_status_ret = cxd2880_read_status(hook_dev, &st);
+	hook_status_lock = st.has_lock;
+	hook_status_sync = st.sync;
+	hook_signal = 77;
+	hook_signal_ret = cxd2880_read_signal(hook_dev, &hook_signal);
+	hook_monitor_ret = cxd2880_read_monitor_text(hook_dev, 0, hook_text,
+						     sizeof(hook_text));
+	hook_ts_ret = cxd2880_read_ts(hook_dev, ts, sizeof(ts), 0);
+	/* A second tune cannot start while the first one waits. */
+	hook_tune_ret = cxd2880_tune(hook_dev, 610000000, 8000000,
+				     CXD2880_DVBT, 0);
+	hook_bus_calls = read_count + write_count - before;
+}
+
+static void check_tune_wait_hook(void)
+{
+	struct cxd2880_dev dev;
+	int before;
+
+	init_dev(&dev, CXD2880_TNRDMD_STATE_ACTIVE);
+	hook_dev = &dev;
+	cxd2880_set_wait_hook(&dev, wait_hook, &hook_calls);
+	before = write_count;
+	dev.tnr.clk_mode = CXD2880_TNRDMD_CLOCKMODE_A;
+	fake_tuner_powered = 1;
+	CHECK(cxd2880_tune(&dev, 602000000, 8000000, CXD2880_DVBT, 0) == 0);
+	CHECK(hook_calls == 1);
+	CHECK(hook_ms == 1000);
+	/* phase one before the wait, phase two after it */
+	CHECK(hook_writes_before > before);
+	CHECK(write_count > hook_writes_before);
+	CHECK(hook_bus_calls == 0);
+	CHECK(hook_status_ret == 0);
+	CHECK(hook_status_lock == 0);
+	CHECK(hook_status_sync == -1);
+	CHECK(hook_signal_ret == 0);
+	CHECK(hook_signal == 0);
+	CHECK(hook_monitor_ret > 0);
+	CHECK(strstr(hook_text, "tuning=1\n") != NULL);
+	CHECK(strstr(hook_text, "freq_khz=602000\n") != NULL);
+	CHECK(hook_ts_ret == -EAGAIN);
+	CHECK(hook_tune_ret == -EBUSY);
+	CHECK(dev.freq_hz == 602000000);
+	CHECK(dev.settling == 0);
+	fake_tuner_powered = 0;
+
+	/* Without a hook the library sleeps by itself again. */
+	cxd2880_set_wait_hook(&dev, NULL, NULL);
+	CHECK(dev.wait_hook == NULL);
+	cxd2880_set_wait_hook(NULL, wait_hook, NULL);
+}
+
 static void check_version(void)
 {
 	CHECK(cxd2880_version() != NULL);
@@ -197,6 +279,7 @@ int main(void)
 	check_invalid();
 	check_close_sleeps();
 	check_fast_status();
+	check_tune_wait_hook();
 	check_cancel_reset();
 	check_version();
 	check_log_level();
