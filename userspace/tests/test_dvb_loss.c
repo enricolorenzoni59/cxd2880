@@ -133,6 +133,7 @@ static void test_text(void)
 	ts.info_errors = 3;
 	ts.read_errors = 4;
 	ts.overflow = 5;
+	ts.overflow_events = 2;
 	ts.underflow = 6;
 	ts.max_backlog = 1999;
 	l.dvr_drops = 7;
@@ -149,6 +150,7 @@ static void test_text(void)
 	CHECK(field(buf, "info_err") == 3);
 	CHECK(field(buf, "read_err") == 4);
 	CHECK(field(buf, "overflow") == 5);
+	CHECK(field(buf, "overflow_events") == 2);
 	CHECK(field(buf, "underflow") == 6);
 	CHECK(field(buf, "max_backlog") == 1999);
 	CHECK(field(buf, "dvr_drops") == 7);
@@ -173,6 +175,7 @@ static void test_text(void)
 	CHECK(n > 0);
 	CHECK(field(buf, "pkts") == -1);
 	CHECK(field(buf, "overflow") == -1);
+	CHECK(field(buf, "overflow_events") == -1);
 	CHECK(field(buf, "dvr_pipe_size") == -1);
 	CHECK(field(buf, "dvr_drops") == 7);
 

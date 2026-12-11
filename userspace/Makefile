@@ -185,7 +185,8 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
 	$(BUILD)/test_bus_recover $(BUILD)/test_discover \
 	$(BUILD)/test_power $(BUILD)/test_plp $(BUILD)/test_monitor \
-	$(BUILD)/test_identify $(BUILD)/test_dvb_speed $(DVB_TESTS) \
+	$(BUILD)/test_identify $(BUILD)/test_ts_overflow $(BUILD)/test_dvb_speed \
+	$(DVB_TESTS) \
 	$(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
@@ -211,6 +212,7 @@ endif
 	./$(BUILD)/test_plp
 	./$(BUILD)/test_monitor
 	./$(BUILD)/test_identify
+	./$(BUILD)/test_ts_overflow
 	./$(BUILD)/test_dvb_speed
 	@for t in $(DVB_TESTS); do echo ./$$t; ./$$t || exit 1; done
 	$(PYTHON) tests/hw/test_check_stream.py
@@ -249,6 +251,7 @@ VALGRIND_TESTS = \
 	$(BUILD)/test_power \
 	$(BUILD)/test_monitor \
 	$(BUILD)/test_identify \
+	$(BUILD)/test_ts_overflow \
 	$(BUILD)/test_dvb_speed \
 	$(DVB_TESTS) \
 	$(USB_TESTS)
@@ -320,6 +323,9 @@ $(BUILD)/test_plp: tests/test_plp.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_identify: tests/test_identify.c $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
+
+$(BUILD)/test_ts_overflow: tests/test_ts_overflow.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_dvb_speed: tests/test_dvb_speed.c src/cxd2880_dvb_speed.c | $(BUILD)
