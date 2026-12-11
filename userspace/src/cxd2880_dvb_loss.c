@@ -102,10 +102,11 @@ cxd_dvb_loss_text(struct cxd_dvb_loss *l, const struct cxd2880_ts_stats *ts,
 
 	if (ts)
 		PUT("pkts=%llu\nstarts=%u\ninfo_err=%u\nread_err=%u\n"
-		    "overflow=%u\nunderflow=%u\nmax_backlog=%u\n",
+		    "overflow=%u\noverflow_events=%u\nunderflow=%u\n"
+		    "max_backlog=%u\n",
 		    (unsigned long long)ts->packets, ts->starts,
 		    ts->info_errors, ts->read_errors, ts->overflow,
-		    ts->underflow, ts->max_backlog);
+		    ts->overflow_events, ts->underflow, ts->max_backlog);
 	if (pipe_size >= 0)
 		PUT("dvr_pipe_size=%d\n", pipe_size);
 	PUT("dvr_drops=%llu\ndvr_drop_bytes=%llu\n",

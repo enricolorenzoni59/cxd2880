@@ -538,6 +538,8 @@ static int cxd2880_clear_ts_buffer(struct cxd2880_dev *dev)
 	dev->ts_info_errors = 0;
 	dev->ts_read_errors = 0;
 	dev->ts_overflow = 0;
+	dev->ts_overflow_events = 0;
+	dev->ts_overflow_on = 0;
 	dev->ts_underflow = 0;
 	dev->ts_max_backlog = 0;
 	dev->ts_starts++;
@@ -1478,8 +1480,12 @@ static int cxd2880_read_ts_info(struct cxd2880_dev *dev,
 		return ret;
 	}
 
-	if (info[0] & 0x10)
+	if (info[0] & 0x10) {
 		dev->ts_overflow++;
+		if (!dev->ts_overflow_on)
+			dev->ts_overflow_events++;
+	}
+	dev->ts_overflow_on = !!(info[0] & 0x10);
 	if (info[0] & 0x08)
 		dev->ts_underflow++;
 	*pkt_num = ((info[0] & 0x07) << 8) | info[1];
@@ -1591,6 +1597,7 @@ int cxd2880_get_ts_stats(struct cxd2880_dev *dev,
 	stats->info_errors = dev->ts_info_errors;
 	stats->read_errors = dev->ts_read_errors;
 	stats->overflow = dev->ts_overflow;
+	stats->overflow_events = dev->ts_overflow_events;
 	stats->underflow = dev->ts_underflow;
 	stats->max_backlog = dev->ts_max_backlog;
 	return 0;

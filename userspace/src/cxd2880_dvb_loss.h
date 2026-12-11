@@ -7,7 +7,8 @@
  * lose packets without an error anywhere:
  *
  *   - the tuner's buffer overflows when the TS thread does not read it in
- *     time (cxd2880_ts_stats.overflow; max_backlog shows how close it got);
+ *     time (cxd2880_ts_stats.overflow_events; max_backlog shows how close
+ *     it got);
  *   - the dvr pipe is full because the reader stopped reading, and after
  *     about 100 ms of waiting the TS thread drops the block rather than
  *     stall the SPI reads.
