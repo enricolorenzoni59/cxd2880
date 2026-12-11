@@ -35,6 +35,8 @@ LIB = libcxd2880.dylib
 LIB_LINK =
 DVB_LIB = libcxd2880-dvb.so
 ALL_TARGETS = lib cli pc
+# The DVB shim is Linux-only (pipe2, F_SETPIPE_SZ), and so is its test.
+DVB_TESTS =
 INSTALL_LIBS = $(LIB)
 INSTALL_BINS = $(CLI)
 SHARED_LDFLAGS = -dynamiclib -Wl,-install_name,@rpath/$(LIB) \
@@ -48,6 +50,7 @@ LIB = libcxd2880.so.$(ABI_VERSION)
 LIB_LINK = libcxd2880.so
 DVB_LIB = libcxd2880-dvb.so
 ALL_TARGETS = lib dvb cli probe pc
+DVB_TESTS = $(BUILD)/test_dvb_loss
 INSTALL_LIBS = $(LIB) $(DVB_LIB)
 INSTALL_BINS = $(CLI) $(PROBE)
 SHARED_LDFLAGS = -shared -Wl,-soname,$(LIB)
@@ -182,7 +185,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
 	$(BUILD)/test_bus_recover $(BUILD)/test_discover \
 	$(BUILD)/test_power $(BUILD)/test_plp $(BUILD)/test_monitor \
-	$(BUILD)/test_identify $(BUILD)/test_dvb_speed $(BUILD)/test_dvb_loss \
+	$(BUILD)/test_identify $(BUILD)/test_dvb_speed $(DVB_TESTS) \
 	$(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
@@ -209,7 +212,7 @@ endif
 	./$(BUILD)/test_monitor
 	./$(BUILD)/test_identify
 	./$(BUILD)/test_dvb_speed
-	./$(BUILD)/test_dvb_loss
+	@for t in $(DVB_TESTS); do echo ./$$t; ./$$t || exit 1; done
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(PYTHON) tests/hw/test_scan_plps.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
@@ -247,7 +250,7 @@ VALGRIND_TESTS = \
 	$(BUILD)/test_monitor \
 	$(BUILD)/test_identify \
 	$(BUILD)/test_dvb_speed \
-	$(BUILD)/test_dvb_loss \
+	$(DVB_TESTS) \
 	$(USB_TESTS)
 
 VALGRIND ?= valgrind

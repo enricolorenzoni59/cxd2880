@@ -109,6 +109,7 @@ static void test_pipe_closed_reader(void)
 	int p[2];
 
 	memset(&l, 0, sizeof(l));
+	memset(buf, 0x47, sizeof(buf));
 	CHECK(pipe2(p, O_NONBLOCK) == 0);
 	close(p[0]);
 	signal(SIGPIPE, SIG_IGN);
