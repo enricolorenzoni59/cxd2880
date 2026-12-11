@@ -189,7 +189,10 @@ int cxd2880_read_monitor_text(struct cxd2880_dev *dev, int full, char *buf,
 	mon_printf(&m, "state=%d\nsys=%d\nfreq_khz=%u\nbw_mhz=%u\n",
 		   (int)t->state, (int)t->sys, dev->freq_hz / 1000,
 		   dev->bw_hz / 1000000);
-	if (t->state == CXD2880_TNRDMD_STATE_ACTIVE) {
+	/* Like the kernel driver: no monitor reads between the tune phases. */
+	if (dev->settling)
+		mon_printf(&m, "tuning=1\n");
+	else if (t->state == CXD2880_TNRDMD_STATE_ACTIVE) {
 		ret = cxd2880_tnrdmd_mon_internal_cpu_status(t, &cpu);
 		mon_int(&m, "cpu_status", ret, cpu);
 		ret = cxd2880_tnrdmd_mon_rf_lvl(t, &val);
