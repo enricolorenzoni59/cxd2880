@@ -183,7 +183,7 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	$(BUILD)/test_bus_recover $(BUILD)/test_discover \
 	$(BUILD)/test_power $(BUILD)/test_plp $(BUILD)/test_monitor \
 	$(BUILD)/test_identify $(BUILD)/test_dvb_speed \
-	$(BUILD)/test_dvb_pids $(USB_TESTS)
+	$(BUILD)/test_dvb_pids $(BUILD)/test_dvb_loss $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_scanout
@@ -210,6 +210,7 @@ endif
 	./$(BUILD)/test_identify
 	./$(BUILD)/test_dvb_speed
 	./$(BUILD)/test_dvb_pids
+	./$(BUILD)/test_dvb_loss
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(PYTHON) tests/hw/test_scan_plps.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
@@ -248,6 +249,7 @@ VALGRIND_TESTS = \
 	$(BUILD)/test_identify \
 	$(BUILD)/test_dvb_speed \
 	$(BUILD)/test_dvb_pids \
+	$(BUILD)/test_dvb_loss \
 	$(USB_TESTS)
 
 VALGRIND ?= valgrind
@@ -323,6 +325,9 @@ $(BUILD)/test_dvb_speed: tests/test_dvb_speed.c src/cxd2880_dvb_speed.c | $(BUIL
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_dvb_pids: tests/test_dvb_pids.c src/cxd2880_dvb_pids.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_dvb_loss: tests/test_dvb_loss.c src/cxd2880_dvb_loss.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_ch347: tests/test_ch347.c $(SPI_OBJS) | $(BUILD)
