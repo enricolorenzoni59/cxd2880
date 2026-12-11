@@ -432,6 +432,38 @@ status: 0x1f lock=1
 ts: 12186348 bytes, 64821 packets, 0 bad sync, 0 CC errors (19.50 Mbit/s)
 ```
 
+### TS loss counters
+
+Between the tuner and the consumer the TS can be lost in two places without
+any error: the tuner's TS buffer overflows when the shim's TS thread does not
+read it in time, and the dvr pipe fills up when the consumer stops reading,
+after which the TS thread waits about 100 ms and then drops the block rather
+than stall the SPI reads. `cxd2880_dvb_ts_monitor()`, an optional export that a
+consumer finds with `dlsym()` like `cxd2880_dvb_monitor()`, reports both:
+
+```c
+int cxd2880_dvb_ts_monitor(int index, char *buf, size_t len);
+```
+
+It returns `key=value` lines and never opens or wakes the tuner:
+
+| Key | Meaning |
+|---|---|
+| `pkts`, `starts` | packets read and stream starts (only while open) |
+| `overflow_events` | times the tuner TS buffer overflowed, i.e. lost packets (only while open). The flag stays set, so a second loss in the same stream does not show until the stream restarts |
+| `overflow`, `underflow`, `max_backlog` | buffer polls that saw each flag, and the deepest backlog in packets (only while open). The overflow flag stays set until the stream restarts, so `overflow` grows with every poll after the first loss: alert on `overflow_events` |
+| `info_err`, `read_err` | failed SPI reads of the buffer state and of TS blocks (only while open) |
+| `dvr_pipe_size` | dvr pipe capacity in bytes (only while the dvr is open) |
+| `dvr_drops`, `dvr_drop_bytes` | blocks and bytes dropped because the pipe stayed full (totals) |
+| `dvr_fill_max` | bytes queued in the pipe |
+| `dvr_write_max_us` | longest pipe write, waits included |
+| `ts_lock_wait_max_us` | longest wait of the TS thread for the adapter's SPI lock |
+| `mon_hold_max_us` | longest time a monitor read held that lock |
+
+The `*_max*` values cover the time since the previous call, which resets them.
+A loss with `dvr_drops` rising points at the consumer; with `overflow` rising
+and a long `ts_lock_wait_max_us` or `mon_hold_max_us`, at the shim itself.
+
 The backend is selected by library path in the consumer's environment
 (default `/usr/local/lib/libcxd2880-dvb.so`). The virtual adapters start at 8,
 so they do not collide with kernel adapters or with the Sundtek daemon.

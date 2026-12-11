@@ -42,6 +42,7 @@
 #include <linux/dvb/frontend.h>
 
 #include "cxd2880.h"
+#include "cxd2880_dvb_loss.h"
 #include "cxd2880_dvb_speed.h"
 #ifdef CXD2880_HAVE_CH347
 #include "cxd2880_ch347.h"
@@ -101,6 +102,9 @@ struct cxd_dvb_adapter {
 	pthread_t ts_tid;
 	int ts_run;
 	int ts_started;
+
+	/* TS loss accounting, see cxd2880_dvb_loss.h */
+	struct cxd_dvb_loss loss;
 };
 
 /* Must match Tvheadend's lmcs_enum_t (media_device_enum up to frontend_node). */
@@ -321,32 +325,6 @@ cxd_adapter_update_filters(struct cxd_dvb_adapter *a)
 	pthread_mutex_unlock(&a->lock);
 }
 
-static int
-cxd_pipe_write(int fd, const uint8_t *buf, size_t len)
-{
-	size_t done = 0;
-	int waits = 0;
-
-	while (done < len) {
-		ssize_t n = write(fd, buf + done, len - done);
-
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			if (errno == EAGAIN) {
-				if (++waits > 100)
-					return 0;	/* drop, never stall SPI */
-				usleep(1000);
-				continue;
-			}
-			return -1;
-		}
-		waits = 0;
-		done += (size_t)n;
-	}
-	return 0;
-}
-
 static void *
 cxd_ts_thread(void *arg)
 {
@@ -370,6 +348,7 @@ cxd_ts_thread(void *arg)
 		uint16_t pids[CXD_DVB_MAX_PIDS];
 		ssize_t len;
 		size_t outlen = 0;
+		uint64_t t0;
 
 		pthread_mutex_lock(&a->lock);
 		run = a->ts_run;
@@ -380,7 +359,10 @@ cxd_ts_thread(void *arg)
 		if (!run)
 			break;
 
+		t0 = cxd_dvb_now_us();
 		pthread_mutex_lock(&a->io_lock);
+		cxd_dvb_loss_max(&a->loss.ts_lock_wait_max_us,
+				 cxd_dvb_now_us() - t0);
 		if (!a->dev) {
 			int ret = cxd_dvb_open(&a->dev, a->spi_path,
 					       getenv(CXD2880_DVB_SPEED_ENV));
@@ -400,7 +382,8 @@ cxd_ts_thread(void *arg)
 		}
 
 		if (all) {
-			if (cxd_pipe_write(a->dvr_wr, in, (size_t)len) < 0)
+			if (cxd_dvb_pipe_write(a->dvr_wr, a->dvr_rd, in, (size_t)len,
+					       &a->loss) < 0)
 				break;
 			continue;
 		}
@@ -420,7 +403,8 @@ cxd_ts_thread(void *arg)
 			memcpy(out + outlen, in + i, CXD_DVB_TS_PKT);
 			outlen += CXD_DVB_TS_PKT;
 		}
-		if (outlen && cxd_pipe_write(a->dvr_wr, out, outlen) < 0)
+		if (outlen && cxd_dvb_pipe_write(a->dvr_wr, a->dvr_rd, out,
+						     outlen, &a->loss) < 0)
 			break;
 	}
 
@@ -1171,6 +1155,7 @@ cxd2880_dvb_monitor(int index, int full, char *name, size_t namelen,
 {
 	struct cxd_dvb_adapter *a;
 	const char *base;
+	uint64_t t0;
 	int ret;
 
 	if (!buf || len == 0)
@@ -1189,7 +1174,45 @@ cxd2880_dvb_monitor(int index, int full, char *name, size_t namelen,
 			       "freq_khz=0\nbw_mhz=0\n");
 		return ret < 0 || (size_t)ret >= len ? -ENOSPC : ret;
 	}
+	t0 = cxd_dvb_now_us();
 	ret = cxd2880_read_monitor_text(a->dev, full, buf, len);
+	cxd_dvb_loss_max(&a->loss.mon_hold_max_us, cxd_dvb_now_us() - t0);
 	pthread_mutex_unlock(&a->io_lock);
 	return ret;
+}
+
+/*
+ * cxd2880_dvb_ts_monitor - TS loss counters of /dev/dvb/adapter<index>.
+ *
+ * "key=value" lines: the tuner's TS buffer counters (overflow, max_backlog,
+ * SPI read errors; only while the adapter is open), the dvr pipe size and
+ * the blocks dropped because the pipe was full, and the maxima since the
+ * previous call (see cxd2880_dvb_loss.h). Like cxd2880_dvb_monitor() it
+ * never opens or wakes the tuner. Optional: a caller finds it with dlsym().
+ *
+ * Returns the text length, -ENODEV for an unknown adapter, -EINVAL or
+ * -ENOSPC.
+ */
+int
+cxd2880_dvb_ts_monitor(int index, char *buf, size_t len)
+{
+	struct cxd2880_ts_stats ts;
+	struct cxd_dvb_adapter *a;
+	int have_ts = 0, pipe_size = -1;
+
+	if (!buf || len == 0)
+		return -EINVAL;
+	a = cxd_adapter_by_index(index);
+	if (!a)
+		return -ENODEV;
+	pthread_mutex_lock(&a->io_lock);
+	if (a->dev && cxd2880_get_ts_stats(a->dev, &ts) == 0)
+		have_ts = 1;
+	pthread_mutex_unlock(&a->io_lock);
+	pthread_mutex_lock(&a->lock);
+	if (a->dvr_wr >= 0)
+		pipe_size = fcntl(a->dvr_wr, F_GETPIPE_SZ);
+	pthread_mutex_unlock(&a->lock);
+	return cxd_dvb_loss_text(&a->loss, have_ts ? &ts : NULL, pipe_size,
+				 buf, len);
 }

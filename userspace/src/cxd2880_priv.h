@@ -59,6 +59,8 @@ struct cxd2880_dev {
 	uint32_t ts_info_errors;
 	uint32_t ts_read_errors;
 	uint32_t ts_overflow;
+	uint32_t ts_overflow_events;
+	int ts_overflow_on;
 	uint32_t ts_underflow;
 	uint32_t ts_max_backlog;
 	/* Effective PID filter and its accounting. */
