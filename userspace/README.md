@@ -450,7 +450,7 @@ It returns `key=value` lines and never opens or wakes the tuner:
 | Key | Meaning |
 |---|---|
 | `pkts`, `starts` | packets read and stream starts (only while open) |
-| `overflow_events` | times the tuner TS buffer overflowed, i.e. lost packets (only while open) |
+| `overflow_events` | times the tuner TS buffer overflowed, i.e. lost packets (only while open). The flag stays set, so a second loss in the same stream does not show until the stream restarts |
 | `overflow`, `underflow`, `max_backlog` | buffer polls that saw each flag, and the deepest backlog in packets (only while open). The overflow flag stays set until the stream restarts, so `overflow` grows with every poll after the first loss: alert on `overflow_events` |
 | `info_err`, `read_err` | failed SPI reads of the buffer state and of TS blocks (only while open) |
 | `dvr_pipe_size` | dvr pipe capacity in bytes (only while the dvr is open) |
