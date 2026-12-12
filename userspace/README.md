@@ -357,6 +357,13 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
   while `spi1.0` (auxiliary SPI) saturated around 27 Mbit/s and overflowed on
   the same mux. The PID filter makes `spi1.0` usable for a handful of PIDs:
   T2 with PIDs 0/0x11/0x1000 passed 375 packets in 15 s with `overflow=0`
+- `libcxd2880-dvb.so` programs that filter with the PIDs Tvheadend asks for
+  when they fit the 16 slots, and keeps pass-all for the full TS or a longer
+  list. On `rpi251` a Rai 1 subscription on the 18.8 Mbit/s 602 MHz mux cut
+  the `spi0.0` transfer interrupts from about 1,740/s to 440/s; on `rpi244`
+  the 34.5 Mbit/s DVB-T2 mux had lost about a third of its packets on
+  `spi1.0` (22.6 Mbit/s arriving) with the whole mux read and filtered on
+  the host
 - DVB-T2 SNR is read after the sync state settles; `status` retries for up to
   one second and reports the same ballpark as the kernel CNR (30.9 dB vs
   31-33 dB)
