@@ -98,7 +98,8 @@ LIB_OBJS = $(BUILD)/libcxd2880.o $(SPI_OBJS) \
 	$(BUILD)/cxd2880_iqcap.o $(BUILD)/cxd2880_log.o \
 	$(BUILD)/cxd2880_recover.o $(BUILD)/cxd2880_plp.o \
 	$(BUILD)/cxd2880_monitor.o $(CORE_OBJS)
-DVB_OBJS = $(BUILD)/cxd2880_dvb.o $(BUILD)/cxd2880_dvb_speed.o
+DVB_OBJS = $(BUILD)/cxd2880_dvb.o $(BUILD)/cxd2880_dvb_speed.o \
+	$(BUILD)/cxd2880_dvb_pids.o
 
 CLI_SRCS = src/cxd2880_cli.c src/cli_parse.c src/cxd2880_scanout.c
 CLI = cxd2880
@@ -181,7 +182,8 @@ check: $(BUILD)/test_cli_parse $(BUILD)/test_psi $(BUILD)/test_scanout \
 	$(BUILD)/test_spidev_lock $(BUILD)/test_multidev \
 	$(BUILD)/test_bus_recover $(BUILD)/test_discover \
 	$(BUILD)/test_power $(BUILD)/test_plp $(BUILD)/test_monitor \
-	$(BUILD)/test_identify $(BUILD)/test_dvb_speed $(USB_TESTS)
+	$(BUILD)/test_identify $(BUILD)/test_dvb_speed \
+	$(BUILD)/test_dvb_pids $(USB_TESTS)
 	./$(BUILD)/test_cli_parse
 	./$(BUILD)/test_psi
 	./$(BUILD)/test_scanout
@@ -207,6 +209,7 @@ endif
 	./$(BUILD)/test_monitor
 	./$(BUILD)/test_identify
 	./$(BUILD)/test_dvb_speed
+	./$(BUILD)/test_dvb_pids
 	$(PYTHON) tests/hw/test_check_stream.py
 	$(PYTHON) tests/hw/test_scan_plps.py
 	$(CC) $(CFLAGS) $(CPPFLAGS) -fsyntax-only $(CORE_SRCS)
@@ -244,6 +247,7 @@ VALGRIND_TESTS = \
 	$(BUILD)/test_monitor \
 	$(BUILD)/test_identify \
 	$(BUILD)/test_dvb_speed \
+	$(BUILD)/test_dvb_pids \
 	$(USB_TESTS)
 
 VALGRIND ?= valgrind
@@ -316,6 +320,9 @@ $(BUILD)/test_identify: tests/test_identify.c $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^ $(USB_LDLIBS)
 
 $(BUILD)/test_dvb_speed: tests/test_dvb_speed.c src/cxd2880_dvb_speed.c | $(BUILD)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
+
+$(BUILD)/test_dvb_pids: tests/test_dvb_pids.c src/cxd2880_dvb_pids.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -o $@ $^
 
 $(BUILD)/test_ch347: tests/test_ch347.c $(SPI_OBJS) | $(BUILD)

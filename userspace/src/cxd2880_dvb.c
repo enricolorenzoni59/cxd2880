@@ -42,6 +42,7 @@
 #include <linux/dvb/frontend.h>
 
 #include "cxd2880.h"
+#include "cxd2880_dvb_pids.h"
 #include "cxd2880_dvb_speed.h"
 #ifdef CXD2880_HAVE_CH347
 #include "cxd2880_ch347.h"
@@ -93,6 +94,7 @@ struct cxd_dvb_adapter {
 	uint16_t pids[CXD_DVB_MAX_PIDS];
 	int npids;
 	int all_pids;
+	struct cxd_dvb_hw_pids hw_pids;	/* chip filter, under io_lock */
 
 	/* DVR pipe and the thread that fills it */
 	int dvr_rd;
@@ -386,11 +388,17 @@ cxd_ts_thread(void *arg)
 					       getenv(CXD2880_DVB_SPEED_ENV));
 			if (ret)
 				a->dev = NULL;
+			cxd_dvb_hw_pids_invalidate(&a->hw_pids);
 		}
-		if (a->dev)
+		if (a->dev) {
+			/* On failure the chip keeps its last filter and the
+			 * host filter below still applies; retried next read. */
+			cxd_dvb_hw_pids_apply(a->dev, &a->hw_pids, all, pids,
+					      (size_t)npids);
 			len = cxd2880_read_ts(a->dev, in, CXD_DVB_BUF, 100);
-		else
+		} else {
 			len = -1;
+		}
 		pthread_mutex_unlock(&a->io_lock);
 
 		if (len <= 0) {
@@ -525,8 +533,10 @@ cxd_adapter_tune(struct cxd_dvb_adapter *a, uint32_t freq_hz, uint32_t bw_hz,
 	ret = cxd_adapter_ensure_open(a);
 	if (!ret) {
 		ret = cxd2880_tune(a->dev, freq_hz, bw_hz, std, plp_id);
-		if (!ret)
-			cxd2880_clear_pid_filter(a->dev);
+		if (!ret && !cxd2880_clear_pid_filter(a->dev))
+			cxd_dvb_hw_pids_set_pass_all(&a->hw_pids);
+		else
+			cxd_dvb_hw_pids_invalidate(&a->hw_pids);
 	}
 	pthread_mutex_unlock(&a->io_lock);
 
