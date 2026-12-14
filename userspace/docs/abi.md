@@ -11,7 +11,8 @@ is versioned. It complements the API lifecycle in
 The stable ABI consists of:
 
 - the declarations in `include/cxd2880.h` (functions, enums, macros and the
-  caller-allocated structs `cxd2880_status` and `cxd2880_stats`), and
+  caller-allocated structs `cxd2880_status`, `cxd2880_stats` and
+  `cxd2880_ts_stats`), and
 - the exported dynamic symbols of the shared library, with `CXD2880_API_VERSION`
   as the source-level API version.
 
@@ -60,8 +61,9 @@ built against the previous library misbehave:
 - removing or renaming an exported function, or changing its signature;
 - changing the value or removing an enumerator;
 - changing the layout, field order or type of a caller-allocated struct;
-- **adding a field to `cxd2880_status` or `cxd2880_stats`** (the caller owns the
-  storage, so a new library would write past an old caller's struct);
+- **adding a field to `cxd2880_status`, `cxd2880_stats` or `cxd2880_ts_stats`**
+  (the caller owns the storage, so a new library would write past an old
+  caller's struct);
 - changing error semantics that callers rely on, for example the sign of a
   return value.
 
