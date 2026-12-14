@@ -390,7 +390,7 @@ cxd_ts_thread(void *arg)
 		}
 
 		if (all) {
-			if (cxd_dvb_pipe_write(a->dvr_wr, a->dvr_rd, in, (size_t)len,
+			if (cxd_dvb_pipe_write(a->dvr_wr, in, (size_t)len,
 					       &a->loss) < 0)
 				break;
 			continue;
@@ -411,8 +411,8 @@ cxd_ts_thread(void *arg)
 			memcpy(out + outlen, in + i, CXD_DVB_TS_PKT);
 			outlen += CXD_DVB_TS_PKT;
 		}
-		if (outlen && cxd_dvb_pipe_write(a->dvr_wr, a->dvr_rd, out,
-						     outlen, &a->loss) < 0)
+		if (outlen && cxd_dvb_pipe_write(a->dvr_wr, out, outlen,
+						     &a->loss) < 0)
 			break;
 	}
 

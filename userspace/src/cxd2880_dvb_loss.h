@@ -44,13 +44,14 @@ void cxd_dvb_loss_max(uint32_t *field, uint64_t value);
 /*
  * Write one block to the non-blocking dvr pipe @fd. While the pipe is full
  * it waits 1 ms at a time, at most 100 times, then drops the rest of the
- * block and counts it in @l. @rd_fd, the read end (or -1), gives the pipe's
- * fill level after the write.
+ * block and counts it in @l. The write end stays valid for the whole stream,
+ * so it also gives the pipe's fill level after the write; the read end does
+ * not (a consumer can duplicate it and close the original).
  *
  * Returns 0, also after a drop, or -1 with errno for any other write error
  * (EPIPE once the reader has closed).
  */
-int cxd_dvb_pipe_write(int fd, int rd_fd, const uint8_t *buf, size_t len,
+int cxd_dvb_pipe_write(int fd, const uint8_t *buf, size_t len,
 		       struct cxd_dvb_loss *l);
 
 /*

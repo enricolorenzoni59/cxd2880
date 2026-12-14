@@ -39,7 +39,7 @@ cxd_dvb_loss_max(uint32_t *field, uint64_t value)
 }
 
 int
-cxd_dvb_pipe_write(int fd, int rd_fd, const uint8_t *buf, size_t len,
+cxd_dvb_pipe_write(int fd, const uint8_t *buf, size_t len,
 		   struct cxd_dvb_loss *l)
 {
 	uint64_t start = cxd_dvb_now_us();
@@ -72,7 +72,7 @@ cxd_dvb_pipe_write(int fd, int rd_fd, const uint8_t *buf, size_t len,
 		done += (size_t)n;
 	}
 	cxd_dvb_loss_max(&l->dvr_write_max_us, cxd_dvb_now_us() - start);
-	if (rd_fd >= 0 && ioctl(rd_fd, FIONREAD, &queued) == 0 && queued > 0)
+	if (ioctl(fd, FIONREAD, &queued) == 0 && queued > 0)
 		cxd_dvb_loss_max(&l->dvr_fill_max, (uint64_t)queued);
 	return ret;
 }
