@@ -64,7 +64,7 @@ static void test_pipe_fits(void)
 	memset(&l, 0, sizeof(l));
 	memset(buf, 0x47, sizeof(buf));
 	CHECK(pipe2(p, O_NONBLOCK) == 0);
-	CHECK(cxd_dvb_pipe_write(p[1], p[0], buf, sizeof(buf), &l) == 0);
+	CHECK(cxd_dvb_pipe_write(p[1], buf, sizeof(buf), &l) == 0);
 	CHECK(l.dvr_drops == 0);
 	CHECK(l.dvr_drop_bytes == 0);
 	CHECK(l.dvr_fill_max == sizeof(buf));
@@ -87,14 +87,14 @@ static void test_pipe_full_drops(void)
 	CHECK(size > 0 && (size_t)size < len);
 
 	/* Nobody reads: whatever is left after the waits is dropped. */
-	CHECK(cxd_dvb_pipe_write(p[1], p[0], buf, len, &l) == 0);
+	CHECK(cxd_dvb_pipe_write(p[1], buf, len, &l) == 0);
 	CHECK(l.dvr_drops == 1);
 	CHECK(l.dvr_drop_bytes == len - (size_t)size);
 	CHECK(l.dvr_fill_max == (uint32_t)size);
 	/* about 100 waits of 1 ms before giving up */
 	CHECK(l.dvr_write_max_us >= 90000);
 
-	CHECK(cxd_dvb_pipe_write(p[1], p[0], buf, 188, &l) == 0);
+	CHECK(cxd_dvb_pipe_write(p[1], buf, 188, &l) == 0);
 	CHECK(l.dvr_drops == 2);
 	CHECK(l.dvr_drop_bytes == len - (size_t)size + 188);
 	free(buf);
@@ -113,9 +113,33 @@ static void test_pipe_closed_reader(void)
 	CHECK(pipe2(p, O_NONBLOCK) == 0);
 	close(p[0]);
 	signal(SIGPIPE, SIG_IGN);
-	CHECK(cxd_dvb_pipe_write(p[1], -1, buf, sizeof(buf), &l) < 0);
+	CHECK(cxd_dvb_pipe_write(p[1], buf, sizeof(buf), &l) < 0);
 	CHECK(errno == EPIPE);
 	CHECK(l.dvr_drops == 0);
+	close(p[1]);
+}
+
+static void test_fill_after_original_reader_closed(void)
+{
+	struct cxd_dvb_loss l;
+	uint8_t buf[188 * 10];
+	int p[2], dup_rd;
+
+	memset(&l, 0, sizeof(l));
+	memset(buf, 0x47, sizeof(buf));
+	CHECK(pipe2(p, O_NONBLOCK) == 0);
+	/*
+	 * net_dup() + net_close() leave the adapter's dvr_rd closed while the
+	 * stream continues through the duplicate. The fill level must still be
+	 * sampled from the stable write end.
+	 */
+	dup_rd = dup(p[0]);
+	CHECK(dup_rd >= 0);
+	close(p[0]);
+	CHECK(cxd_dvb_pipe_write(p[1], buf, sizeof(buf), &l) == 0);
+	CHECK(l.dvr_drops == 0);
+	CHECK(l.dvr_fill_max == sizeof(buf));
+	close(dup_rd);
 	close(p[1]);
 }
 
@@ -190,6 +214,7 @@ int main(void)
 	test_pipe_fits();
 	test_pipe_full_drops();
 	test_pipe_closed_reader();
+	test_fill_after_original_reader_closed();
 	test_text();
 	if (failures) {
 		fprintf(stderr, "%d failure(s)\n", failures);
