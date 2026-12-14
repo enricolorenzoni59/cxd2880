@@ -7,7 +7,7 @@
  * lose packets without an error anywhere:
  *
  *   - the tuner's buffer overflows when the TS thread does not read it in
- *     time (cxd2880_ts_stats.overflow_events; max_backlog shows how close
+ *     time (cxd2880_get_ts_overflow_events(); max_backlog shows how close
  *     it got);
  *   - the dvr pipe is full because the reader stopped reading, and after
  *     about 100 ms of waiting the TS thread drops the block rather than
@@ -56,13 +56,15 @@ int cxd_dvb_pipe_write(int fd, const uint8_t *buf, size_t len,
 
 /*
  * Format the loss counters as "key=value" lines: the tuner's TS buffer
- * counters from @ts (omitted when NULL, for an adapter that is not open),
- * @pipe_size (omitted when negative) and @l. Resets the maxima in @l.
+ * counters from @ts and the overflow-event count from
+ * cxd2880_get_ts_overflow_events() (both omitted when @ts is NULL, for an
+ * adapter that is not open), @pipe_size (omitted when negative) and @l.
+ * Resets the maxima in @l.
  *
  * Returns the text length, -EINVAL or -ENOSPC.
  */
 int cxd_dvb_loss_text(struct cxd_dvb_loss *l,
-		      const struct cxd2880_ts_stats *ts, int pipe_size,
-		      char *buf, size_t len);
+		      const struct cxd2880_ts_stats *ts, uint32_t overflow_events,
+		      int pipe_size, char *buf, size_t len);
 
 #endif /* CXD2880_DVB_LOSS_H */

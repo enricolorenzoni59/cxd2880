@@ -1208,6 +1208,7 @@ cxd2880_dvb_ts_monitor(int index, char *buf, size_t len)
 {
 	struct cxd2880_ts_stats ts;
 	struct cxd_dvb_adapter *a;
+	uint32_t overflow_events = 0;
 	int have_ts = 0, pipe_size = -1;
 
 	if (!buf || len == 0)
@@ -1216,13 +1217,14 @@ cxd2880_dvb_ts_monitor(int index, char *buf, size_t len)
 	if (!a)
 		return -ENODEV;
 	pthread_mutex_lock(&a->io_lock);
-	if (a->dev && cxd2880_get_ts_stats(a->dev, &ts) == 0)
+	if (a->dev && cxd2880_get_ts_stats(a->dev, &ts) == 0 &&
+	    cxd2880_get_ts_overflow_events(a->dev, &overflow_events) == 0)
 		have_ts = 1;
 	pthread_mutex_unlock(&a->io_lock);
 	pthread_mutex_lock(&a->lock);
 	if (a->dvr_wr >= 0)
 		pipe_size = fcntl(a->dvr_wr, F_GETPIPE_SZ);
 	pthread_mutex_unlock(&a->lock);
-	return cxd_dvb_loss_text(&a->loss, have_ts ? &ts : NULL, pipe_size,
-				 buf, len);
+	return cxd_dvb_loss_text(&a->loss, have_ts ? &ts : NULL,
+				 overflow_events, pipe_size, buf, len);
 }

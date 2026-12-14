@@ -157,17 +157,17 @@ static void test_text(void)
 	ts.info_errors = 3;
 	ts.read_errors = 4;
 	ts.overflow = 5;
-	ts.overflow_events = 2;
 	ts.underflow = 6;
 	ts.max_backlog = 1999;
 	l.dvr_drops = 7;
 	l.dvr_drop_bytes = 7 * 188;
 	l.dvr_fill_max = 65536;
+	uint32_t overflow_events = 2;
 	l.dvr_write_max_us = 101000;
 	l.ts_lock_wait_max_us = 250;
 	l.mon_hold_max_us = 4200;
 
-	n = cxd_dvb_loss_text(&l, &ts, 1048576, buf, sizeof(buf));
+	n = cxd_dvb_loss_text(&l, &ts, overflow_events, 1048576, buf, sizeof(buf));
 	CHECK(n > 0 && (size_t)n == strlen(buf));
 	CHECK(field(buf, "pkts") == 1234);
 	CHECK(field(buf, "starts") == 2);
@@ -195,7 +195,7 @@ static void test_text(void)
 	CHECK(l.dvr_drop_bytes == 7 * 188);
 
 	/* A closed adapter has no TS counters. */
-	n = cxd_dvb_loss_text(&l, NULL, -1, buf, sizeof(buf));
+	n = cxd_dvb_loss_text(&l, NULL, 0, -1, buf, sizeof(buf));
 	CHECK(n > 0);
 	CHECK(field(buf, "pkts") == -1);
 	CHECK(field(buf, "overflow") == -1);
@@ -203,9 +203,9 @@ static void test_text(void)
 	CHECK(field(buf, "dvr_pipe_size") == -1);
 	CHECK(field(buf, "dvr_drops") == 7);
 
-	CHECK(cxd_dvb_loss_text(&l, &ts, 1, buf, 16) == -ENOSPC);
-	CHECK(cxd_dvb_loss_text(NULL, &ts, 1, buf, sizeof(buf)) == -EINVAL);
-	CHECK(cxd_dvb_loss_text(&l, &ts, 1, NULL, 0) == -EINVAL);
+	CHECK(cxd_dvb_loss_text(&l, &ts, overflow_events, 1, buf, 16) == -ENOSPC);
+	CHECK(cxd_dvb_loss_text(NULL, &ts, overflow_events, 1, buf, sizeof(buf)) == -EINVAL);
+	CHECK(cxd_dvb_loss_text(&l, &ts, overflow_events, 1, NULL, 0) == -EINVAL);
 }
 
 int main(void)

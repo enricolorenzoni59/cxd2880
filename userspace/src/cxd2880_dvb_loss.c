@@ -85,7 +85,7 @@ take_max(uint32_t *field)
 
 int
 cxd_dvb_loss_text(struct cxd_dvb_loss *l, const struct cxd2880_ts_stats *ts,
-		  int pipe_size, char *buf, size_t len)
+		  uint32_t overflow_events, int pipe_size, char *buf, size_t len)
 {
 	size_t off = 0;
 	int n;
@@ -106,7 +106,7 @@ cxd_dvb_loss_text(struct cxd_dvb_loss *l, const struct cxd2880_ts_stats *ts,
 		    "max_backlog=%u\n",
 		    (unsigned long long)ts->packets, ts->starts,
 		    ts->info_errors, ts->read_errors, ts->overflow,
-		    ts->overflow_events, ts->underflow, ts->max_backlog);
+		    overflow_events, ts->underflow, ts->max_backlog);
 	if (pipe_size >= 0)
 		PUT("dvr_pipe_size=%d\n", pipe_size);
 	PUT("dvr_drops=%llu\ndvr_drop_bytes=%llu\n",

@@ -1597,9 +1597,17 @@ int cxd2880_get_ts_stats(struct cxd2880_dev *dev,
 	stats->info_errors = dev->ts_info_errors;
 	stats->read_errors = dev->ts_read_errors;
 	stats->overflow = dev->ts_overflow;
-	stats->overflow_events = dev->ts_overflow_events;
 	stats->underflow = dev->ts_underflow;
 	stats->max_backlog = dev->ts_max_backlog;
+	return 0;
+}
+
+int cxd2880_get_ts_overflow_events(struct cxd2880_dev *dev, uint32_t *events)
+{
+	if (!dev || !events)
+		return -EINVAL;
+
+	*events = dev->ts_overflow_events;
 	return 0;
 }
 
