@@ -71,12 +71,18 @@ int main(void)
 	static const u8 script[] = { 0, 0x10, 0x10, 0x10, 0, 0x10, 0x10, 0x08 };
 	struct cxd2880_dev dev;
 	struct cxd2880_ts_stats st;
+	uint32_t events = 0;
+
+	/* Caller-allocated ABI: appending a field here would break old binaries. */
+	_Static_assert(sizeof(struct cxd2880_ts_stats) == 40,
+		       "cxd2880_ts_stats layout is part of the ABI");
 
 	init_dev(&dev);
 	poll_all(&dev, script, sizeof(script));
 	CHECK(cxd2880_get_ts_stats(&dev, &st) == 0);
+	CHECK(cxd2880_get_ts_overflow_events(&dev, &events) == 0);
 	CHECK(st.overflow == 5);
-	CHECK(st.overflow_events == 2);
+	CHECK(events == 2);
 	CHECK(st.underflow == 1);
 
 	/*
@@ -90,8 +96,9 @@ int main(void)
 		poll_all(&dev, again, sizeof(again));
 	}
 	CHECK(cxd2880_get_ts_stats(&dev, &st) == 0);
+	CHECK(cxd2880_get_ts_overflow_events(&dev, &events) == 0);
 	CHECK(st.overflow == 2);
-	CHECK(st.overflow_events == 1);
+	CHECK(events == 1);
 
 	if (failures) {
 		fprintf(stderr, "%d failures\n", failures);
