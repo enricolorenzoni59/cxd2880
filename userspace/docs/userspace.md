@@ -342,10 +342,35 @@ Linux `.deb`; see [packaging/README.md](../packaging/README.md).
 
 `cxd2880_read_ts()` copies whole 188-byte packets only. A request is capped by
 the caller's buffer, by `CXD2880_MAX_TS_PKT` (1000 packets, 188 kB) and by the
-spidev buffer size reported by `SPI_IOC_WR_BUFSIZ`; the library asks the kernel
-for 256 KiB and falls back to 4 KiB, so the ceiling is discovered at open time
-rather than assumed. The demo CLI reads in 188,000-byte blocks with a 100 ms
-poll timeout; the library polls the backlog every 5 ms.
+spidev transfer size. At open the library asks the kernel for 256 KiB with
+`SPI_IOC_WR_BUFSIZ`; where that ioctl is missing (Raspberry Pi 6.18, for
+example) it reads `/sys/module/spidev/parameters/bufsiz` instead of assuming
+4 KiB. The default is still 4 KiB, i.e. 21 packets per SPI transfer. When the
+status poll reports a backlog larger than one transfer, `cxd2880_read_ts()`
+drains all of it up to the caller's buffer in consecutive blocks under that
+single poll; the demo CLI reads in 188,000-byte blocks with a 100 ms poll
+timeout.
+
+The tuner's TS FIFO holds about 1100 packets, which is only ~68 ms at
+24.7 Mbit/s. A stall longer than that in the reader thread loses packets: an
+injected 60 ms stall left the backlog at 995 packets with no loss, an 80 ms
+one overflowed. On that board `spi0.0` reaches ~48 Mbit/s while `spi1.0`
+(auxiliary SPI) tops out at ~30 Mbit/s, so a 24.7 Mbit/s mux on `spi1.0`
+already uses 83% of the bus. Under eight CPU load generators and continuous
+`fsync` on the SD card, a normal-priority reader overflowed in less than a
+minute.
+
+The reader therefore asks for `SCHED_FIFO` priority 10: the CLI does it by
+default (`--no-rt` disables it; without CAP_SYS_NICE it prints a warning and
+continues at normal priority) and the DVB shim's TS thread does the same
+(`CXD2880_DVB_RT_PRIO` overrides the priority, `0`/`off` disables it; the
+container needs `SYS_NICE` or an `rtprio` limit for it to take effect). The
+CLI also prints `--stats` and `--stats-json` from a separate thread, so a
+blocked log cannot stop the SPI reads, and enlarges its stdout pipe to 1 MiB
+(best effort) to absorb a pause in a downstream validator. The DVB shim bounds
+its wait on a full dvr pipe to `CXD_DVB_PIPE_WAITS` (5 ms), well below the
+FIFO, and drops the block instead of starving the tuner. External `chrt -f 10`
+still works for processes that set the policy themselves.
 
 Measured on rpi251 at 594 MHz (24.7 Mbit/s) and rpi244 at 626 MHz (DVB-T2,
 36.0 Mbit/s):
@@ -360,8 +385,10 @@ with a peak backlog of 732 packets. The 10-minute DVB-T2 run at 36.0 Mbit/s
 also stayed at zero errors with a peak backlog of 833. On that board `spi0.0`
 sustained 36 Mbit/s while `spi1.0` (auxiliary SPI) saturated near 27 Mbit/s;
 use the main SPI controller for full-mux captures, or a PID filter on the
-auxiliary one. `chrt -f 10` was used on both ends of the soak pipeline so a
-scheduling hiccup in the validator cannot starve the reader.
+auxiliary one. A 300 s soak at 594 MHz on `spi1.0` under the same load (eight
+`yes` processes plus a 64 MiB `fsync` loop), with `--stats` written to the SD
+card, read 4,934,601 packets at 24.74 Mbit/s with `sync=0`, `cc=0`,
+`overflow=0` and `max_backlog=286`.
 
 ## Limitations
 
