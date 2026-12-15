@@ -2,7 +2,7 @@
 
 DTC ?= dtc
 OVERLAY_DIR ?= /boot/firmware/overlays
-OVERLAYS := tv-hat-spi0 tv-hat-spi1
+OVERLAYS := tv-hat-spi0 tv-hat-spi1 tv-hat-spi6 spi6-dma
 
 .PHONY: all install clean
 
