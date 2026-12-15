@@ -28,13 +28,16 @@ static int failures;
 } while (0)
 
 #define TGT_COUNT 2
-#define MAX_SEQ 128
+#define MAX_SEQ 1300
 
 static u8 fake_mem[TGT_COUNT][256][256];
 static int fake_bank[TGT_COUNT];
 static int fake_fail;
 static int fake_info_fail;
 static int fake_read_fail;
+static int fake_status_calls;
+static int fake_data_calls;
+static size_t fake_data_pkts[8];
 
 static uint16_t seq[MAX_SEQ];
 static size_t seq_len;
@@ -52,6 +55,9 @@ static void fake_reset(void)
 	fake_fail = 0;
 	fake_info_fail = 0;
 	fake_read_fail = 0;
+	fake_status_calls = 0;
+	fake_data_calls = 0;
+	memset(fake_data_pkts, 0, sizeof(fake_data_pkts));
 	seq_len = 0;
 	seq_pos = 0;
 }
@@ -120,6 +126,7 @@ static int fake_spi_write_read(struct cxd2880_spi *spi, const u8 *tx,
 	if (tx_size == 1 && tx[0] == 0x20) {
 		size_t left = seq_len - seq_pos;
 
+		fake_status_calls++;
 		if (rx_size < 2)
 			return -EINVAL;
 		rx[0] = (u8)((left >> 8) & 0x07);
@@ -130,6 +137,9 @@ static int fake_spi_write_read(struct cxd2880_spi *spi, const u8 *tx,
 		size_t want = ((size_t)tx[1] << 8) | tx[2];
 		size_t i, n = rx_size / 188;
 
+		if (fake_data_calls < 8)
+			fake_data_pkts[fake_data_calls] = want;
+		fake_data_calls++;
 		if (n > want)
 			n = want;
 		if (n > seq_len - seq_pos)
@@ -457,6 +467,140 @@ static void check_transfer_errors(void)
 	CHECK(dev.bus_error == -EIO);
 }
 
+/*
+ * The spidev buffer is 4 KiB on kernels without SPI_IOC_WR_BUFSIZ, which is
+ * 21 packets per transfer. A backlog larger than that must still drain in one
+ * call: one status poll, then consecutive transfer-sized blocks.
+ */
+static void check_drain_blocks(void)
+{
+	struct cxd2880_dev dev;
+	struct cxd2880_ts_stats st;
+	u8 buf[100 * 188];
+	ssize_t n;
+	size_t i;
+
+	fake_reset();
+	init_dev(&dev);
+	dev.sp.max_xfer = 4096;
+	for (i = 0; i < 50; i++)
+		seq[i] = (uint16_t)(0x100 + i);
+	seq_len = 50;
+	seq_pos = 0;
+
+	n = cxd2880_read_ts(&dev, buf, sizeof(buf), 0);
+	CHECK(n == (ssize_t)(50 * 188));
+	CHECK(seq_pos == 50);
+	CHECK(fake_status_calls == 1);
+	CHECK(fake_data_calls == 3);
+	CHECK(fake_data_pkts[0] == 21);
+	CHECK(fake_data_pkts[1] == 21);
+	CHECK(fake_data_pkts[2] == 8);
+	for (i = 0; i < 50; i++) {
+		uint16_t pid = (uint16_t)(((buf[i * 188 + 1] & 0x1f) << 8) |
+					  buf[i * 188 + 2]);
+
+		CHECK(pid == (uint16_t)(0x100 + i));
+	}
+	CHECK(cxd2880_get_ts_stats(&dev, &st) == 0);
+	CHECK(st.packets == 50);
+	CHECK(st.bytes == 50 * 188);
+	CHECK(st.max_backlog == 50);
+}
+
+static void check_drain_budget(void)
+{
+	struct cxd2880_dev dev;
+	u8 buf[100 * 188];
+	ssize_t n;
+	size_t i;
+
+	fake_reset();
+	init_dev(&dev);
+	dev.sp.max_xfer = 4096;
+	for (i = 0; i < 50; i++)
+		seq[i] = (uint16_t)(0x100 + i);
+	seq_len = 50;
+	seq_pos = 0;
+
+	/* The caller's buffer caps the drain, not the transfer size. */
+	n = cxd2880_read_ts(&dev, buf, 30 * 188, 0);
+	CHECK(n == (ssize_t)(30 * 188));
+	CHECK(seq_pos == 30);
+	CHECK(fake_status_calls == 1);
+	CHECK(fake_data_calls == 2);
+	CHECK(fake_data_pkts[0] == 21);
+	CHECK(fake_data_pkts[1] == 9);
+
+	n = cxd2880_read_ts(&dev, buf, 30 * 188, 0);
+	CHECK(n == (ssize_t)(20 * 188));
+	CHECK(seq_pos == 50);
+	CHECK(fake_status_calls == 2);
+	CHECK(fake_data_calls == 3);
+	CHECK(fake_data_pkts[2] == 20);
+}
+
+static void check_drain_filtered(void)
+{
+	struct cxd2880_dev dev;
+	struct cxd2880_pid_stats st;
+	uint16_t pids[20];
+	u8 buf[100 * 188];
+	ssize_t n;
+	size_t i;
+
+	fake_reset();
+	init_dev(&dev);
+	dev.sp.max_xfer = 4096;
+
+	fill_pids(pids, 20, 0x100);
+	CHECK(cxd2880_set_pid_filter(&dev, pids, 20, 0) == 0);
+	for (i = 0; i < 50; i++)
+		seq[i] = (i % 2 == 0) ? (uint16_t)(0x100 + (i / 2) % 20) :
+					(uint16_t)(0x300 + i);
+	seq_len = 50;
+	seq_pos = 0;
+
+	n = cxd2880_read_ts(&dev, buf, sizeof(buf), 0);
+	CHECK(n == (ssize_t)(25 * 188));
+	CHECK(seq_pos == 50);
+	CHECK(fake_status_calls == 1);
+	CHECK(fake_data_calls == 3);
+	for (i = 0; i < 25; i++) {
+		uint16_t pid = (uint16_t)(((buf[i * 188 + 1] & 0x1f) << 8) |
+					  buf[i * 188 + 2]);
+
+		CHECK(pid == (uint16_t)(0x100 + i % 20));
+	}
+	CHECK(cxd2880_get_pid_stats(&dev, &st) == 0);
+	CHECK(st.total_packets == 25);
+	CHECK(st.dropped_packets == 25);
+}
+
+static void check_drain_packet_cap(void)
+{
+	struct cxd2880_dev dev;
+	static u8 buf[1200 * 188];
+	ssize_t n;
+	size_t i;
+
+	fake_reset();
+	init_dev(&dev);
+	dev.sp.max_xfer = 1u << 18;
+	for (i = 0; i < 1200; i++)
+		seq[i] = (uint16_t)(i & 0x1fff);
+	seq_len = 1200;
+	seq_pos = 0;
+
+	/* CXD2880_MAX_TS_PKT still caps one call at 1000 packets. */
+	n = cxd2880_read_ts(&dev, buf, sizeof(buf), 0);
+	CHECK(n == (ssize_t)(1000 * 188));
+	CHECK(seq_pos == 1000);
+	CHECK(fake_status_calls == 1);
+	CHECK(fake_data_calls == 1);
+	CHECK(fake_data_pkts[0] == 1000);
+}
+
 int main(void)
 {
 	check_software_positive();
@@ -466,6 +610,10 @@ int main(void)
 	check_limits();
 	check_cancel();
 	check_transfer_errors();
+	check_drain_blocks();
+	check_drain_budget();
+	check_drain_filtered();
+	check_drain_packet_cap();
 
 	if (failures) {
 		fprintf(stderr, "%d failures\n", failures);

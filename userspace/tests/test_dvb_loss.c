@@ -91,8 +91,12 @@ static void test_pipe_full_drops(void)
 	CHECK(l.dvr_drops == 1);
 	CHECK(l.dvr_drop_bytes == len - (size_t)size);
 	CHECK(l.dvr_fill_max == (uint32_t)size);
-	/* about 100 waits of 1 ms before giving up */
-	CHECK(l.dvr_write_max_us >= 90000);
+	/*
+	 * A short wait before dropping, well under the tuner's ~68 ms FIFO
+	 * at 24.7 Mbit/s, so a full dvr pipe cannot cause chip-level loss.
+	 */
+	CHECK(l.dvr_write_max_us >= 3000);
+	CHECK(l.dvr_write_max_us < 80000);
 
 	CHECK(cxd_dvb_pipe_write(p[1], buf, 188, &l) == 0);
 	CHECK(l.dvr_drops == 2);
