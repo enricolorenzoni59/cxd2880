@@ -11,6 +11,11 @@
 #define CXD2880_SPI_RETRY_BACKOFF_MS 2
 #define CXD2880_SPI_RETRY_BACKOFF_MAX_MS 20
 
+/* Largest single spidev transfer the library asks for or trusts. */
+#define CXD2880_SPIDEV_MAX_BUFSIZ (1U << 18)
+#define CXD2880_SPIDEV_MIN_BUFSIZ 4096U
+#define CXD2880_SPIDEV_PKT 188U
+
 #ifdef CXD2880_HAVE_CH347
 struct cxd2880_ch347;
 #endif
@@ -50,6 +55,15 @@ int cxd2880_spi_retry_decision(int err, unsigned int attempt,
  */
 int cxd2880_spidev_trylock(int fd);
 int cxd2880_spidev_unlock(int fd);
+
+/*
+ * cxd2880_spidev_bufsiz_file - read a spidev bufsiz value from a sysfs file.
+ *
+ * Returns the transfer ceiling from @path clamped to
+ * CXD2880_SPIDEV_MAX_BUFSIZ, or CXD2880_SPIDEV_MIN_BUFSIZ when the file is
+ * missing or the value is not a usable transfer size (at least one packet).
+ */
+unsigned int cxd2880_spidev_bufsiz_file(const char *path);
 
 int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 			u32 speed_hz);

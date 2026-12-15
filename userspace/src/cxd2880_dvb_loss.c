@@ -15,8 +15,6 @@
 #include "cxd2880.h"
 #include "cxd2880_dvb_loss.h"
 
-#define CXD_DVB_PIPE_WAITS	100	/* 1 ms each */
-
 uint64_t
 cxd_dvb_now_us(void)
 {

@@ -24,10 +24,12 @@
 #include "cxd2880_checkpoint.h"
 #include "cxd2880_diag.h"
 #include "cxd2880_iqcap.h"
+#include "cxd2880_rt.h"
 #include "cxd2880_scanout.h"
 #include "cxd2880_stats.h"
 #include "cxd2880_tscfg.h"
 #include "cli_parse.h"
+#include "cli_runtime.h"
 
 #define DEFAULT_BW_HZ 8000000U
 #define DEFAULT_SPEED_HZ 50000000U
@@ -91,6 +93,7 @@ static void usage(FILE *f)
 "  -n, --packets N        stop after N TS packets\n"
 "      --stats            print status to stderr every second\n"
 "      --stats-json       emit live diagnostic JSON on stderr\n"
+"      --no-rt            do not request real-time streaming priority\n"
 "      --check            tune and report, do not stream\n"
 "      --log-level L      library diagnostics: none|error|warn|info|debug\n"
 "      --scan             list the CXD2880 tuners on the SPI buses\n"
@@ -216,18 +219,21 @@ static void print_ts_stats(struct cxd2880_dev *dev)
 		st.info_errors, st.read_errors, st.max_backlog);
 }
 
-static void print_live_json(struct cxd2880_dev *dev, uint64_t timestamp_ms)
+static int format_live_json(struct cxd2880_dev *dev, uint64_t timestamp_ms,
+			    char *line, size_t line_len)
 {
 	struct cxd2880_stats stats;
 	struct cxd2880_ts_stats ts;
 	char diagnostics[4096];
+	int n;
 
 	if (cxd2880_get_stats(dev, &stats) ||
 	    cxd2880_stats_format_json(&stats, diagnostics, sizeof(diagnostics)) ||
 	    cxd2880_get_ts_stats(dev, &ts))
-		return;
+		return -1;
 	diagnostics[strcspn(diagnostics, "\n")] = 0;
-	fprintf(stderr, "{\"event\":\"diagnostics\",\"time_ms\":%llu,"
+	n = snprintf(line, line_len,
+		"{\"event\":\"diagnostics\",\"time_ms\":%llu,"
 		"\"rf\":%s,\"ts\":{\"packets\":%llu,\"bytes\":%llu,"
 		"\"overflow\":%u,\"underflow\":%u,\"info_errors\":%u,"
 		"\"read_errors\":%u,\"max_backlog\":%u}}\n",
@@ -235,6 +241,7 @@ static void print_live_json(struct cxd2880_dev *dev, uint64_t timestamp_ms)
 		(unsigned long long)ts.packets, (unsigned long long)ts.bytes,
 		ts.overflow, ts.underflow, ts.info_errors, ts.read_errors,
 		ts.max_backlog);
+	return n < 0 || (size_t)n >= line_len ? -1 : 0;
 }
 
 static void print_pid_stats(struct cxd2880_dev *dev)
@@ -2771,6 +2778,7 @@ int main(int argc, char **argv)
 		{ "packets", required_argument, NULL, 'n' },
 		{ "stats", no_argument, NULL, 5 },
 		{ "stats-json", no_argument, NULL, 10 },
+		{ "no-rt", no_argument, NULL, 11 },
 		{ "check", no_argument, NULL, 6 },
 		{ "scan", no_argument, NULL, 7 },
 		{ "probe", no_argument, NULL, 8 },
@@ -2790,7 +2798,7 @@ int main(int argc, char **argv)
 	long seconds = 0;
 	long long packets = 0;
 	int check = 0, scan = 0, probe = 0, stats = 0, quiet = 0;
-	int negative = 0, stats_json = 0;
+	int negative = 0, stats_json = 0, no_rt = 0;
 	uint16_t pids[CXD2880_TS_SW_PIDS_MAX];
 	size_t pid_count = 0;
 	struct cxd2880_dev *dev = NULL;
@@ -2897,6 +2905,9 @@ int main(int argc, char **argv)
 			break;
 		case 10:
 			stats_json = 1;
+			break;
+		case 11:
+			no_rt = 1;
 			break;
 		case 9: {
 			enum cxd2880_log_level level;
@@ -3010,15 +3021,37 @@ int main(int argc, char **argv)
 	/* wait_for_lock() returns 1 on success; from here ret is the stream error. */
 	ret = 0;
 
+	/*
+	 * The tuner buffer holds only ~1100 packets (~68 ms at 24.7 Mbit/s).
+	 * A normal-priority reader loses TS on any longer system stall, so
+	 * ask for SCHED_FIFO; without the privilege keep going and say why.
+	 */
+	if (!no_rt) {
+		int rt = cxd2880_rt_self(10);
+
+		if (rt && rt != -ENOTSUP && !quiet)
+			fprintf(stderr,
+				"cxd2880: real-time scheduling unavailable (%s); a stall over 60 ms can drop TS, use chrt -f 10 or run as root\n",
+				cxd2880_strerror(rt));
+	}
+	/* Absorb a pause in the consumer before the read loop blocks on it. */
+	cxd2880_cli_enlarge_pipe(STDOUT_FILENO, 1 << 20);
+
 	{
 		uint8_t *buf = malloc(188 * 1000);
 		uint64_t deadline = 0, last_status = now_ms(), last_json = 0;
 		long long total = 0;
+		struct cxd2880_cli_stats_writer writer;
+		int writer_on = 0;
+		char line[CXD2880_CLI_STATS_LINE];
 
 		if (!buf) {
 			ret = -ENOMEM;
 			goto fail;
 		}
+		if ((stats || stats_json) &&
+		    cxd2880_cli_stats_writer_init(&writer, STDERR_FILENO) == 0)
+			writer_on = 1;
 		if (seconds > 0)
 			deadline = now_ms() + (uint64_t)seconds * 1000;
 
@@ -3033,7 +3066,14 @@ int main(int argc, char **argv)
 
 			if (stats_json && now_ms() - last_json >= STATUS_INTERVAL_MS) {
 				last_json = now_ms();
-				print_live_json(dev, last_json);
+				if (format_live_json(dev, last_json, line,
+						     sizeof(line)) == 0) {
+					if (writer_on)
+						cxd2880_cli_stats_writer_post(
+							&writer, line);
+					else
+						fputs(line, stderr);
+				}
 			}
 
 			n = cxd2880_read_ts(dev, buf, 188 * 1000, 100);
@@ -3066,18 +3106,25 @@ int main(int argc, char **argv)
 				last_status = now_ms();
 				if (cxd2880_read_status(dev, &st) == 0) {
 					if (st.snr_mdb >= 0)
-						fprintf(stderr,
-							"pkts=%lld lock=%d snr=%.1fdB\n",
-							total, st.has_lock,
-							st.snr_mdb / 1000.0);
+						snprintf(line, sizeof(line),
+							 "pkts=%lld lock=%d snr=%.1fdB\n",
+							 total, st.has_lock,
+							 st.snr_mdb / 1000.0);
 					else
-						fprintf(stderr,
-							"pkts=%lld lock=%d snr=n/a\n",
-							total, st.has_lock);
+						snprintf(line, sizeof(line),
+							 "pkts=%lld lock=%d snr=n/a\n",
+							 total, st.has_lock);
+					if (writer_on)
+						cxd2880_cli_stats_writer_post(
+							&writer, line);
+					else
+						fputs(line, stderr);
 				}
 			}
 		}
 
+		if (writer_on)
+			cxd2880_cli_stats_writer_stop(&writer);
 		free(buf);
 		if (!quiet && ret == 0) {
 			fprintf(stderr, "cxd2880: %lld packets, %s\n", total,

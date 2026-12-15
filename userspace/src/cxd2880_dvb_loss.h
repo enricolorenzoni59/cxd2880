@@ -10,8 +10,9 @@
  *     time (cxd2880_get_ts_overflow_events(); max_backlog shows how close
  *     it got);
  *   - the dvr pipe is full because the reader stopped reading, and after
- *     about 100 ms of waiting the TS thread drops the block rather than
- *     stall the SPI reads.
+ *     a few milliseconds (CXD_DVB_PIPE_WAITS) of waiting the TS thread drops
+ *     the block rather than stall the SPI reads long enough to overflow the
+ *     tuner's own ~68 ms buffer.
  *
  * struct cxd_dvb_loss counts the drops and keeps the maxima that explain
  * them: how full the pipe got, how long a pipe write took, how long the TS
@@ -25,6 +26,13 @@
 #include <stdint.h>
 
 struct cxd2880_ts_stats;
+
+/*
+ * Maximum 1 ms waits while the dvr pipe is full. Must stay well below the
+ * tuner TS FIFO (~1100 packets, ~68 ms at 24.7 Mbit/s): while the TS thread
+ * waits here it is not draining the chip.
+ */
+#define CXD_DVB_PIPE_WAITS	5
 
 struct cxd_dvb_loss {
 	uint64_t dvr_drops;		/* blocks dropped, pipe full (total) */
@@ -43,10 +51,10 @@ void cxd_dvb_loss_max(uint32_t *field, uint64_t value);
 
 /*
  * Write one block to the non-blocking dvr pipe @fd. While the pipe is full
- * it waits 1 ms at a time, at most 100 times, then drops the rest of the
- * block and counts it in @l. The write end stays valid for the whole stream,
- * so it also gives the pipe's fill level after the write; the read end does
- * not (a consumer can duplicate it and close the original).
+ * it waits 1 ms at a time, at most CXD_DVB_PIPE_WAITS times, then drops the
+ * rest of the block and counts it in @l. The write end stays valid for the
+ * whole stream, so it also gives the pipe's fill level after the write; the
+ * read end does not (a consumer can duplicate it and close the original).
  *
  * Returns 0, also after a drop, or -1 with errno for any other write error
  * (EPIPE once the reader has closed).

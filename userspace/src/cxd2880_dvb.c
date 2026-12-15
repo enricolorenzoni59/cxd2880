@@ -45,6 +45,7 @@
 #include "cxd2880_dvb_loss.h"
 #include "cxd2880_dvb_pids.h"
 #include "cxd2880_dvb_speed.h"
+#include "cxd2880_rt.h"
 #ifdef CXD2880_HAVE_CH347
 #include "cxd2880_ch347.h"
 #endif
@@ -57,6 +58,8 @@
 #define CXD_DVB_TS_PKT		188
 #define CXD_DVB_BUF		(188 * 1000)
 #define CXD_DVB_SCAN_MS		30000
+#define CXD_DVB_RT_ENV		"CXD2880_DVB_RT_PRIO"
+#define CXD_DVB_RT_PRIO_DEFAULT	10
 
 #ifndef DTV_DVBT2_PLP_ID
 #define DTV_DVBT2_PLP_ID DTV_DVBT2_PLP_ID_LEGACY
@@ -345,6 +348,21 @@ cxd_ts_thread(void *arg)
 	sigemptyset(&sigpipe);
 	sigaddset(&sigpipe, SIGPIPE);
 	pthread_sigmask(SIG_BLOCK, &sigpipe, NULL);
+
+	/*
+	 * The tuner buffer is ~1100 packets (~68 ms at 24.7 Mbit/s): a
+	 * normal-priority reader loses TS on a longer system stall. Ask for
+	 * SCHED_FIFO, best effort; the container needs SYS_NICE/rtprio for it
+	 * to take effect. CXD2880_DVB_RT_PRIO=0/off disables the request.
+	 */
+	{
+		int prio = cxd2880_rt_priority_parse(getenv(CXD_DVB_RT_ENV));
+
+		if (prio < 0)
+			prio = CXD_DVB_RT_PRIO_DEFAULT;
+		if (prio > 0)
+			cxd2880_rt_self(prio);
+	}
 
 	in = malloc(CXD_DVB_BUF);
 	out = malloc(CXD_DVB_BUF);

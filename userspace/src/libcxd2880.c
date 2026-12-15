@@ -1568,7 +1568,7 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 
 	for (;;) {
 		unsigned int pkts = 0;
-		unsigned int want;
+		unsigned int budget, cap, got, remaining;
 
 		if (cxd2880_cancel_requested(dev))
 			return -ECANCELED;
@@ -1578,31 +1578,56 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 			return ret;
 
 		if (pkts > 0) {
-			want = (unsigned int)(buflen / 188);
-			if (want > pkts)
-				want = pkts;
-			if (want > CXD2880_MAX_TS_PKT)
-				want = CXD2880_MAX_TS_PKT;
-			if (want > dev->sp.max_xfer / 188)
-				want = dev->sp.max_xfer / 188;
-			if (want == 0)
+			budget = (unsigned int)(buflen / 188);
+			if (budget > CXD2880_MAX_TS_PKT)
+				budget = CXD2880_MAX_TS_PKT;
+			if (budget > pkts)
+				budget = pkts;
+			if (budget == 0)
 				return -ENOSPC;
 
-			ret = cxd2880_read_ts_block(dev, buf, want);
-			if (ret)
-				return ret;
-			want = (unsigned int)cxd2880_filter_ts_block(dev, buf,
-								     want);
-			if (want == 0) {
+			/*
+			 * One transfer can hold less than the caller's buffer
+			 * (spidev is 4 KiB on kernels without the BUFSIZ
+			 * ioctl). Drain what the chip reported in
+			 * transfer-sized blocks under the single status poll:
+			 * the caller sees the whole backlog at once instead of
+			 * paying a status poll per block.
+			 */
+			cap = CXD2880_MAX_TS_PKT;
+			if (cap > dev->sp.max_xfer / 188)
+				cap = dev->sp.max_xfer / 188;
+			if (cap == 0)
+				return -ENOSPC;
+
+			got = 0;
+			remaining = budget;
+			while (remaining > 0) {
+				unsigned int want = remaining < cap ?
+						    remaining : cap;
+				size_t kept;
+
+				ret = cxd2880_read_ts_block(dev,
+							    buf + got * 188,
+							    want);
+				if (ret)
+					return ret;
+				kept = cxd2880_filter_ts_block(dev,
+							       buf + got * 188,
+							       want);
+				got += (unsigned int)kept;
+				remaining -= want;
+			}
+			if (got == 0) {
 				/* Everything was filtered out on the host. */
 				if (timeout_ms == 0 ||
 				    cxd2880_now_ms() >= deadline)
 					return 0;
 				continue;
 			}
-			dev->ts_packets += want;
-			dev->ts_bytes += (uint64_t)want * 188;
-			return (ssize_t)want * 188;
+			dev->ts_packets += got;
+			dev->ts_bytes += (uint64_t)got * 188;
+			return (ssize_t)got * 188;
 		}
 
 		if (waited >= timeout_ms)
