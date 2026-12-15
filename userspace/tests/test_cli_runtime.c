@@ -183,11 +183,22 @@ static void test_enlarge_pipe(void)
 	CHECK(pipe(p) == 0);
 	CHECK(cxd2880_cli_enlarge_pipe(-1, 1 << 20) == -EINVAL);
 	CHECK(cxd2880_cli_enlarge_pipe(p[0], 0) == -EINVAL);
-	ret = cxd2880_cli_enlarge_pipe(p[0], 1 << 20);
 #if defined(F_SETPIPE_SZ) && defined(F_GETPIPE_SZ)
-	CHECK(ret == 0);
-	CHECK(fcntl(p[0], F_GETPIPE_SZ) >= 65536);
+	{
+		int old = fcntl(p[0], F_GETPIPE_SZ);
+
+		CHECK(old > 0);
+		/* Already large enough: no kernel call needed, always 0. */
+		if (old > 0)
+			CHECK(cxd2880_cli_enlarge_pipe(p[0], old) == 0);
+		ret = cxd2880_cli_enlarge_pipe(p[0], 1 << 20);
+		/* Best effort: a host quota/limit can refuse the resize. */
+		CHECK(ret == 0 || ret == -EPERM || ret == -ENOMEM);
+		if (ret == 0)
+			CHECK(fcntl(p[0], F_GETPIPE_SZ) >= old);
+	}
 #else
+	ret = cxd2880_cli_enlarge_pipe(p[0], 1 << 20);
 	CHECK(ret == -ENOTSUP);
 #endif
 	close(p[0]);
