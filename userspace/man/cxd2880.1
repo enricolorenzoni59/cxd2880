@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: GPL-2.0
-.TH CXD2880 1 "2026-12-02" "libcxd2880" "User Commands"
+.TH CXD2880 1 "2026-12-15" "libcxd2880" "User Commands"
 .SH NAME
 cxd2880 \- stream, scan, monitor and probe a Sony CXD2880 DVB-T/T2 tuner over SPI
 .SH SYNOPSIS
@@ -177,7 +177,15 @@ Stop after
 TS packets.
 .TP
 .B \-\-stats
-Print one status line per second on standard error.
+Print one status line per second on standard error. The lines are written by a
+separate thread, so a slow or blocked log does not stall the TS reader.
+.TP
+.B \-\-no\-rt
+Do not request real-time scheduling (\c
+.BR SCHED_FIFO )
+for the streaming thread. By default stream mode asks for priority 10 so the
+tuner's small TS buffer is drained through a system stall; without the
+privilege the tool prints a warning and continues at normal priority.
 .TP
 .B \-\-check
 Tune and report the lock status, but do not stream.

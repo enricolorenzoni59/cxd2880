@@ -186,8 +186,16 @@ Useful options:
 | `--pid N` | hardware PID filter, repeatable |
 | `--seconds N` | stop after N seconds |
 | `--stats` | one status line per second on stderr |
+| `--no-rt` | do not request real-time streaming priority |
 | `--check` | tune and report, do not stream |
 | `--version` | print the tool and API version |
+
+By default the streaming thread asks for `SCHED_FIFO` priority 10 so a system
+stall cannot overflow the tuner's ~1100-packet (~68 ms at 24.7 Mbit/s) TS FIFO;
+`--no-rt` disables the request. Without `CAP_SYS_NICE` the tool prints a
+warning and continues at normal priority. Periodic `--stats` output is written
+from a separate thread and the stdout pipe is enlarged when possible, so a
+blocked log or a briefly stalled consumer does not starve the SPI reads.
 
 Streaming and scanning can be interrupted with SIGINT/SIGTERM; an in-flight
 tune or TS read is cancelled and the command exits cleanly. Linux spidev
@@ -449,8 +457,14 @@ ts: 12186348 bytes, 64821 packets, 0 bad sync, 0 CC errors (19.50 Mbit/s)
 Between the tuner and the consumer the TS can be lost in two places without
 any error: the tuner's TS buffer overflows when the shim's TS thread does not
 read it in time, and the dvr pipe fills up when the consumer stops reading,
-after which the TS thread waits about 100 ms and then drops the block rather
-than stall the SPI reads. `cxd2880_dvb_ts_monitor()`, an optional export that a
+after which the TS thread waits at most `CXD_DVB_PIPE_WAITS` (5 ms) and then
+drops the block rather than stall the SPI reads long enough to overflow the
+tuner. The tuner FIFO is only ~1100 packets (~68 ms at 24.7 Mbit/s), so the
+shim's TS thread asks for `SCHED_FIFO` priority 10 by default; set
+`CXD2880_DVB_RT_PRIO=0` (or `off`) to disable the request, or `1..99` to pick
+another priority. The container needs `SYS_NICE` or an `rtprio` limit for the
+request to succeed; without it the thread keeps normal priority.
+`cxd2880_dvb_ts_monitor()`, an optional export that a
 consumer finds with `dlsym()` like `cxd2880_dvb_monitor()`, reports both:
 
 ```c
