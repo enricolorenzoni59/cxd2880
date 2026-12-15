@@ -23,6 +23,7 @@ struct cxd2880_cli_stats_writer {
 	int started;
 	int pending;
 	int stop;
+	int finished;
 	char line[CXD2880_CLI_STATS_LINE];
 };
 
@@ -33,7 +34,11 @@ int cxd2880_cli_stats_writer_init(struct cxd2880_cli_stats_writer *w, int fd);
 void cxd2880_cli_stats_writer_post(struct cxd2880_cli_stats_writer *w,
 				   const char *line);
 
-/* Flush the last line and join the thread. */
+/*
+ * Flush the last line and join the thread. If the output sink stays blocked
+ * in write(2), the writer is cancelled after a short grace period so a
+ * stopped TS reader can still exit.
+ */
 void cxd2880_cli_stats_writer_stop(struct cxd2880_cli_stats_writer *w);
 
 /*

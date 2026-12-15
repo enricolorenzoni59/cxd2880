@@ -36,38 +36,64 @@ cxd_dvb_loss_max(uint32_t *field, uint64_t value)
 		;
 }
 
+/*
+ * Keep each pipe write at or below PIPE_BUF (4096 on Linux) so a
+ * non-blocking write is all-or-nothing: a partial write could stop inside a
+ * TS packet and a later block would start mid-packet. 21 packets = 3948 B.
+ */
+#define CXD_DVB_PIPE_CHUNK	(21 * 188)
+
 int
 cxd_dvb_pipe_write(int fd, const uint8_t *buf, size_t len,
 		   struct cxd_dvb_loss *l)
 {
 	uint64_t start = cxd_dvb_now_us();
+	uint64_t deadline = start + (uint64_t)CXD_DVB_PIPE_WAITS * 1000u;
 	size_t done = 0;
-	int waits = 0, queued, ret = 0;
+	int queued, ret = 0;
 
 	while (done < len) {
-		ssize_t n = write(fd, buf + done, len - done);
+		size_t chunk = len - done;
 
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			if (errno == EAGAIN) {
-				if (++waits > CXD_DVB_PIPE_WAITS) {
-					/* drop, never stall SPI */
-					__atomic_add_fetch(&l->dvr_drops, 1,
-							   __ATOMIC_RELAXED);
-					__atomic_add_fetch(&l->dvr_drop_bytes,
-							   len - done,
-							   __ATOMIC_RELAXED);
-					break;
+		if (chunk > CXD_DVB_PIPE_CHUNK)
+			chunk = CXD_DVB_PIPE_CHUNK;
+		for (;;) {
+			ssize_t n = write(fd, buf + done, chunk);
+
+			if (n < 0) {
+				if (errno == EINTR)
+					continue;
+				if (errno == EAGAIN) {
+					if (cxd_dvb_now_us() >= deadline) {
+						/* drop the rest of the block,
+						 * never stall SPI */
+						__atomic_add_fetch(&l->dvr_drops,
+								   1,
+								   __ATOMIC_RELAXED);
+						__atomic_add_fetch(&l->dvr_drop_bytes,
+								   len - done,
+								   __ATOMIC_RELAXED);
+						done = len;
+						break;
+					}
+					usleep(1000);
+					continue;
 				}
-				usleep(1000);
-				continue;
+				ret = -1;
+				break;
 			}
-			ret = -1;
+			if (n == 0) {
+				errno = EIO;
+				ret = -1;
+				break;
+			}
+			done += (size_t)n;
+			if ((size_t)n < chunk)
+				continue;
 			break;
 		}
-		waits = 0;
-		done += (size_t)n;
+		if (ret)
+			break;
 	}
 	cxd_dvb_loss_max(&l->dvr_write_max_us, cxd_dvb_now_us() - start);
 	if (ioctl(fd, FIONREAD, &queued) == 0 && queued > 0)
