@@ -429,13 +429,23 @@ sudo sh -c 'echo spi1.0 > /sys/bus/spi/drivers/cxd2880/unbind'
 sudo sh -c 'echo spidev > /sys/bus/spi/devices/spi1.0/driver_override'
 sudo sh -c 'echo spi1.0 > /sys/bus/spi/drivers/spidev/bind'
 
-nohup sh -c 'LD_LIBRARY_PATH=. chrt -f 10 ./cxd2880 --bus /dev/spidev1.0 \
+sudo nohup sh -c 'LD_LIBRARY_PATH=. ./cxd2880 --bus /dev/spidev1.0 \
   --freq 594M --system t --seconds 86400 2>/tmp/soak24h.log | \
   chrt -f 10 ./build/tscheck >/tmp/soak24h.check' >/dev/null 2>&1 &
 
 # after 24 hours
 cat /tmp/soak24h.log /tmp/soak24h.check
 ```
+
+The chip's TS FIFO holds about 1100 packets, only ~68 ms at 594 MHz, so a
+reader stall longer than that loses data; at 594 MHz the auxiliary `spi1.0`
+uses ~83% of its ~30 Mbit/s ceiling, while `spi0.0` reaches ~48 Mbit/s. The CLI
+asks for `SCHED_FIFO` priority 10 itself (`--no-rt` disables it; it warns and
+continues if the process lacks `CAP_SYS_NICE`), and the DVB shim does the same
+with `CXD2880_DVB_RT_PRIO=0`/`off` to opt out. The validator is still pinned
+explicitly, the CLI enlarges the stdout pipe to absorb pauses, and both logs
+belong on tmpfs (`/tmp`), not the SD card. Stop background jobs (backups, apt
+timers) for a clean run.
 
 `tscheck` is the C validator built by `make -C userspace hw-tools` (or pipe
 into `check_stream.py` for a slower run). Pass criteria:
