@@ -1607,14 +1607,12 @@ ssize_t cxd2880_read_ts(struct cxd2880_dev *dev, void *buf, size_t buflen,
 						    remaining : cap;
 				size_t kept;
 
-				ret = cxd2880_read_ts_block(dev,
-							    buf + got * 188,
-							    want);
+				u8 *dst = (u8 *)buf + (size_t)got * 188;
+
+				ret = cxd2880_read_ts_block(dev, dst, want);
 				if (ret)
 					return ret;
-				kept = cxd2880_filter_ts_block(dev,
-							       buf + got * 188,
-							       want);
+				kept = cxd2880_filter_ts_block(dev, dst, want);
 				got += (unsigned int)kept;
 				remaining -= want;
 			}
