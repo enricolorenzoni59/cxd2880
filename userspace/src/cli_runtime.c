@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cli_runtime.h"
@@ -43,8 +44,21 @@ static void *writer_main(void *arg)
 		}
 		pthread_mutex_lock(&w->lock);
 	}
+	w->finished = 1;
+	pthread_cond_signal(&w->cond);
 	pthread_mutex_unlock(&w->lock);
 	return NULL;
+}
+
+static void deadline_after_ms(struct timespec *ts, long ms)
+{
+	clock_gettime(CLOCK_REALTIME, ts);
+	ts->tv_sec += ms / 1000;
+	ts->tv_nsec += (ms % 1000) * 1000000L;
+	if (ts->tv_nsec >= 1000000000L) {
+		ts->tv_sec++;
+		ts->tv_nsec -= 1000000000L;
+	}
 }
 
 int cxd2880_cli_stats_writer_init(struct cxd2880_cli_stats_writer *w, int fd)
@@ -91,12 +105,29 @@ void cxd2880_cli_stats_writer_post(struct cxd2880_cli_stats_writer *w,
 
 void cxd2880_cli_stats_writer_stop(struct cxd2880_cli_stats_writer *w)
 {
+	int cancel;
+
 	if (!w || !w->started)
 		return;
 	pthread_mutex_lock(&w->lock);
 	w->stop = 1;
 	pthread_cond_signal(&w->cond);
+	if (!w->finished) {
+		struct timespec ts;
+
+		deadline_after_ms(&ts, 100);
+		while (!w->finished) {
+			if (pthread_cond_timedwait(&w->cond, &w->lock, &ts) ==
+			    ETIMEDOUT)
+				break;
+		}
+	}
+	cancel = !w->finished;
 	pthread_mutex_unlock(&w->lock);
+	/* The writer only holds the lock inside the loop; blocked write(2)
+	 * is a cancellation point with no mutex held. */
+	if (cancel)
+		pthread_cancel(w->thread);
 	pthread_join(w->thread, NULL);
 	pthread_cond_destroy(&w->cond);
 	pthread_mutex_destroy(&w->lock);

@@ -137,6 +137,44 @@ static void test_writer_blocked_does_not_block_post(void)
 	close(p[1]);
 }
 
+/*
+ * If the log sink stops draining, stop() must still let the CLI exit instead
+ * of joining a writer that is blocked in write(2) forever.
+ */
+static void test_writer_stop_interrupts_blocked_output(void)
+{
+	struct cxd2880_cli_stats_writer w;
+	char filler[4096];
+	uint64_t t0, dt;
+	int p[2], flags;
+
+	memset(filler, 'x', sizeof(filler));
+	CHECK(pipe(p) == 0);
+	flags = fcntl(p[1], F_GETFL);
+	CHECK(flags >= 0);
+	CHECK(fcntl(p[1], F_SETFL, flags | O_NONBLOCK) == 0);
+	for (;;) {
+		ssize_t n = write(p[1], filler, sizeof(filler));
+
+		if (n < 0) {
+			CHECK(errno == EAGAIN || errno == EWOULDBLOCK);
+			break;
+		}
+	}
+	CHECK(fcntl(p[1], F_SETFL, flags & ~O_NONBLOCK) == 0);
+
+	CHECK(cxd2880_cli_stats_writer_init(&w, p[1]) == 0);
+	cxd2880_cli_stats_writer_post(&w, "blocked\n");
+	usleep(50000);
+
+	t0 = now_us();
+	cxd2880_cli_stats_writer_stop(&w);
+	dt = now_us() - t0;
+	CHECK(dt < 1000000);
+	close(p[0]);
+	close(p[1]);
+}
+
 static void test_enlarge_pipe(void)
 {
 	int p[2];
@@ -160,6 +198,7 @@ int main(void)
 {
 	test_writer_basic();
 	test_writer_blocked_does_not_block_post();
+	test_writer_stop_interrupts_blocked_output();
 	test_enlarge_pipe();
 	if (failures) {
 		fprintf(stderr, "%d failure(s)\n", failures);

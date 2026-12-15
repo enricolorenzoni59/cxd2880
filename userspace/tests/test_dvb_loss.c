@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,21 +87,106 @@ static void test_pipe_full_drops(void)
 	size = fcntl(p[1], F_GETPIPE_SZ);
 	CHECK(size > 0 && (size_t)size < len);
 
-	/* Nobody reads: whatever is left after the waits is dropped. */
+	/*
+	 * Nobody reads: only whole packet-aligned chunks that fit are queued
+	 * (21 packets = 3948 bytes, below PIPE_BUF) and the rest is dropped.
+	 */
 	CHECK(cxd_dvb_pipe_write(p[1], buf, len, &l) == 0);
 	CHECK(l.dvr_drops == 1);
-	CHECK(l.dvr_drop_bytes == len - (size_t)size);
-	CHECK(l.dvr_fill_max == (uint32_t)size);
+	CHECK(l.dvr_drop_bytes == len - 21 * 188);
+	CHECK(l.dvr_fill_max == 21 * 188);
 	/*
-	 * A short wait before dropping, well under the tuner's ~68 ms FIFO
-	 * at 24.7 Mbit/s, so a full dvr pipe cannot cause chip-level loss.
+	 * A short cumulative wait before dropping, well under the tuner's
+	 * ~68 ms FIFO at 24.7 Mbit/s, so a full dvr pipe cannot cause
+	 * chip-level loss.
 	 */
 	CHECK(l.dvr_write_max_us >= 3000);
 	CHECK(l.dvr_write_max_us < 80000);
 
 	CHECK(cxd_dvb_pipe_write(p[1], buf, 188, &l) == 0);
 	CHECK(l.dvr_drops == 2);
-	CHECK(l.dvr_drop_bytes == len - (size_t)size + 188);
+	CHECK(l.dvr_drop_bytes == len - 21 * 188 + 188);
+	free(buf);
+	close(p[0]);
+	close(p[1]);
+}
+
+struct slow_reader {
+	int fd;
+	volatile int stop;
+	uint8_t *buf;
+	size_t cap;
+	size_t len;
+};
+
+static void *slow_reader_main(void *arg)
+{
+	struct slow_reader *r = arg;
+
+	while (!r->stop) {
+		ssize_t n = read(r->fd, r->buf + r->len, r->cap - r->len);
+
+		if (n > 0)
+			r->len += (size_t)n;
+		usleep(5000);
+	}
+	return NULL;
+}
+
+/*
+ * A slowly draining consumer must neither reset the wait budget on each
+ * partial write nor leave a partial TS packet in the pipe. A 188 kB block
+ * (the drained backlog from one read) takes at most the cumulative ~5 ms
+ * budget, and what stays in the pipe is a multiple of 188 bytes.
+ */
+static void test_pipe_slow_consumer(void)
+{
+	struct cxd_dvb_loss l;
+	struct slow_reader r;
+	pthread_t tid;
+	size_t len = 1000 * 188, i;
+	uint8_t *buf = malloc(len);
+	uint64_t t0, dt;
+	int p[2];
+
+	memset(&l, 0, sizeof(l));
+	CHECK(buf != NULL);
+	if (!buf)
+		return;
+	for (i = 0; i < len; i++)
+		buf[i] = (uint8_t)(i * 31 + 7);
+	CHECK(pipe2(p, O_NONBLOCK) == 0);
+	fcntl(p[1], F_SETPIPE_SZ, 4096);
+	memset(&r, 0, sizeof(r));
+	r.fd = p[0];
+	r.buf = malloc(len);
+	r.cap = len;
+	CHECK(r.buf != NULL);
+	CHECK(pthread_create(&tid, NULL, slow_reader_main, &r) == 0);
+
+	t0 = cxd_dvb_now_us();
+	CHECK(cxd_dvb_pipe_write(p[1], buf, len, &l) == 0);
+	dt = cxd_dvb_now_us() - t0;
+
+	/* Let the reader collect whatever the writer queued. */
+	{
+		uint64_t deadline = cxd_dvb_now_us() + 2000000ull;
+
+		while (r.len + l.dvr_drop_bytes < len &&
+		       cxd_dvb_now_us() < deadline)
+			usleep(1000);
+	}
+	r.stop = 1;
+	pthread_join(tid, NULL);
+
+	CHECK(dt < 100000);
+	CHECK(l.dvr_drop_bytes % 188 == 0);
+	CHECK(r.len % 188 == 0);
+	CHECK(r.len + l.dvr_drop_bytes == len);
+	CHECK(r.len > 0);
+	CHECK(memcmp(r.buf, buf, r.len) == 0);
+
+	free(r.buf);
 	free(buf);
 	close(p[0]);
 	close(p[1]);
@@ -217,6 +303,7 @@ int main(void)
 	test_max();
 	test_pipe_fits();
 	test_pipe_full_drops();
+	test_pipe_slow_consumer();
 	test_pipe_closed_reader();
 	test_fill_after_original_reader_closed();
 	test_text();
