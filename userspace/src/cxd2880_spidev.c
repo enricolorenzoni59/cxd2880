@@ -9,6 +9,8 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
@@ -25,8 +27,6 @@
 #endif
 
 #define CXD2880_DEFAULT_SPEED_HZ 50000000U
-#define CXD2880_SPIDEV_BUFSIZ (1U << 18)
-#define CXD2880_SPIDEV_MIN_BUFSIZ 4096U
 
 /* Newer than the header shipped by some distributions. */
 #ifndef SPI_IOC_WR_BUFSIZ
@@ -175,6 +175,43 @@ int cxd2880_spidev_unlock(int fd)
 	return flock(fd, LOCK_UN) == 0 ? 0 : -errno;
 }
 
+unsigned int cxd2880_spidev_bufsiz_file(const char *path)
+{
+	FILE *f;
+	char line[32];
+	const char *p;
+	char *end;
+	unsigned long v;
+
+	if (!path)
+		return CXD2880_SPIDEV_MIN_BUFSIZ;
+	f = fopen(path, "r");
+	if (!f)
+		return CXD2880_SPIDEV_MIN_BUFSIZ;
+	if (!fgets(line, sizeof(line), f)) {
+		fclose(f);
+		return CXD2880_SPIDEV_MIN_BUFSIZ;
+	}
+	fclose(f);
+
+	p = line;
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p == '-' || *p == '\0')
+		return CXD2880_SPIDEV_MIN_BUFSIZ;
+	errno = 0;
+	v = strtoul(p, &end, 0);
+	if (errno || end == p)
+		return CXD2880_SPIDEV_MIN_BUFSIZ;
+	while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')
+		end++;
+	if (*end != '\0' || v < CXD2880_SPIDEV_PKT)
+		return CXD2880_SPIDEV_MIN_BUFSIZ;
+	if (v > CXD2880_SPIDEV_MAX_BUFSIZ)
+		return CXD2880_SPIDEV_MAX_BUFSIZ;
+	return (unsigned int)v;
+}
+
 int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 			u32 speed_hz)
 {
@@ -182,7 +219,7 @@ int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 #ifdef __linux__
 	u8 mode = SPI_MODE_0;
 	u8 bits = 8;
-	u32 bufsiz = CXD2880_SPIDEV_BUFSIZ;
+	u32 bufsiz = CXD2880_SPIDEV_MAX_BUFSIZ;
 #endif
 
 	if (!sp || !path)
@@ -224,12 +261,16 @@ int cxd2880_spidev_open(struct cxd2880_spidev *sp, const char *path,
 
 	/*
 	 * The default spidev buffer is 4 KiB. Enlarge it for a full TS block
-	 * when the kernel offers the ioctl, and remember the ceiling either
-	 * way so the caller never asks for more than one transfer can hold.
+	 * when the kernel offers the ioctl; otherwise honour the bufsiz
+	 * module parameter, which may have been raised on the command line or
+	 * in modprobe.d. The caller never asks for more than one transfer can
+	 * hold.
 	 */
-	sp->max_xfer = CXD2880_SPIDEV_MIN_BUFSIZ;
 	if (ioctl(fd, SPI_IOC_WR_BUFSIZ, &bufsiz) == 0)
 		sp->max_xfer = bufsiz;
+	else
+		sp->max_xfer = cxd2880_spidev_bufsiz_file(
+			"/sys/module/spidev/parameters/bufsiz");
 #else
 	sp->max_xfer = CXD2880_SPIDEV_MIN_BUFSIZ;
 #endif
