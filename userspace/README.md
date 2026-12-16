@@ -368,7 +368,9 @@ On `rpi251` (Raspberry Pi 4B, two TV HATs, kernel `6.12.62+rpt-rpi-v8`):
   target, and it meets the 10-minute MVP criterion.
 - throughput depends on the SPI controller: `spi0.0` sustained 36 Mbit/s,
   while `spi1.0` (auxiliary SPI) saturated around 27 Mbit/s and overflowed on
-  the same mux. The PID filter makes `spi1.0` usable for a handful of PIDs:
+  the same mux. On the Pi 4 the same wiring runs on SPI6 with DMA instead
+  (`--bus spi6.0`, see [overlays/README.md](../overlays/README.md)). The PID
+  filter makes `spi1.0` usable for a handful of PIDs:
   T2 with PIDs 0/0x11/0x1000 passed 375 packets in 15 s with `overflow=0`
 - `libcxd2880-dvb.so` programs that filter with the PIDs Tvheadend asks for
   when they fit the 16 slots, and keeps pass-all for the full TS or a longer

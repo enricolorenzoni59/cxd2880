@@ -1,0 +1,29 @@
+/dts-v1/;
+/plugin/;
+
+/*
+ * Second TV HAT on SPI6 (Raspberry Pi 4 only). SPI6 uses the same pins as
+ * the auxiliary SPI1 (GPIO18 CS, 19 MISO, 20 MOSI, 21 SCLK), so wiring made
+ * for tv-hat-spi1 works unchanged, on a full SPI controller. Pair it with
+ * spi6-1cs,cs0_spidev=off and spi6-dma.
+ */
+/ {
+    compatible = "brcm,bcm2711";
+
+    fragment@0 {
+        target = <&spi6>;
+        __overlay__ {
+            #address-cells = <1>;
+            #size-cells = <0>;
+            status = "okay";
+
+            cxd2880_6: cxd2880@0 {
+                compatible = "sony,cxd2880";
+                reg = <0>;
+                spi-max-frequency = <50000000>;
+                /* /dev/dvb/adapter1, as with tv-hat-spi1. */
+                sony,dvb-adapter-nr = <1>;
+            };
+        };
+    };
+};
