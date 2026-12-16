@@ -65,8 +65,14 @@ With DMA the load moves to the completion interrupts of two DMA channels of
 SPI6's own, separate from SPI0's, so the two tuners can be kept on different
 CPUs. Both tuners streamed together with 0 bad sync (SPI0 13.2 Mbit/s, SPI6
 19.1 Mbit/s). SPI0 and SPI6 share one SPI interrupt line, nearly idle with
-DMA. Not measured yet: a mux above the 27 Mbit/s where SPI1 saturates, and the
-kernel driver on SPI6.
+DMA. Not measured yet: a mux above the 27 Mbit/s where SPI1 saturates.
+
+The kernel driver on SPI6 with `tv-hat-spi6` and `spi6-dma` was validated on
+`rpi251` after #175 merged: 120 s at 602 MHz DVB-T (19.5 Mbit/s) with the fork
+DKMS module, adapter1, chip `0x6a`, DMA on `dma0chan3`/`dma0chan4`, 0 transport
+or continuity errors and 0 kernel warnings. The kernel's bundled non-fork
+`cxd2880` module also attaches through this overlay, but it ignores
+`sony,dvb-adapter-nr` and lacks the fork debugfs/sysfs interfaces.
 
 ## Which adapter is which
 

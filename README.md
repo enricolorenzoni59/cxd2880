@@ -57,7 +57,7 @@ in [docs/releases.md](docs/releases.md).
 | Fixes | Carrier offset keeps its sign for negative raw values | [PR #84][pr-84] | `main` |
 | Fixes | The TS reader retries SPI errors and cannot outlive its thread | [PR #85][pr-85] | `main` |
 | Overlays | `tv-hat-spi1` for a second HAT on SPI1, and an explicit `tv-hat-spi0`; both compiled in CI | [PR #79][pr-79] | `main` |
-| Overlays | `tv-hat-spi6` and `spi6-dma`: the second HAT on SPI6 with DMA, same pins as SPI1 (Pi 4) | [PR #175][pr-175] | branch |
+| Overlays | `tv-hat-spi6` and `spi6-dma`: the second HAT on SPI6 with DMA, same pins as SPI1 (Pi 4) | [PR #175][pr-175] | `main` |
 
 Every row above is on `main`: the port from the previous fork is complete, and
 the changes still under review upstream are listed in
